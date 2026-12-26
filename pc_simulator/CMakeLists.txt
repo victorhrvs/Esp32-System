@@ -16,6 +16,7 @@ set(REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/..")
 
 add_executable(system_pc_sim
     src/main.c
+    src/pc_display.c
     src/pc_mocks.c
     "${REPO_ROOT}/components/core/src/app_manager.c"
     "${REPO_ROOT}/components/core/src/screen_power.c"

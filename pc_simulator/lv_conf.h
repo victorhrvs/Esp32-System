@@ -15,7 +15,7 @@
 #define LV_STDARG_INCLUDE     "stdarg.h"
 
 #define LV_USE_OS             LV_OS_WINDOWS
-#define LV_USE_WINDOWS        1
+#define LV_USE_WINDOWS        0
 
 #define LV_COLOR_DEPTH          16
 #define LV_COLOR_FORMAT_DEFAULT LV_COLOR_FORMAT_RGB565

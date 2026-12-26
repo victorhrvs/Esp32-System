@@ -1,5 +1,5 @@
 param(
-    [int]$Zoom = 3,
+    [int]$Zoom = 1,
     [switch]$SmokeTest,
     [switch]$Rebuild
 )
@@ -36,9 +36,17 @@ if (-not (Get-Command gcc -ErrorAction SilentlyContinue)) {
 
 if ($Rebuild -or -not (Test-Path (Join-Path $buildDir "build.ninja"))) {
     cmake -S $simDir -B $buildDir -G Ninja -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++
+    if ($LASTEXITCODE -ne 0) {
+        [Console]::Error.WriteLine("Falha na configuracao CMake (exit code $LASTEXITCODE).")
+        exit $LASTEXITCODE
+    }
 }
 
 cmake --build $buildDir
+if ($LASTEXITCODE -ne 0) {
+    [Console]::Error.WriteLine("Falha no build do simulador (exit code $LASTEXITCODE). Verifique se system_pc_sim.exe nao esta aberto.")
+    exit $LASTEXITCODE
+}
 
 $argsList = @("--zoom=$Zoom")
 if ($SmokeTest) {
@@ -46,3 +54,4 @@ if ($SmokeTest) {
 }
 
 & $exePath @argsList
+exit $LASTEXITCODE
