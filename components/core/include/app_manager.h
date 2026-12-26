@@ -1,0 +1,76 @@
+#ifndef APP_MANAGER_H
+#define APP_MANAGER_H
+
+#include <stdbool.h>
+#include <stdint.h>
+#include "lvgl.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define APP_MAX_COUNT    12
+#define APP_MAX_TRIGGERS 8
+#define APP_MAX_PAGES    6
+
+typedef struct {
+    void (*request_exit_to_launcher)(void);
+    void (*notify_activity)(void);
+} app_runtime_api_t;
+
+typedef struct {
+    const char *id;
+    const char *name;
+    const char *icon_symbol;
+    uint32_t accent_color_hex;
+    uint8_t page_count;
+
+    bool (*on_start)(const app_runtime_api_t *api);
+    void (*on_stop)(void);
+
+    void (*on_create_page)(uint8_t page_index, lv_obj_t *parent);
+    void (*on_destroy_page)(uint8_t page_index);
+
+    void (*on_open_settings)(lv_obj_t *parent);
+    void (*on_close_settings)(void);
+
+    bool (*wants_keep_screen_on)(void);
+    void (*on_periodic_tick)(uint32_t dt_ms);
+} app_desc_t;
+
+typedef struct {
+    const char *name;
+    const char *app_id;
+    void *ctx;
+    bool (*should_activate)(void *ctx);
+    bool auto_switch;
+} app_trigger_t;
+
+typedef struct {
+    void (*on_app_started)(const app_desc_t *app);
+    void (*on_app_stopped)(const app_desc_t *app);
+    void (*on_activity)(void);
+} app_manager_hooks_t;
+
+void app_manager_init(const app_manager_hooks_t *hooks);
+void app_manager_reset(void);
+
+bool app_manager_register(const app_desc_t *app);
+int app_manager_get_count(void);
+const app_desc_t *app_manager_get_at(int index);
+const app_desc_t *app_manager_find_by_id(const char *app_id);
+
+bool app_manager_launch(const char *app_id);
+bool app_manager_stop_active(void);
+const app_desc_t *app_manager_get_active(void);
+bool app_manager_wants_keep_screen_on(void);
+void app_manager_tick(uint32_t dt_ms);
+
+bool app_manager_register_trigger(const app_trigger_t *trigger);
+void app_manager_poll_triggers(void);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* APP_MANAGER_H */

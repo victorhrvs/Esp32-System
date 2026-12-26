@@ -1,0 +1,8 @@
+idf_component_register(
+    SRCS
+        "test_app_manager.c"
+        "test_shell_swipe.c"
+        "test_screen_power.c"
+    INCLUDE_DIRS "."
+    REQUIRES unity core
+)

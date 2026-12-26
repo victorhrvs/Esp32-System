@@ -1,0 +1,68 @@
+cmake_minimum_required(VERSION 3.16)
+project(system_pc_sim C CXX)
+
+set(CMAKE_C_STANDARD 99)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+
+set(LV_BUILD_CONF_PATH "${CMAKE_CURRENT_SOURCE_DIR}/lv_conf.h" CACHE PATH "Path to lv_conf.h" FORCE)
+set(CONFIG_LV_BUILD_DEMOS OFF CACHE BOOL "" FORCE)
+set(CONFIG_LV_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(CONFIG_LV_USE_THORVG OFF CACHE BOOL "" FORCE)
+set(CONFIG_LV_USE_THORVG_INTERNAL OFF CACHE BOOL "" FORCE)
+
+add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../managed_components/lvgl__lvgl" "${CMAKE_CURRENT_BINARY_DIR}/lvgl_build")
+
+set(REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/..")
+
+add_executable(system_pc_sim
+    src/main.c
+    src/pc_mocks.c
+    "${REPO_ROOT}/components/core/src/app_manager.c"
+    "${REPO_ROOT}/components/core/src/screen_power.c"
+    "${REPO_ROOT}/components/core/src/ui_flex_list.c"
+    "${REPO_ROOT}/components/core/src/shell_ui.c"
+    "${REPO_ROOT}/components/core/src/launcher_screen.c"
+    "${REPO_ROOT}/components/core/src/system_info_screen.c"
+    "${REPO_ROOT}/components/core/src/settings_screen.c"
+    "${REPO_ROOT}/components/core/src/ble_scan_screen.c"
+    "${REPO_ROOT}/components/drivers/system_hal/src/system_hal.c"
+    "${REPO_ROOT}/components/services/storage_service/src/storage_service.c"
+    "${REPO_ROOT}/components/services/storage_service/src/system_config_storage.c"
+    "${REPO_ROOT}/components/services/bluetooth/src/ble_service.c"
+    "${REPO_ROOT}/components/services/wifi/src/wifi_service.c"
+    "${REPO_ROOT}/apps/app_example/src/app_example.c"
+)
+
+target_include_directories(system_pc_sim PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/shims"
+    "${CMAKE_CURRENT_SOURCE_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${REPO_ROOT}/components/core/include"
+    "${REPO_ROOT}/components/drivers/system_hal/include"
+    "${REPO_ROOT}/components/services/storage_service/include"
+    "${REPO_ROOT}/components/services/bluetooth/include"
+    "${REPO_ROOT}/components/services/wifi/include"
+    "${REPO_ROOT}/apps/app_example/include"
+)
+
+target_compile_definitions(system_pc_sim PRIVATE
+    _WIN32_WINNT=0x0A00
+    WINVER=0x0A00
+    LV_CONF_INCLUDE_SIMPLE
+    PC_SIMULATOR=1
+)
+
+target_compile_options(system_pc_sim PRIVATE
+    -Wall
+    -Wextra
+    -Wno-unused-parameter
+)
+
+target_link_libraries(system_pc_sim PRIVATE
+    lvgl
+    gdi32
+    user32
+    comctl32
+    imm32
+    m
+)
