@@ -20,11 +20,6 @@ void app_main(void)
         lv_display_create(320, 172);
     }
 
-    printf("\n==== Running ESP32-S3 Modular System Unity Tests ====\n\n");
-    UNITY_BEGIN();
-    unity_run_all_tests();
-    UNITY_END();
-
     printf("\n==== Interactive Unity menu (* runs all) ====\n\n");
     unity_run_menu();
 }

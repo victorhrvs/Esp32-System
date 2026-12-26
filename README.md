@@ -27,9 +27,13 @@ Sistema leve em **ESP-IDF v6.1.1 + LVGL 9.6** para a placa **Waveshare ESP32-S3-
 # Build ESP32-S3
 . C:\Espressif\tools\Microsoft.v6.1.1.PowerShell_profile.ps1; idf.py set-target esp32s3; idf.py build
 
-# Build suíte Unity
+# Build suíte Unity (Waveshare 16 MB)
 cd unity-app
 . C:\Espressif\tools\Microsoft.v6.1.1.PowerShell_profile.ps1; idf.py set-target esp32s3; idf.py build
+
+# Build suíte Unity no ESP32-S3 SuperMini (4 MB, sem PSRAM) — veja unity-app/README.md
+cd unity-app
+. C:\Espressif\tools\Microsoft.v6.1.1.PowerShell_profile.ps1; idf.py -B build_supermini -D SDKCONFIG=build_supermini/sdkconfig -D SDKCONFIG_DEFAULTS=sdkconfig.supermini build
 
 # Simulador Windows
 .\pc_simulator\run.ps1 -Rebuild

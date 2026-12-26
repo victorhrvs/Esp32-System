@@ -1,6 +1,7 @@
 # Build outputs
 build/
 **/build/
+**/build_*/
 sdkconfig
 sdkconfig.old
 managed_components/
