@@ -28,4 +28,4 @@ Sempre utilize o ambiente do ESP-IDF:
 * Bluetooth (`ble_service`) e Wi-Fi (`wifi_service`) são **sob demanda** via `*_acquire()` / `*_release()`. Não inicialize rádios no boot.
 * Use `ui_flex_list` em vez dos widgets depreciados `lv_list_*`.
 * Para rotação em tempo de execução, use apenas `lv_display_set_rotation()` (o LVGL 9 ajusta o touch automaticamente; não inverta `mirror_x/y` manualmente).
-* Siga o design system em `.agents/skills/lvgl-automotive-design/SKILL.md`, as regras de arquitetura em `.agents/skills/arquitetura/SKILL.md`, o ciclo de apps em `.agents/skills/app-management/SKILL.md` e as regras de testes e validação em `.agents/skills/testing-validation/SKILL.md`.
+* Siga o design system em `.agents/skills/lvgl-automotive-design/SKILL.md`, as regras de arquitetura em `.agents/skills/arquitetura/SKILL.md`, o ciclo de apps em `.agents/skills/app-management/SKILL.md`, as regras de testes e validação em `.agents/skills/testing-validation/SKILL.md` e a navegação multi-entrada/HID em `.agents/skills/hid-input-navigation/SKILL.md`.

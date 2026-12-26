@@ -3,10 +3,14 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include "hid_input.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+#define SHELL_SWIPE_CANCEL_DIST 12
+#define SHELL_SWIPE_MIN_DX      36
 
 typedef enum {
     SHELL_SWIPE_NONE  = 0,
@@ -15,10 +19,29 @@ typedef enum {
 } shell_swipe_dir_t;
 
 typedef enum {
+    SHELL_GESTURE_LOCK_NONE = 0,
+    SHELL_GESTURE_LOCK_HORIZONTAL,
+    SHELL_GESTURE_LOCK_VERTICAL,
+    SHELL_GESTURE_LOCK_SLIDER
+} shell_gesture_lock_t;
+
+typedef struct {
+    bool active;
+    bool click_canceled;
+    int32_t start_x;
+    int32_t start_y;
+    int32_t last_x;
+    int32_t last_y;
+    shell_gesture_lock_t lock;
+} shell_swipe_tracker_t;
+
+typedef enum {
     SHELL_SUBSCREEN_NONE = 0,
     SHELL_SUBSCREEN_SETTINGS,
     SHELL_SUBSCREEN_BLE_SCAN,
-    SHELL_SUBSCREEN_APP_SETTINGS
+    SHELL_SUBSCREEN_APP_SETTINGS,
+    SHELL_SUBSCREEN_OTA,
+    SHELL_SUBSCREEN_WIFI_LOGS
 } shell_subscreen_t;
 
 typedef struct {
@@ -34,6 +57,13 @@ typedef struct {
  */
 shell_swipe_dir_t shell_evaluate_swipe(int32_t start_x, int32_t start_y,
                                        int32_t end_x, int32_t end_y);
+
+void shell_swipe_tracker_reset(shell_swipe_tracker_t *tr);
+void shell_swipe_tracker_begin(shell_swipe_tracker_t *tr,
+                               int32_t x, int32_t y, bool on_slider);
+bool shell_swipe_tracker_move(shell_swipe_tracker_t *tr, int32_t x, int32_t y);
+shell_swipe_dir_t shell_swipe_tracker_end(shell_swipe_tracker_t *tr,
+                                          int32_t x, int32_t y);
 
 void shell_ui_init(const shell_ui_config_t *cfg);
 void shell_ui_refresh_launcher(void);
@@ -51,6 +81,22 @@ int shell_ui_get_current_col(void);
 int shell_ui_get_total_cols(void);
 int shell_ui_get_subscreen_depth(void);
 shell_subscreen_t shell_ui_get_top_subscreen(void);
+bool shell_ui_wants_keep_screen_on(void);
+
+/* Navegacao multi-entrada / HID / Mouse BLE / Passkey */
+void shell_ui_handle_hid_event(const hid_event_t *ev);
+void shell_ui_handle_mouse_report(int16_t dx, int16_t dy, int8_t wheel, uint8_t buttons);
+void shell_ui_set_mouse_visible(bool visible);
+bool shell_ui_is_mouse_visible(void);
+void shell_ui_get_mouse_pos(int32_t *out_x, int32_t *out_y);
+void shell_ui_show_passkey_popup(uint32_t passkey, const uint8_t mac[6]);
+void shell_ui_hide_passkey_popup(void);
+bool shell_ui_is_passkey_popup_visible(void);
+bool shell_ui_is_focus_visible(void);
+bool shell_ui_is_focused_clickable(void);
+bool shell_ui_is_slider_editing(void);
+int shell_ui_get_focus_index(void);
+int shell_ui_get_focus_count(void);
 
 #ifdef __cplusplus
 }

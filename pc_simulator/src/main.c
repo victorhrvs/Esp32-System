@@ -7,54 +7,29 @@
 
 #include "lvgl.h"
 #include "pc_display.h"
+#include "pc_hid_input.h"
 #include "pc_mem_tracker.h"
 #include "pc_mocks.h"
 #include "shell_ui.h"
+#include "hid_input.h"
 #include "app_manager.h"
 #include "app_example.h"
 #include "ble_service.h"
 #include "wifi_service.h"
+#include "ota_service.h"
 #include "system_hal.h"
 
 static HWND s_hwnd = NULL;
-static bool s_key_prev[256] = {0};
 
 static const app_desc_t *s_last_app = NULL;
 static shell_subscreen_t s_last_sub = SHELL_SUBSCREEN_NONE;
 static bool s_last_ble = false;
 static bool s_last_wifi = false;
 
-static bool key_just_pressed(int vk)
-{
-    if (vk < 0 || vk >= 256) {
-        return false;
-    }
-    bool down = (GetAsyncKeyState(vk) & 0x8000) != 0;
-    bool fired = down && !s_key_prev[vk];
-    s_key_prev[vk] = down;
-    return fired;
-}
-
-static void poll_shortcuts(void)
-{
-    if (s_hwnd == NULL || GetForegroundWindow() != s_hwnd) {
-        return;
-    }
-    if (key_just_pressed('H') || key_just_pressed(VK_ESCAPE)) {
-        shell_ui_handle_home_button();
-    }
-    if (key_just_pressed('R')) {
-        (void)pc_mocks_toggle_rotation();
-    }
-    if (key_just_pressed('T')) {
-        pc_mocks_trigger_example();
-    }
-}
-
 static void sim_timer_cb(lv_timer_t *t)
 {
     (void)t;
-    poll_shortcuts();
+    pc_hid_input_poll(s_hwnd);
 
     const app_desc_t *cur_app = app_manager_get_active();
     shell_subscreen_t cur_sub = shell_ui_get_top_subscreen();
@@ -83,6 +58,455 @@ static void run_frames(int frames)
         (void)lv_timer_handler();
         Sleep(16);
     }
+}
+
+typedef struct {
+    bool pressed;
+    int32_t x;
+    int32_t y;
+} sim_ptr_state_t;
+
+static sim_ptr_state_t s_sim_ptr = {0};
+
+static void sim_ptr_read_cb(lv_indev_t *indev, lv_indev_data_t *data)
+{
+    (void)indev;
+    data->state = s_sim_ptr.pressed ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+    data->point.x = s_sim_ptr.x;
+    data->point.y = s_sim_ptr.y;
+}
+
+static void sim_ptr_step(lv_indev_t *indev, bool pressed, int32_t x, int32_t y, int frames)
+{
+    s_sim_ptr.pressed = pressed;
+    s_sim_ptr.x = x;
+    s_sim_ptr.y = y;
+    for (int i = 0; i < frames; i++) {
+        lv_indev_read(indev);
+        (void)pc_display_pump_events();
+        (void)lv_timer_handler();
+        Sleep(16);
+    }
+}
+
+static void sim_ptr_drag(lv_indev_t *indev, int32_t x0, int32_t y0, int32_t x1, int32_t y1, int steps)
+{
+    sim_ptr_step(indev, true, x0, y0, 2);
+    for (int i = 1; i <= steps; i++) {
+        int32_t x = x0 + ((x1 - x0) * i) / steps;
+        int32_t y = y0 + ((y1 - y0) * i) / steps;
+        sim_ptr_step(indev, true, x, y, 2);
+    }
+    sim_ptr_step(indev, false, x1, y1, 2);
+}
+
+static void send_hid_key(hid_action_t action)
+{
+    hid_event_t ev = {
+        .action = action,
+        .source = HID_SRC_KEYBOARD,
+        .pressed = true,
+        .is_repeat = false,
+        .timestamp_ms = lv_tick_get(),
+    };
+    shell_ui_handle_hid_event(&ev);
+}
+
+static int run_hid_e2e_test(void)
+{
+    shell_ui_handle_home_button();
+    run_frames(3);
+
+    /* 1. Foco adaptativo: visivel com teclado, oculto no touch */
+    send_hid_key(HID_ACTION_DOWN);
+    run_frames(2);
+    if (!shell_ui_is_focus_visible()) {
+        fprintf(stderr, "FAIL: keyboard DOWN should show focus outline\n");
+        return 1;
+    }
+
+    lv_indev_t *touch = lv_indev_create();
+    lv_indev_set_type(touch, LV_INDEV_TYPE_POINTER);
+    lv_indev_set_read_cb(touch, sim_ptr_read_cb);
+    s_sim_ptr.pressed = false;
+    run_frames(2);
+    sim_ptr_step(touch, true, 10, 10, 2);
+    sim_ptr_step(touch, false, 10, 10, 2);
+    if (shell_ui_is_focus_visible()) {
+        fprintf(stderr, "FAIL: touch press must hide keyboard focus outline\n");
+        lv_indev_delete(touch);
+        return 1;
+    }
+    lv_indev_delete(touch);
+    run_frames(1);
+
+    /* 2. Abre app_example via teclado (Launcher col 0 -> foco no card -> ENTER) */
+    send_hid_key(HID_ACTION_DOWN);
+    send_hid_key(HID_ACTION_ENTER);
+    run_frames(3);
+    if (!app_example_is_running() || shell_ui_get_current_col() != 1) {
+        fprintf(stderr, "FAIL: ENTER on focused Launcher card did not open app (running=%d col=%d)\n",
+                (int)app_example_is_running(), shell_ui_get_current_col());
+        return 1;
+    }
+
+    /* 3. Hierarquia BACK: pag 2 -> pag 1 -> Sair? -> BACK volta ao app -> Sair? -> ENTER sai */
+    send_hid_key(HID_ACTION_PAGE_NEXT);
+    run_frames(2);
+    if (shell_ui_get_current_col() != 2) {
+        fprintf(stderr, "FAIL: PAGE_NEXT did not advance to col 2 (got %d)\n", shell_ui_get_current_col());
+        return 1;
+    }
+    send_hid_key(HID_ACTION_BACK);
+    run_frames(2);
+    if (shell_ui_get_current_col() != 1) {
+        fprintf(stderr, "FAIL: BACK on col 2 should go to col 1 (got %d)\n", shell_ui_get_current_col());
+        return 1;
+    }
+    send_hid_key(HID_ACTION_BACK);
+    run_frames(2);
+    if (shell_ui_get_current_col() != 0 || !app_example_is_running()) {
+        fprintf(stderr, "FAIL: BACK on col 1 must open Exit Confirm keeping app running (col=%d running=%d)\n",
+                shell_ui_get_current_col(), (int)app_example_is_running());
+        return 1;
+    }
+    send_hid_key(HID_ACTION_BACK);
+    run_frames(2);
+    if (shell_ui_get_current_col() != 1 || !app_example_is_running()) {
+        fprintf(stderr, "FAIL: BACK on Exit Confirm must return to app without stopping (col=%d running=%d)\n",
+                shell_ui_get_current_col(), (int)app_example_is_running());
+        return 1;
+    }
+    send_hid_key(HID_ACTION_BACK);
+    run_frames(2);
+    send_hid_key(HID_ACTION_ENTER);
+    run_frames(3);
+    if (app_example_is_running() || shell_ui_get_current_col() != 0) {
+        fprintf(stderr, "FAIL: ENTER on Exit Confirm must exit app to Launcher (running=%d col=%d)\n",
+                (int)app_example_is_running(), shell_ui_get_current_col());
+        return 1;
+    }
+
+    /* 4. System Info: 10 itens somente-leitura + Configuracoes + Brilho slider = 12 */
+    shell_ui_goto_col(shell_ui_get_total_cols() - 1);
+    run_frames(3);
+    bool orig_autorec = ble_service_get_auto_reconnect();
+    (void)ble_service_set_auto_reconnect(false);
+
+    if (shell_ui_get_focus_count() != 12) {
+        fprintf(stderr, "FAIL: System Info expected 12 focus items got %d\n",
+                shell_ui_get_focus_count());
+        (void)ble_service_set_auto_reconnect(orig_autorec);
+        return 1;
+    }
+
+    /* DOWN sem foco seleciona item 0 (Hora - nao clicavel) */
+    send_hid_key(HID_ACTION_DOWN);
+    run_frames(1);
+    if (!shell_ui_is_focus_visible() || shell_ui_get_focus_index() != 0 ||
+        shell_ui_is_focused_clickable()) {
+        fprintf(stderr, "FAIL: DOWN on System Info expected readonly item 0 (vis=%d idx=%d clk=%d)\n",
+                (int)shell_ui_is_focus_visible(), shell_ui_get_focus_index(),
+                (int)shell_ui_is_focused_clickable());
+        (void)ble_service_set_auto_reconnect(orig_autorec);
+        return 1;
+    }
+
+    /* UP no topo para no item 0 (sem wraparound) */
+    send_hid_key(HID_ACTION_UP);
+    run_frames(1);
+    if (shell_ui_get_focus_index() != 0) {
+        fprintf(stderr, "FAIL: UP at top should stay at index 0 (got %d)\n",
+                shell_ui_get_focus_index());
+        (void)ble_service_set_auto_reconnect(orig_autorec);
+        return 1;
+    }
+
+    /* ENTER em item nao clicavel e no-op silencioso */
+    send_hid_key(HID_ACTION_ENTER);
+    run_frames(1);
+    if (shell_ui_get_top_subscreen() != SHELL_SUBSCREEN_NONE ||
+        shell_ui_is_slider_editing() ||
+        shell_ui_get_focus_index() != 0) {
+        fprintf(stderr, "FAIL: ENTER on readonly item must be no-op (top=%d edit=%d idx=%d)\n",
+                (int)shell_ui_get_top_subscreen(), (int)shell_ui_is_slider_editing(),
+                shell_ui_get_focus_index());
+        (void)ble_service_set_auto_reconnect(orig_autorec);
+        return 1;
+    }
+
+    /* 10x DOWN percorre os 10 itens de telemetria ate Configuracoes (index 10, clicavel) */
+    for (int i = 0; i < 10; i++) {
+        send_hid_key(HID_ACTION_DOWN);
+    }
+    run_frames(2);
+    if (shell_ui_get_focus_index() != 10 || !shell_ui_is_focused_clickable()) {
+        fprintf(stderr, "FAIL: 10x DOWN on System Info expected clickable Configuracoes at 10 (idx=%d clk=%d)\n",
+                shell_ui_get_focus_index(), (int)shell_ui_is_focused_clickable());
+        (void)ble_service_set_auto_reconnect(orig_autorec);
+        return 1;
+    }
+
+    send_hid_key(HID_ACTION_ENTER);
+    run_frames(2);
+    if (shell_ui_get_top_subscreen() != SHELL_SUBSCREEN_SETTINGS) {
+        fprintf(stderr, "FAIL: ENTER on Configuracoes did not open Settings subscreen (top=%d)\n",
+                (int)shell_ui_get_top_subscreen());
+        (void)ble_service_set_auto_reconnect(orig_autorec);
+        return 1;
+    }
+
+    /* Settings focus order: 0=<Voltar (topo), 1=Sincronizar Bluetooth, 2=Auto-reconectar HID switch */
+    send_hid_key(HID_ACTION_DOWN);
+    run_frames(1);
+    if (shell_ui_get_focus_index() != 0) {
+        fprintf(stderr, "FAIL: Settings first item (< Voltar) expected index 0 got %d\n",
+                shell_ui_get_focus_index());
+        (void)ble_service_set_auto_reconnect(orig_autorec);
+        return 1;
+    }
+    send_hid_key(HID_ACTION_DOWN);
+    send_hid_key(HID_ACTION_DOWN);
+    run_frames(1);
+    if (shell_ui_get_focus_index() != 2) {
+        fprintf(stderr, "FAIL: Settings Auto-reconectar HID expected index 2 got %d\n",
+                shell_ui_get_focus_index());
+        (void)ble_service_set_auto_reconnect(orig_autorec);
+        return 1;
+    }
+    send_hid_key(HID_ACTION_ENTER);
+    run_frames(1);
+    if (!ble_service_get_auto_reconnect()) {
+        fprintf(stderr, "FAIL: ENTER on Auto-reconectar HID switch did not enable auto-reconnect\n");
+        (void)ble_service_set_auto_reconnect(orig_autorec);
+        return 1;
+    }
+    send_hid_key(HID_ACTION_ENTER);
+    run_frames(1);
+    if (ble_service_get_auto_reconnect()) {
+        fprintf(stderr, "FAIL: second ENTER on Auto-reconectar HID switch did not disable auto-reconnect\n");
+        (void)ble_service_set_auto_reconnect(orig_autorec);
+        return 1;
+    }
+    (void)ble_service_set_auto_reconnect(orig_autorec);
+
+    send_hid_key(HID_ACTION_BACK);
+    run_frames(2);
+    if (shell_ui_get_top_subscreen() != SHELL_SUBSCREEN_NONE) {
+        fprintf(stderr, "FAIL: BACK from Settings did not return to System Info (top=%d)\n",
+                (int)shell_ui_get_top_subscreen());
+        return 1;
+    }
+
+    /* 5. UP sem foco vai direto ao ultimo item (Brilho slider = index 11), sem wrap em DOWN */
+    uint8_t orig_b = pc_mocks_get_brightness();
+    pc_mocks_set_brightness(50);
+    shell_ui_refresh_launcher();
+    shell_ui_goto_col(shell_ui_get_total_cols() - 1);
+    run_frames(3);
+    send_hid_key(HID_ACTION_UP);
+    run_frames(1);
+    if (shell_ui_get_focus_index() != 11) {
+        fprintf(stderr, "FAIL: UP from no-focus on System Info expected slider index 11 got %d\n",
+                shell_ui_get_focus_index());
+        pc_mocks_set_brightness(orig_b);
+        return 1;
+    }
+    send_hid_key(HID_ACTION_DOWN);
+    run_frames(1);
+    if (shell_ui_get_focus_index() != 11) {
+        fprintf(stderr, "FAIL: DOWN at bottom should stay at index 11 (got %d)\n",
+                shell_ui_get_focus_index());
+        pc_mocks_set_brightness(orig_b);
+        return 1;
+    }
+    send_hid_key(HID_ACTION_ENTER);
+    run_frames(1);
+    if (!shell_ui_is_slider_editing()) {
+        fprintf(stderr, "FAIL: ENTER on Brilho slider did not enter edit mode\n");
+        pc_mocks_set_brightness(orig_b);
+        return 1;
+    }
+    send_hid_key(HID_ACTION_RIGHT);
+    run_frames(1);
+    if (pc_mocks_get_brightness() != 55) {
+        fprintf(stderr, "FAIL: slider edit RIGHT expected 55 got %u\n",
+                (unsigned)pc_mocks_get_brightness());
+        pc_mocks_set_brightness(orig_b);
+        return 1;
+    }
+    send_hid_key(HID_ACTION_LEFT);
+    run_frames(1);
+    if (pc_mocks_get_brightness() != 50) {
+        fprintf(stderr, "FAIL: slider edit LEFT expected 50 got %u\n",
+                (unsigned)pc_mocks_get_brightness());
+        pc_mocks_set_brightness(orig_b);
+        return 1;
+    }
+    send_hid_key(HID_ACTION_BACK);
+    run_frames(1);
+    if (shell_ui_is_slider_editing()) {
+        fprintf(stderr, "FAIL: BACK did not exit slider edit mode\n");
+        pc_mocks_set_brightness(orig_b);
+        return 1;
+    }
+    /* UP sobe do slider (11) para Configuracoes (10) */
+    send_hid_key(HID_ACTION_UP);
+    run_frames(1);
+    if (shell_ui_get_focus_index() != 10) {
+        fprintf(stderr, "FAIL: UP from slider expected Configuracoes index 10 got %d\n",
+                shell_ui_get_focus_index());
+        pc_mocks_set_brightness(orig_b);
+        return 1;
+    }
+    /* LEFT fora de edicao move de volta para o Launcher col 0 sem alterar brilho */
+    send_hid_key(HID_ACTION_LEFT);
+    run_frames(2);
+    if (shell_ui_get_current_col() != 0 || pc_mocks_get_brightness() != 50) {
+        fprintf(stderr, "FAIL: LEFT outside slider edit expected col=0 bright=50 got col=%d bright=%u\n",
+                shell_ui_get_current_col(), (unsigned)pc_mocks_get_brightness());
+        pc_mocks_set_brightness(orig_b);
+        return 1;
+    }
+    pc_mocks_set_brightness(orig_b);
+
+    /* 6. Passkey popup & BACK */
+    uint8_t dummy_mac[6] = {0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF};
+    shell_ui_show_passkey_popup(123456, dummy_mac);
+    run_frames(2);
+    if (!shell_ui_is_passkey_popup_visible()) {
+        fprintf(stderr, "FAIL: passkey popup did not appear\n");
+        return 1;
+    }
+    send_hid_key(HID_ACTION_BACK);
+    run_frames(2);
+    if (shell_ui_is_passkey_popup_visible()) {
+        fprintf(stderr, "FAIL: BACK did not close passkey popup\n");
+        return 1;
+    }
+
+    /* 7. BLE Mouse cursor on demand + clamp + hide */
+    shell_ui_set_mouse_visible(true);
+    shell_ui_handle_mouse_report(500, -500, 0, 0);
+    run_frames(2);
+    int32_t mx = -1, my = -1;
+    shell_ui_get_mouse_pos(&mx, &my);
+    if (!shell_ui_is_mouse_visible() || mx != 319 || my != 0) {
+        fprintf(stderr, "FAIL: BLE mouse cursor clamp failed (vis=%d x=%d y=%d)\n",
+                (int)shell_ui_is_mouse_visible(), (int)mx, (int)my);
+        shell_ui_set_mouse_visible(false);
+        return 1;
+    }
+    shell_ui_set_mouse_visible(false);
+    run_frames(2);
+    if (shell_ui_is_mouse_visible()) {
+        fprintf(stderr, "FAIL: BLE mouse cursor did not hide\n");
+        return 1;
+    }
+
+    shell_ui_handle_home_button();
+    run_frames(3);
+    return 0;
+}
+
+static int run_pointer_swipe_over_buttons_test(void)
+{
+    uint8_t orig_brightness = pc_mocks_get_brightness();
+    lv_indev_t *indev = lv_indev_create();
+    lv_indev_set_type(indev, LV_INDEV_TYPE_POINTER);
+    lv_indev_set_read_cb(indev, sim_ptr_read_cb);
+    s_sim_ptr.pressed = false;
+    s_sim_ptr.x = 0;
+    s_sim_ptr.y = 0;
+    run_frames(2);
+
+    /* Ensure Launcher col 0 */
+    shell_ui_handle_home_button();
+    run_frames(3);
+
+    /* 1. Swipe left starting ON TOP of Launcher card "Exemplo" (must NOT launch app) */
+    sim_ptr_drag(indev, 160, 89, 70, 89, 6);
+    if (app_example_is_running() || shell_ui_get_current_col() != 1) {
+        fprintf(stderr, "FAIL: swipe over Launcher card failed (running=%d col=%d)\n",
+                (int)app_example_is_running(), shell_ui_get_current_col());
+        lv_indev_delete(indev);
+        return 1;
+    }
+
+    /* 2. Horizontal drag on brightness slider in System Info must NOT swipe away */
+    uint8_t b_before = pc_mocks_get_brightness();
+    sim_ptr_drag(indev, 120, 159, 230, 159, 5);
+    if (shell_ui_get_current_col() != 1) {
+        fprintf(stderr, "FAIL: dragging brightness slider triggered swipe (col=%d)\n",
+                shell_ui_get_current_col());
+        lv_indev_delete(indev);
+        return 1;
+    }
+    if (pc_mocks_get_brightness() == b_before) {
+        fprintf(stderr, "FAIL: dragging brightness slider did not update brightness\n");
+        lv_indev_delete(indev);
+        return 1;
+    }
+    pc_mocks_set_brightness(orig_brightness);
+
+    /* 3. Swipe right back to Launcher, then normal tap on card "Exemplo" must open app */
+    sim_ptr_drag(indev, 80, 89, 200, 89, 5);
+    if (shell_ui_get_current_col() != 0) {
+        fprintf(stderr, "FAIL: swipe right back to Launcher failed (col=%d)\n",
+                shell_ui_get_current_col());
+        lv_indev_delete(indev);
+        return 1;
+    }
+    sim_ptr_step(indev, true, 160, 89, 2);
+    sim_ptr_step(indev, true, 163, 90, 1); /* 3 px jitter: still a click */
+    sim_ptr_step(indev, false, 163, 90, 3);
+    if (!app_example_is_running() || shell_ui_get_current_col() != 1) {
+        fprintf(stderr, "FAIL: normal tap on Launcher card did not open app (running=%d col=%d)\n",
+                (int)app_example_is_running(), shell_ui_get_current_col());
+        lv_indev_delete(indev);
+        return 1;
+    }
+
+    /* 4. Exact video bug: swipe left ON TOP of "Sair de Exemplo?" card must return to app col 1 */
+    shell_ui_goto_col(0);
+    run_frames(3);
+    sim_ptr_drag(indev, 220, 86, 100, 86, 6);
+    if (!app_example_is_running() || shell_ui_get_current_col() != 1) {
+        fprintf(stderr, "FAIL: swipe left over Exit card broke (running=%d col=%d)\n",
+                (int)app_example_is_running(), shell_ui_get_current_col());
+        lv_indev_delete(indev);
+        return 1;
+    }
+
+    /* 5. Single-frame fast flick over "Sair de Exemplo?" card */
+    shell_ui_goto_col(0);
+    run_frames(3);
+    sim_ptr_step(indev, true, 220, 86, 1);
+    sim_ptr_step(indev, false, 100, 86, 2);
+    if (!app_example_is_running() || shell_ui_get_current_col() != 1) {
+        fprintf(stderr, "FAIL: fast flick over Exit card broke (running=%d col=%d)\n",
+                (int)app_example_is_running(), shell_ui_get_current_col());
+        lv_indev_delete(indev);
+        return 1;
+    }
+
+    /* 6. Swipe left starting ON TOP of app button "+Passo" must NOT change step */
+    uint32_t step_before = app_example_get_step();
+    sim_ptr_drag(indev, 212, 145, 90, 145, 6);
+    if (app_example_get_step() != step_before || shell_ui_get_current_col() != 2) {
+        fprintf(stderr, "FAIL: swipe over +Passo button failed (step=%lu->%lu col=%d)\n",
+                (unsigned long)step_before, (unsigned long)app_example_get_step(),
+                shell_ui_get_current_col());
+        lv_indev_delete(indev);
+        return 1;
+    }
+
+    /* Cleanup */
+    shell_ui_handle_home_button();
+    run_frames(3);
+    lv_indev_delete(indev);
+    run_frames(2);
+    return 0;
 }
 
 static bool assert_snap_case(int w, int h, WPARAM edge, int expected)
@@ -476,6 +900,82 @@ static int run_smoke_test(lv_display_t *disp, int initial_zoom)
     shell_ui_handle_home_button();
     run_frames(4);
 
+    /* Open app_example -> OTA stops app, starts SoftAP and keeps screen on */
+    if (!shell_ui_open_app("app_example")) {
+        fprintf(stderr, "FAIL: failed reopening app_example for OTA test\n");
+        return 1;
+    }
+    run_frames(3);
+    shell_ui_push_subscreen(SHELL_SUBSCREEN_OTA);
+    run_frames(4);
+    if (app_example_is_running()) {
+        fprintf(stderr, "FAIL: opening OTA must stop active app\n");
+        return 1;
+    }
+    if (!wifi_service_is_active() || !wifi_service_is_softap_active()) {
+        fprintf(stderr, "FAIL: OTA screen must acquire Wi-Fi and start SoftAP\n");
+        return 1;
+    }
+    if (!shell_ui_wants_keep_screen_on()) {
+        fprintf(stderr, "FAIL: OTA screen must keep screen on\n");
+        return 1;
+    }
+
+    /* Active OTA upload blocks swipe right, pop and Home button */
+    ota_status_t ost;
+    ota_service_get_status(&ost);
+    if (ota_service_handle_upload_begin(ost.creds.pin, 1024, 4U * 1024U * 1024U, false) != 200) {
+        fprintf(stderr, "FAIL: simulated OTA upload begin rejected\n");
+        return 1;
+    }
+    run_frames(3);
+    shell_ui_navigate_swipe(SHELL_SWIPE_RIGHT);
+    shell_ui_handle_home_button();
+    run_frames(3);
+    if (shell_ui_get_top_subscreen() != SHELL_SUBSCREEN_OTA) {
+        fprintf(stderr, "FAIL: OTA upload must block back/swipe/Home\n");
+        return 1;
+    }
+
+    ota_service_handle_upload_abort("Smoke test abort");
+    run_frames(2);
+    shell_ui_pop_subscreen();
+    run_frames(3);
+    if (wifi_service_is_active() || shell_ui_wants_keep_screen_on()) {
+        fprintf(stderr, "FAIL: leaving OTA must release Wi-Fi and allow screen sleep\n");
+        return 1;
+    }
+
+    /* Wi-Fi Logs screen starts session, stays alive in background, stops explicitly */
+    shell_ui_push_subscreen(SHELL_SUBSCREEN_WIFI_LOGS);
+    run_frames(3);
+    if (!ota_service_is_log_active() || !wifi_service_is_active()) {
+        fprintf(stderr, "FAIL: Wi-Fi Logs screen must activate log session and Wi-Fi\n");
+        return 1;
+    }
+    shell_ui_pop_subscreen();
+    run_frames(2);
+    if (!ota_service_is_log_active() || !wifi_service_is_active()) {
+        fprintf(stderr, "FAIL: Wi-Fi Logs must stay active in background after leaving screen\n");
+        return 1;
+    }
+    ota_service_stop_log_session();
+    if (wifi_service_is_active() || ota_service_is_log_active()) {
+        fprintf(stderr, "FAIL: stopping Wi-Fi Logs must release Wi-Fi\n");
+        return 1;
+    }
+
+    shell_ui_handle_home_button();
+    run_frames(4);
+
+    if (run_pointer_swipe_over_buttons_test() != 0) {
+        return 1;
+    }
+
+    if (run_hid_e2e_test() != 0) {
+        return 1;
+    }
+
     pc_mem_stats_t mem_after;
     pc_mem_get_stats(&mem_after, false, false);
     if (mem_after.internal_used_bytes != mem_base.internal_used_bytes ||
@@ -502,8 +1002,10 @@ static void print_help(int zoom)
 {
     printf("=== ESP32-S3 Modular System - PC Simulator (320x172 @ %dx) ===\n", zoom);
     printf("Mouse drag left/right : Swipe entre telas / Exit App / Voltar\n");
+    printf("Setas / Enter / Esc   : Navegar foco / Confirmar / Voltar (HID)\n");
+    printf("PageUp / PageDown     : Trocar pagina | H = Home | R = Rotacionar | T = Gatilho\n");
+    printf("Joystick (XInput/WinMM): D-pad/Esq=Mover, A=Entrar, X=Voltar, LB/RB=Pag, Start=Home\n");
     printf("Window border drag    : Redimensionar em escala inteira (1x..6x)\n");
-    printf("H ou Esc = Home (Launcher) | R = Rotacionar 90/270 | T = Gatilho Exemplo\n");
     printf("===============================================================\n");
     fflush(stdout);
 }
@@ -570,6 +1072,7 @@ int main(int argc, char **argv)
         return rc;
     }
 
+    pc_hid_input_init();
     print_help(zoom);
     s_last_app = app_manager_get_active();
     s_last_sub = shell_ui_get_top_subscreen();
@@ -585,6 +1088,8 @@ int main(int argc, char **argv)
         }
         Sleep(wait_ms > 0 ? wait_ms : 1);
     }
+
+    pc_hid_input_deinit();
 
     pc_display_deinit();
     return 0;

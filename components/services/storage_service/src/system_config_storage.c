@@ -1,11 +1,19 @@
 #include "system_config_storage.h"
 #include "esp_log.h"
+#include <string.h>
 
 static const char *TAG = "sys_cfg_storage";
 
-#define SYS_CFG_NAMESPACE      "sys_cfg"
-#define SYS_CFG_KEY_ROTATION   "rotation"
-#define SYS_CFG_KEY_BRIGHTNESS "brightness"
+#define SYS_CFG_NAMESPACE        "sys_cfg"
+#define SYS_CFG_KEY_ROTATION     "rotation"
+#define SYS_CFG_KEY_BRIGHTNESS   "brightness"
+#define SYS_CFG_KEY_HID_AUTORECO "hid_autorec"
+#define SYS_CFG_KEY_HID_LIST     "hid_paired"
+
+typedef struct {
+    uint8_t count;
+    system_paired_hid_t items[SYSTEM_CONFIG_MAX_PAIRED_HIDS];
+} paired_hid_blob_t;
 
 bool system_config_is_valid_rotation(uint16_t rotation)
 {
@@ -23,8 +31,94 @@ uint8_t system_config_clamp_brightness(int brightness)
     return (uint8_t)brightness;
 }
 
+static bool mac_is_zero(const uint8_t mac[6])
+{
+    for (int i = 0; i < 6; i++) {
+        if (mac[i] != 0) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static void blob_upsert(paired_hid_blob_t *blob, const system_paired_hid_t *item)
+{
+    int idx = -1;
+    for (int i = 0; i < (int)blob->count && i < SYSTEM_CONFIG_MAX_PAIRED_HIDS; i++) {
+        if (memcmp(blob->items[i].mac, item->mac, 6) == 0) {
+            idx = i;
+            break;
+        }
+    }
+    if (idx < 0) {
+        if (blob->count < SYSTEM_CONFIG_MAX_PAIRED_HIDS) {
+            idx = (int)blob->count++;
+        } else {
+            /* Evict oldest (index 0) and shift left */
+            memmove(&blob->items[0], &blob->items[1],
+                    (SYSTEM_CONFIG_MAX_PAIRED_HIDS - 1) * sizeof(system_paired_hid_t));
+            idx = SYSTEM_CONFIG_MAX_PAIRED_HIDS - 1;
+        }
+    }
+    blob->items[idx] = *item;
+    blob->items[idx].name[SYSTEM_CONFIG_HID_NAME_LEN - 1] = '\0';
+}
+
+static bool blob_remove(paired_hid_blob_t *blob, const uint8_t mac[6])
+{
+    for (int i = 0; i < (int)blob->count && i < SYSTEM_CONFIG_MAX_PAIRED_HIDS; i++) {
+        if (memcmp(blob->items[i].mac, mac, 6) == 0) {
+            for (int j = i; j < (int)blob->count - 1; j++) {
+                blob->items[j] = blob->items[j + 1];
+            }
+            blob->count--;
+            memset(&blob->items[blob->count], 0, sizeof(system_paired_hid_t));
+            return true;
+        }
+    }
+    return false;
+}
+
 #if !defined(HOST_TESTING) && !defined(PC_SIMULATOR)
 #include "nvs.h"
+
+static bool load_blob_nvs(paired_hid_blob_t *blob)
+{
+    memset(blob, 0, sizeof(*blob));
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(SYS_CFG_NAMESPACE, NVS_READONLY, &handle);
+    if (err != ESP_OK) {
+        return false;
+    }
+    size_t len = sizeof(*blob);
+    err = nvs_get_blob(handle, SYS_CFG_KEY_HID_LIST, blob, &len);
+    nvs_close(handle);
+    if (err != ESP_OK || len != sizeof(*blob) || blob->count > SYSTEM_CONFIG_MAX_PAIRED_HIDS) {
+        memset(blob, 0, sizeof(*blob));
+        return false;
+    }
+    return true;
+}
+
+static bool save_blob_nvs(const paired_hid_blob_t *blob)
+{
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(SYS_CFG_NAMESPACE, NVS_READWRITE, &handle);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "nvs_open failed: %s", esp_err_to_name(err));
+        return false;
+    }
+    err = nvs_set_blob(handle, SYS_CFG_KEY_HID_LIST, blob, sizeof(*blob));
+    if (err == ESP_OK) {
+        err = nvs_commit(handle);
+    }
+    nvs_close(handle);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Failed saving paired HIDs: %s", esp_err_to_name(err));
+        return false;
+    }
+    return true;
+}
 
 uint16_t system_config_load_rotation(uint16_t default_rotation)
 {
@@ -115,9 +209,95 @@ bool system_config_save_brightness(uint8_t brightness)
     }
     return true;
 }
+
+bool system_config_load_hid_auto_reconnect(bool default_enabled)
+{
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(SYS_CFG_NAMESPACE, NVS_READONLY, &handle);
+    if (err != ESP_OK) {
+        return default_enabled;
+    }
+    uint8_t val = default_enabled ? 1U : 0U;
+    err = nvs_get_u8(handle, SYS_CFG_KEY_HID_AUTORECO, &val);
+    nvs_close(handle);
+    if (err != ESP_OK) {
+        return default_enabled;
+    }
+    return val != 0U;
+}
+
+bool system_config_save_hid_auto_reconnect(bool enabled)
+{
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(SYS_CFG_NAMESPACE, NVS_READWRITE, &handle);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "nvs_open failed: %s", esp_err_to_name(err));
+        return false;
+    }
+    err = nvs_set_u8(handle, SYS_CFG_KEY_HID_AUTORECO, enabled ? 1U : 0U);
+    if (err == ESP_OK) {
+        err = nvs_commit(handle);
+    }
+    nvs_close(handle);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Failed saving hid_autorec: %s", esp_err_to_name(err));
+        return false;
+    }
+    return true;
+}
+
+int system_config_load_paired_hids(system_paired_hid_t *out_list, int max_items)
+{
+    if (out_list == NULL || max_items <= 0) {
+        return 0;
+    }
+    paired_hid_blob_t blob;
+    (void)load_blob_nvs(&blob);
+    int n = (int)blob.count < max_items ? (int)blob.count : max_items;
+    if (n > 0) {
+        memcpy(out_list, blob.items, (size_t)n * sizeof(system_paired_hid_t));
+    }
+    return n;
+}
+
+bool system_config_upsert_paired_hid(const system_paired_hid_t *item)
+{
+    if (item == NULL || mac_is_zero(item->mac)) {
+        return false;
+    }
+    paired_hid_blob_t blob;
+    (void)load_blob_nvs(&blob);
+    blob_upsert(&blob, item);
+    return save_blob_nvs(&blob);
+}
+
+bool system_config_remove_paired_hid(const uint8_t mac[6])
+{
+    if (mac == NULL) {
+        return false;
+    }
+    paired_hid_blob_t blob;
+    if (!load_blob_nvs(&blob)) {
+        return false;
+    }
+    if (!blob_remove(&blob, mac)) {
+        return false;
+    }
+    return save_blob_nvs(&blob);
+}
+
+bool system_config_clear_paired_hids(void)
+{
+    paired_hid_blob_t blob;
+    memset(&blob, 0, sizeof(blob));
+    return save_blob_nvs(&blob);
+}
 #else
 static uint16_t s_mock_rot = 90U;
 static uint8_t s_mock_bright = 60U;
+static bool s_mock_hid_autorec = false;
+static bool s_mock_hid_autorec_set = false;
+static paired_hid_blob_t s_mock_hid_blob = {0};
 
 uint16_t system_config_load_rotation(uint16_t default_rotation)
 {
@@ -142,6 +322,53 @@ uint8_t system_config_load_brightness(uint8_t default_brightness)
 bool system_config_save_brightness(uint8_t brightness)
 {
     s_mock_bright = system_config_clamp_brightness(brightness);
+    return true;
+}
+
+bool system_config_load_hid_auto_reconnect(bool default_enabled)
+{
+    return s_mock_hid_autorec_set ? s_mock_hid_autorec : default_enabled;
+}
+
+bool system_config_save_hid_auto_reconnect(bool enabled)
+{
+    s_mock_hid_autorec = enabled;
+    s_mock_hid_autorec_set = true;
+    return true;
+}
+
+int system_config_load_paired_hids(system_paired_hid_t *out_list, int max_items)
+{
+    if (out_list == NULL || max_items <= 0) {
+        return 0;
+    }
+    int n = (int)s_mock_hid_blob.count < max_items ? (int)s_mock_hid_blob.count : max_items;
+    if (n > 0) {
+        memcpy(out_list, s_mock_hid_blob.items, (size_t)n * sizeof(system_paired_hid_t));
+    }
+    return n;
+}
+
+bool system_config_upsert_paired_hid(const system_paired_hid_t *item)
+{
+    if (item == NULL || mac_is_zero(item->mac)) {
+        return false;
+    }
+    blob_upsert(&s_mock_hid_blob, item);
+    return true;
+}
+
+bool system_config_remove_paired_hid(const uint8_t mac[6])
+{
+    if (mac == NULL) {
+        return false;
+    }
+    return blob_remove(&s_mock_hid_blob, mac);
+}
+
+bool system_config_clear_paired_hids(void)
+{
+    memset(&s_mock_hid_blob, 0, sizeof(s_mock_hid_blob));
     return true;
 }
 #endif

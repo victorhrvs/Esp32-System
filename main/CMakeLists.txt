@@ -10,6 +10,7 @@ idf_component_register(
         storage_service
         bluetooth
         wifi
+        ota_service
         core
         app_example
         espressif__esp_lvgl_port

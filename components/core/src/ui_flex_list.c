@@ -38,6 +38,7 @@ lv_obj_t *ui_flex_list_add_button(lv_obj_t *list, const char *symbol_icon, const
     lv_obj_set_flex_flow(btn, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(btn, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_add_style(btn, &s_style_btn_base, 0);
+    lv_obj_set_user_flag(btn, 0U, true);
 
     if (symbol_icon != NULL && symbol_icon[0] != '\0') {
         lv_obj_t *icon_lbl = lv_label_create(btn);
@@ -55,10 +56,16 @@ lv_obj_t *ui_flex_list_add_button(lv_obj_t *list, const char *symbol_icon, const
     return btn;
 }
 
+bool ui_flex_list_is_item(lv_obj_t *obj)
+{
+    return (obj != NULL) && lv_obj_get_user_flag(obj, 0U);
+}
+
 #else
 lv_obj_t *ui_flex_list_create(lv_obj_t *parent) { (void)parent; return NULL; }
 lv_obj_t *ui_flex_list_add_button(lv_obj_t *list, const char *symbol_icon, const char *txt)
 {
     (void)list; (void)symbol_icon; (void)txt; return NULL;
 }
+bool ui_flex_list_is_item(lv_obj_t *obj) { (void)obj; return false; }
 #endif

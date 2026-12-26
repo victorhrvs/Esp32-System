@@ -1,5 +1,6 @@
 #include "wifi_service.h"
 
+#include <stdio.h>
 #include <string.h>
 #include "esp_log.h"
 
@@ -8,6 +9,7 @@ static const char *TAG = "wifi_service";
 static int s_refcount = 0;
 static bool s_active = false;
 static bool s_connected = false;
+static bool s_softap_active = false;
 static wifi_service_ops_t s_custom_ops = {0};
 static bool s_has_custom_ops = false;
 
@@ -17,9 +19,11 @@ static bool s_has_custom_ops = false;
 #include "esp_wifi.h"
 #include "esp_event.h"
 #include "esp_netif.h"
+#include "esp_mac.h"
 
 static SemaphoreHandle_t s_wifi_mutex = NULL;
 static esp_netif_t *s_sta_netif = NULL;
+static esp_netif_t *s_ap_netif = NULL;
 static bool s_netif_inited = false;
 static esp_event_handler_instance_t s_wifi_evt_inst = NULL;
 static esp_event_handler_instance_t s_ip_evt_inst = NULL;
@@ -109,6 +113,7 @@ static void real_deinit_stack(void)
     (void)esp_wifi_stop();
     (void)esp_wifi_deinit();
     s_connected = false;
+    s_softap_active = false;
     ESP_LOGI(TAG, "Wi-Fi released");
 }
 
@@ -131,11 +136,67 @@ static void real_disconnect_sta(void)
     (void)esp_wifi_disconnect();
     s_connected = false;
 }
+
+static bool real_start_softap(const char *ssid, const char *password)
+{
+    if (s_ap_netif == NULL) {
+        s_ap_netif = esp_netif_create_default_wifi_ap();
+        if (s_ap_netif == NULL) {
+            ESP_LOGE(TAG, "Failed to create default Wi-Fi AP netif");
+            return false;
+        }
+    }
+
+    wifi_config_t cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    snprintf((char *)cfg.ap.ssid, sizeof(cfg.ap.ssid), "%s", ssid);
+    cfg.ap.ssid_len = (uint8_t)strlen(ssid);
+    snprintf((char *)cfg.ap.password, sizeof(cfg.ap.password), "%s", password);
+    cfg.ap.channel = 1;
+    cfg.ap.max_connection = 2;
+    cfg.ap.authmode = WIFI_AUTH_WPA2_PSK;
+    cfg.ap.pmf_cfg.capable = true;
+    cfg.ap.pmf_cfg.required = false;
+
+    (void)esp_wifi_stop();
+    esp_err_t err = esp_wifi_set_mode(WIFI_MODE_AP);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "esp_wifi_set_mode(AP) failed: %s", esp_err_to_name(err));
+        return false;
+    }
+    err = esp_wifi_set_config(WIFI_IF_AP, &cfg);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "esp_wifi_set_config(AP) failed: %s", esp_err_to_name(err));
+        return false;
+    }
+    err = esp_wifi_start();
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "esp_wifi_start(AP) failed: %s", esp_err_to_name(err));
+        return false;
+    }
+
+    s_connected = false;
+    ESP_LOGI(TAG, "SoftAP started (SSID=%s, ch=1, max_conn=2)", ssid);
+    return true;
+}
+
+static void real_stop_softap(void)
+{
+    (void)esp_wifi_stop();
+    (void)esp_wifi_set_mode(WIFI_MODE_STA);
+    (void)esp_wifi_start();
+    ESP_LOGI(TAG, "SoftAP stopped");
+}
+
+static bool real_get_mac(uint8_t out_mac[6])
+{
+    return (esp_read_mac(out_mac, ESP_MAC_WIFI_SOFTAP) == ESP_OK);
+}
 #else
 static void lock_wifi(void) {}
 static void unlock_wifi(void) {}
 static bool real_init_stack(void) { return true; }
-static void real_deinit_stack(void) {}
+static void real_deinit_stack(void) { s_softap_active = false; }
 static bool real_connect_sta(const char *ssid, const char *password)
 {
     (void)ssid;
@@ -144,6 +205,20 @@ static bool real_connect_sta(const char *ssid, const char *password)
     return true;
 }
 static void real_disconnect_sta(void) { s_connected = false; }
+static bool real_start_softap(const char *ssid, const char *password)
+{
+    (void)ssid;
+    (void)password;
+    s_connected = false;
+    return true;
+}
+static void real_stop_softap(void) {}
+static bool real_get_mac(uint8_t out_mac[6])
+{
+    static const uint8_t s_mock_mac[6] = {0x68, 0xEE, 0x8F, 0xDA, 0xE1, 0x40};
+    memcpy(out_mac, s_mock_mac, 6);
+    return true;
+}
 #endif
 
 void wifi_service_set_ops(const wifi_service_ops_t *ops)
@@ -193,6 +268,7 @@ void wifi_service_release(void)
         }
         s_active = false;
         s_connected = false;
+        s_softap_active = false;
     }
     unlock_wifi();
 }
@@ -243,4 +319,65 @@ void wifi_service_disconnect(void)
 bool wifi_service_is_connected(void)
 {
     return s_connected;
+}
+
+bool wifi_service_start_softap(const char *ssid, const char *password)
+{
+    if (ssid == NULL || password == NULL) {
+        return false;
+    }
+    size_t ssid_len = strlen(ssid);
+    size_t pass_len = strlen(password);
+    if (ssid_len == 0 || ssid_len > 32 || pass_len < 8 || pass_len > 63) {
+        return false;
+    }
+
+    lock_wifi();
+    if (!s_active) {
+        unlock_wifi();
+        return false;
+    }
+    bool ok = s_has_custom_ops && s_custom_ops.start_softap != NULL
+                  ? s_custom_ops.start_softap(ssid, password)
+                  : real_start_softap(ssid, password);
+    if (ok) {
+        s_softap_active = true;
+        s_connected = false;
+    }
+    unlock_wifi();
+    return ok;
+}
+
+void wifi_service_stop_softap(void)
+{
+    lock_wifi();
+    if (!s_active || !s_softap_active) {
+        unlock_wifi();
+        return;
+    }
+    if (s_has_custom_ops && s_custom_ops.stop_softap != NULL) {
+        s_custom_ops.stop_softap();
+    } else {
+        real_stop_softap();
+    }
+    s_softap_active = false;
+    unlock_wifi();
+}
+
+bool wifi_service_is_softap_active(void)
+{
+    return s_softap_active;
+}
+
+bool wifi_service_get_mac(uint8_t out_mac[6])
+{
+    if (out_mac == NULL) {
+        return false;
+    }
+    lock_wifi();
+    bool ok = s_has_custom_ops && s_custom_ops.get_mac != NULL
+                  ? s_custom_ops.get_mac(out_mac)
+                  : real_get_mac(out_mac);
+    unlock_wifi();
+    return ok;
 }

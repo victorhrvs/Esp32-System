@@ -191,6 +191,14 @@ void app_manager_tick(uint32_t dt_ms)
     }
 }
 
+bool app_manager_dispatch_hid(const hid_event_t *ev)
+{
+    if (ev == NULL || s_active_app == NULL || s_active_app->on_hid_event == NULL) {
+        return false;
+    }
+    return s_active_app->on_hid_event(ev);
+}
+
 bool app_manager_register_trigger(const app_trigger_t *trigger)
 {
     if (trigger == NULL || trigger->app_id == NULL || trigger->should_activate == NULL) {

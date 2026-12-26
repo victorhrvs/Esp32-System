@@ -1,6 +1,7 @@
 #include "settings_screen.h"
 #include "ui_flex_list.h"
 #include "storage_service.h"
+#include "ble_service.h"
 
 #include <stdio.h>
 #include "esp_log.h"
@@ -35,6 +36,30 @@ static void ble_btn_cb(lv_event_t *e)
 {
     if (lv_event_get_code(e) == LV_EVENT_CLICKED && s_cbs.on_open_ble_scan != NULL) {
         s_cbs.on_open_ble_scan();
+    }
+}
+
+static void ota_btn_cb(lv_event_t *e)
+{
+    if (lv_event_get_code(e) == LV_EVENT_CLICKED && s_cbs.on_open_ota != NULL) {
+        s_cbs.on_open_ota();
+    }
+}
+
+static void wifi_logs_btn_cb(lv_event_t *e)
+{
+    if (lv_event_get_code(e) == LV_EVENT_CLICKED && s_cbs.on_open_wifi_logs != NULL) {
+        s_cbs.on_open_wifi_logs();
+    }
+}
+
+static void hid_autorec_sw_cb(lv_event_t *e)
+{
+    if (lv_event_get_code(e) == LV_EVENT_VALUE_CHANGED) {
+        lv_obj_t *sw = (lv_obj_t *)lv_event_get_target(e);
+        bool en = lv_obj_has_state(sw, LV_STATE_CHECKED);
+        (void)ble_service_set_auto_reconnect(en);
+        ESP_LOGI(TAG, "HID auto-reconnect -> %s", en ? "ON" : "OFF");
     }
 }
 
@@ -146,6 +171,34 @@ void settings_screen_init(lv_obj_t *parent, const settings_screen_callbacks_t *c
 
     lv_obj_t *btn_ble = ui_flex_list_add_button(list, LV_SYMBOL_BLUETOOTH, "Sincronizar Bluetooth");
     lv_obj_add_event_cb(btn_ble, ble_btn_cb, LV_EVENT_CLICKED, NULL);
+
+    lv_obj_t *row_hid = lv_obj_create(list);
+    lv_obj_set_size(row_hid, lv_pct(100), 34);
+    lv_obj_set_style_bg_color(row_hid, lv_color_make(35, 35, 48), 0);
+    lv_obj_set_style_border_color(row_hid, lv_color_make(60, 60, 80), 0);
+    lv_obj_set_style_border_width(row_hid, 1, 0);
+    lv_obj_set_style_radius(row_hid, 6, 0);
+    lv_obj_set_style_pad_hor(row_hid, 8, 0);
+    lv_obj_set_style_pad_ver(row_hid, 2, 0);
+    lv_obj_set_flex_flow(row_hid, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(row_hid, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_scrollable(row_hid, false);
+    lv_obj_t *hid_lbl = lv_label_create(row_hid);
+    lv_label_set_text(hid_lbl, "Auto-reconectar HID");
+    lv_obj_set_style_text_font(hid_lbl, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_color(hid_lbl, lv_color_make(235, 238, 245), 0);
+    lv_obj_t *hid_sw = lv_switch_create(row_hid);
+    lv_obj_set_size(hid_sw, 38, 20);
+    if (ble_service_get_auto_reconnect()) {
+        lv_obj_add_state(hid_sw, LV_STATE_CHECKED);
+    }
+    lv_obj_add_event_cb(hid_sw, hid_autorec_sw_cb, LV_EVENT_VALUE_CHANGED, NULL);
+
+    lv_obj_t *btn_ota = ui_flex_list_add_button(list, LV_SYMBOL_UPLOAD, "Atualizacao OTA");
+    lv_obj_add_event_cb(btn_ota, ota_btn_cb, LV_EVENT_CLICKED, NULL);
+
+    lv_obj_t *btn_logs = ui_flex_list_add_button(list, LV_SYMBOL_WIFI, "Logs Wi-Fi");
+    lv_obj_add_event_cb(btn_logs, wifi_logs_btn_cb, LV_EVENT_CLICKED, NULL);
 
     lv_obj_t *btn_rot = ui_flex_list_add_button(list, LV_SYMBOL_REFRESH, "Rotacionar Tela (90 / 270)");
     s_rot_val_lbl = lv_label_create(btn_rot);

@@ -17,23 +17,28 @@ set(REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/..")
 set(EMBEDDED_SOURCES
     "${REPO_ROOT}/components/core/src/app_manager.c"
     "${REPO_ROOT}/components/core/src/screen_power.c"
+    "${REPO_ROOT}/components/core/src/hid_input.c"
     "${REPO_ROOT}/components/core/src/ui_flex_list.c"
     "${REPO_ROOT}/components/core/src/shell_ui.c"
     "${REPO_ROOT}/components/core/src/launcher_screen.c"
     "${REPO_ROOT}/components/core/src/system_info_screen.c"
     "${REPO_ROOT}/components/core/src/settings_screen.c"
     "${REPO_ROOT}/components/core/src/ble_scan_screen.c"
+    "${REPO_ROOT}/components/core/src/ota_screen.c"
+    "${REPO_ROOT}/components/core/src/wifi_log_screen.c"
     "${REPO_ROOT}/components/drivers/system_hal/src/system_hal.c"
     "${REPO_ROOT}/components/services/storage_service/src/storage_service.c"
     "${REPO_ROOT}/components/services/storage_service/src/system_config_storage.c"
     "${REPO_ROOT}/components/services/bluetooth/src/ble_service.c"
     "${REPO_ROOT}/components/services/wifi/src/wifi_service.c"
+    "${REPO_ROOT}/components/services/ota_service/src/ota_service.c"
     "${REPO_ROOT}/apps/app_example/src/app_example.c"
 )
 
 add_executable(system_pc_sim
     src/main.c
     src/pc_display.c
+    src/pc_hid_input.c
     src/pc_mem_tracker.c
     src/pc_mocks.c
     ${EMBEDDED_SOURCES}
@@ -52,6 +57,7 @@ target_include_directories(system_pc_sim PRIVATE
     "${REPO_ROOT}/components/services/storage_service/include"
     "${REPO_ROOT}/components/services/bluetooth/include"
     "${REPO_ROOT}/components/services/wifi/include"
+    "${REPO_ROOT}/components/services/ota_service/include"
     "${REPO_ROOT}/apps/app_example/include"
 )
 
@@ -74,5 +80,6 @@ target_link_libraries(system_pc_sim PRIVATE
     user32
     comctl32
     imm32
+    winmm
     m
 )

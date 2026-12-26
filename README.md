@@ -35,6 +35,12 @@ cd unity-app
 cd unity-app
 . C:\Espressif\tools\Microsoft.v6.1.1.PowerShell_profile.ps1; idf.py -B build_supermini -D SDKCONFIG=build_supermini/sdkconfig -D SDKCONFIG_DEFAULTS=sdkconfig.supermini build
 
+# OTA local + Logs Wi-Fi (build + upload + monitor) — veja tools/README.md
+.\tools\ota.ps1
+
+# OTA A/B real no ESP32-S3 SuperMini (4 MB, modo headless) — veja SUPERMINI_OTA.md
+.\tools\ota.ps1 -SuperMini
+
 # Simulador Windows
 .\pc_simulator\run.ps1 -Rebuild
 .\pc_simulator\run.ps1 -SmokeTest

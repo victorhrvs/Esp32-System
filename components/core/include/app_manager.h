@@ -4,6 +4,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include "lvgl.h"
+#include "hid_input.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -36,6 +37,7 @@ typedef struct {
 
     bool (*wants_keep_screen_on)(void);
     void (*on_periodic_tick)(uint32_t dt_ms);
+    bool (*on_hid_event)(const hid_event_t *ev);
 } app_desc_t;
 
 typedef struct {
@@ -65,6 +67,7 @@ bool app_manager_stop_active(void);
 const app_desc_t *app_manager_get_active(void);
 bool app_manager_wants_keep_screen_on(void);
 void app_manager_tick(uint32_t dt_ms);
+bool app_manager_dispatch_hid(const hid_event_t *ev);
 
 bool app_manager_register_trigger(const app_trigger_t *trigger);
 void app_manager_poll_triggers(void);

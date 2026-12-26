@@ -9,7 +9,7 @@ list(APPEND EXTRA_COMPONENT_DIRS
     "../managed_components"
 )
 
-set(TEST_COMPONENTS "core storage_service bluetooth wifi system_hal app_example" CACHE STRING "List of components to test")
+set(TEST_COMPONENTS "core storage_service bluetooth wifi ota_service system_hal app_example" CACHE STRING "List of components to test")
 
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 idf_build_set_property(MINIMAL_BUILD ON)

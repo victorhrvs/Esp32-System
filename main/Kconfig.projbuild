@@ -1,0 +1,13 @@
+menu "ESP32-S3 Modular System"
+
+    config SYSTEM_HEADLESS_BENCH
+        bool "Headless bench mode (ESP32-S3 SuperMini OTA testing without LCD/Touch)"
+        default n
+        help
+            Initializes the firmware without SPI/I2C/LCD/Touch/SD/Battery peripherals
+            so the real OTA A/B SoftAP flow and Wi-Fi log streaming can be tested on
+            an ESP32-S3 SuperMini. Prints ephemeral session credentials (SSID, WPA2
+            password, PIN) to the serial monitor and uses the BOOT button (GPIO0) to
+            restart or stop the OTA session. Keep disabled for the Waveshare display.
+
+endmenu

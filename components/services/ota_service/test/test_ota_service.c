@@ -1,0 +1,310 @@
+#include <stdio.h>
+#include <string.h>
+#include "unity.h"
+#include "ota_service.h"
+#include "wifi_service.h"
+#include "system_hal.h"
+
+static uint32_t s_fake_now = 1000U;
+static uint32_t s_fake_rng = 0x12345U;
+static int s_http_starts = 0;
+static int s_http_stops = 0;
+static int s_restarts = 0;
+static int s_ota_begins = 0;
+static int s_ota_writes = 0;
+static int s_ota_ends = 0;
+static int s_ota_aborts = 0;
+static int s_ota_set_boots = 0;
+static int s_wifi_acquires = 0;
+static float s_fake_vbat = 4.10f;
+static bool s_fake_has_bat = true;
+
+static uint32_t mock_rng(void)
+{
+    s_fake_rng = s_fake_rng * 1103515245U + 12345U;
+    return s_fake_rng;
+}
+static uint32_t mock_now(void) { return s_fake_now; }
+static bool mock_start_http(bool ota_en, bool log_en) { (void)ota_en; (void)log_en; s_http_starts++; return true; }
+static void mock_stop_http(void) { s_http_stops++; }
+static void mock_restart(void) { s_restarts++; }
+static bool mock_ota_begin(size_t sz) { (void)sz; s_ota_begins++; return true; }
+static bool mock_ota_write(const uint8_t *d, size_t l) { (void)d; (void)l; s_ota_writes++; return true; }
+static bool mock_ota_end(void) { s_ota_ends++; return true; }
+static void mock_ota_abort(void) { s_ota_aborts++; }
+static bool mock_ota_set_boot(void) { s_ota_set_boots++; return true; }
+
+static bool mock_wifi_init(void) { s_wifi_acquires++; return true; }
+static void mock_wifi_deinit(void) {}
+static bool mock_wifi_ap_start(const char *s, const char *p) { (void)s; (void)p; return true; }
+static void mock_wifi_ap_stop(void) {}
+static bool mock_wifi_mac(uint8_t m[6])
+{
+    m[0] = 0x68; m[1] = 0xEE; m[2] = 0x8F; m[3] = 0xDA; m[4] = 0xE1; m[5] = 0x40;
+    return true;
+}
+
+static bool mock_hal(system_hal_info_t *out)
+{
+    out->has_battery = s_fake_has_bat;
+    out->battery_voltage_v = s_fake_vbat;
+    return true;
+}
+
+static void build_valid_header(uint8_t *buf, const char *proj_name, const char *ver)
+{
+    memset(buf, 0, OTA_IMG_HEADER_MIN_LEN);
+    buf[0] = 0xE9U;
+    buf[12] = 0x09U; /* ESP32-S3 LE16 */
+    buf[13] = 0x00U;
+    /* ESP_APP_DESC_MAGIC_WORD = 0xABCD5432 LE32 */
+    buf[32] = 0x32U; buf[33] = 0x54U; buf[34] = 0xCDU; buf[35] = 0xABU;
+    if (ver != NULL) {
+        strncpy((char *)(buf + 48), ver, 31);
+    }
+    if (proj_name != NULL) {
+        strncpy((char *)(buf + 80), proj_name, 31);
+    }
+}
+
+static void setup_mocks(void)
+{
+    s_fake_now = 1000U;
+    s_fake_rng = 0x12345U;
+    s_http_starts = s_http_stops = s_restarts = 0;
+    s_ota_begins = s_ota_writes = s_ota_ends = s_ota_aborts = s_ota_set_boots = 0;
+    s_wifi_acquires = 0;
+    s_fake_vbat = 4.10f;
+    s_fake_has_bat = true;
+
+    wifi_service_ops_t wops = {
+        .init_stack = mock_wifi_init,
+        .deinit_stack = mock_wifi_deinit,
+        .start_softap = mock_wifi_ap_start,
+        .stop_softap = mock_wifi_ap_stop,
+        .get_mac = mock_wifi_mac,
+    };
+    wifi_service_set_ops(&wops);
+    system_hal_set_provider(mock_hal);
+
+    ota_service_ops_t oops = {
+        .rng = mock_rng,
+        .now_ms = mock_now,
+        .start_http = mock_start_http,
+        .stop_http = mock_stop_http,
+        .restart_device = mock_restart,
+        .ota_begin = mock_ota_begin,
+        .ota_write = mock_ota_write,
+        .ota_end = mock_ota_end,
+        .ota_abort = mock_ota_abort,
+        .ota_set_boot = mock_ota_set_boot,
+    };
+    ota_service_set_ops(&oops);
+}
+
+static void teardown_mocks(void)
+{
+    ota_service_stop_log_session();
+    ota_service_stop_ota();
+    ota_service_set_ops(NULL);
+    system_hal_set_provider(NULL);
+    wifi_service_set_ops(NULL);
+}
+
+TEST_CASE("ota_service gera credenciais WPA2 e PIN validos", "[ota_service]")
+{
+    setup_mocks();
+    uint8_t mac[6] = {0x68, 0xEE, 0x8F, 0xDA, 0xE1, 0x40};
+    ota_session_creds_t c;
+
+    TEST_ASSERT_FALSE(ota_service_generate_credentials(NULL, mock_rng, &c));
+    TEST_ASSERT_FALSE(ota_service_generate_credentials(mac, mock_rng, NULL));
+    TEST_ASSERT_TRUE(ota_service_generate_credentials(mac, mock_rng, &c));
+
+    TEST_ASSERT_EQUAL_STRING("ESP32-OTA-E140", c.ssid);
+    TEST_ASSERT_EQUAL_STRING("192.168.4.1", c.ip);
+    TEST_ASSERT_EQUAL_UINT32(OTA_WPA2_PASS_LEN, (uint32_t)strlen(c.password));
+    TEST_ASSERT_EQUAL_UINT32(OTA_PIN_LEN, (uint32_t)strlen(c.pin));
+
+    for (size_t i = 0; i < OTA_WPA2_PASS_LEN; i++) {
+        char ch = c.password[i];
+        TEST_ASSERT_TRUE(ch != '0' && ch != 'O' && ch != '1' && ch != 'I');
+    }
+    for (size_t i = 0; i < OTA_PIN_LEN; i++) {
+        TEST_ASSERT_TRUE(c.pin[i] >= '0' && c.pin[i] <= '9');
+    }
+    teardown_mocks();
+}
+
+TEST_CASE("ota_service valida cabecalho .bin e fronteiras de tamanho", "[ota_service]")
+{
+    uint8_t hdr[OTA_IMG_HEADER_MIN_LEN];
+    char ver[32];
+    const size_t max_part = 4U * 1024U * 1024U;
+
+    build_valid_header(hdr, OTA_EXPECTED_PROJECT_NAME, "1.2.3");
+    TEST_ASSERT_EQUAL(OTA_IMG_ERR_TOO_SHORT,
+                      ota_service_validate_image_header(NULL, OTA_IMG_HEADER_MIN_LEN, 1024, max_part, ver, sizeof(ver)));
+    TEST_ASSERT_EQUAL(OTA_IMG_ERR_TOO_SHORT,
+                      ota_service_validate_image_header(hdr, OTA_IMG_HEADER_MIN_LEN - 1, 1024, max_part, ver, sizeof(ver)));
+    TEST_ASSERT_EQUAL(OTA_IMG_ERR_SIZE,
+                      ota_service_validate_image_header(hdr, sizeof(hdr), max_part + 1, max_part, ver, sizeof(ver)));
+    TEST_ASSERT_EQUAL(OTA_IMG_ERR_SIZE,
+                      ota_service_validate_image_header(hdr, sizeof(hdr), 0, max_part, ver, sizeof(ver)));
+    TEST_ASSERT_EQUAL(OTA_IMG_OK,
+                      ota_service_validate_image_header(hdr, sizeof(hdr), max_part, max_part, ver, sizeof(ver)));
+    TEST_ASSERT_EQUAL_STRING("1.2.3", ver);
+
+    hdr[0] = 0xAAU;
+    TEST_ASSERT_EQUAL(OTA_IMG_ERR_MAGIC,
+                      ota_service_validate_image_header(hdr, sizeof(hdr), 1024, max_part, NULL, 0));
+
+    build_valid_header(hdr, OTA_EXPECTED_PROJECT_NAME, "1.0");
+    hdr[12] = 0x05U; /* ESP32-C3 */
+    TEST_ASSERT_EQUAL(OTA_IMG_ERR_CHIP,
+                      ota_service_validate_image_header(hdr, sizeof(hdr), 1024, max_part, NULL, 0));
+
+    build_valid_header(hdr, OTA_EXPECTED_PROJECT_NAME, "1.0");
+    hdr[32] = 0x00U;
+    TEST_ASSERT_EQUAL(OTA_IMG_ERR_APP_DESC,
+                      ota_service_validate_image_header(hdr, sizeof(hdr), 1024, max_part, NULL, 0));
+
+    build_valid_header(hdr, "esp32s3_unit_test", "1.0");
+    TEST_ASSERT_EQUAL(OTA_IMG_ERR_PROJECT,
+                      ota_service_validate_image_header(hdr, sizeof(hdr), 1024, max_part, NULL, 0));
+}
+
+TEST_CASE("ota_service checa bateria minima antes de ligar Wi-Fi", "[ota_service]")
+{
+    setup_mocks();
+
+    s_fake_has_bat = true;
+    s_fake_vbat = 3.49f;
+    TEST_ASSERT_FALSE(ota_service_start_ota());
+    TEST_ASSERT_EQUAL_INT(0, s_wifi_acquires);
+
+    s_fake_vbat = 3.50f;
+    TEST_ASSERT_TRUE(ota_service_start_ota());
+    TEST_ASSERT_EQUAL_INT(1, s_wifi_acquires);
+    ota_service_stop_ota();
+
+    s_fake_has_bat = false;
+    s_fake_vbat = 0.0f;
+    TEST_ASSERT_TRUE(ota_service_start_ota());
+    ota_service_stop_ota();
+
+    teardown_mocks();
+}
+
+TEST_CASE("ota_service aplica lockout exatamente no 5o erro de PIN", "[ota_service]")
+{
+    setup_mocks();
+    TEST_ASSERT_TRUE(ota_service_start_ota());
+    ota_status_t st;
+    ota_service_get_status(&st);
+
+    TEST_ASSERT_FALSE(ota_service_pin_equals_const_time(st.creds.pin, NULL));
+    TEST_ASSERT_FALSE(ota_service_pin_equals_const_time(st.creds.pin, "12345"));
+    TEST_ASSERT_FALSE(ota_service_pin_equals_const_time(st.creds.pin, "1234567"));
+    TEST_ASSERT_TRUE(ota_service_pin_equals_const_time(st.creds.pin, st.creds.pin));
+
+    /* 4 erros ainda permitem o PIN correto */
+    for (int i = 0; i < 4; i++) {
+        TEST_ASSERT_EQUAL_INT(401, ota_service_verify_pin_attempt("000000"));
+    }
+    TEST_ASSERT_EQUAL_INT(200, ota_service_verify_pin_attempt(st.creds.pin));
+
+    /* 5o erro trava em OTA_STATE_LOCKED */
+    TEST_ASSERT_EQUAL_INT(423, ota_service_verify_pin_attempt("999999"));
+    ota_service_get_status(&st);
+    TEST_ASSERT_EQUAL(OTA_STATE_LOCKED, st.state);
+    TEST_ASSERT_FALSE(wifi_service_is_active());
+
+    /* Mesmo enviando PIN correto apos travar, continua bloqueado */
+    TEST_ASSERT_EQUAL_INT(423, ota_service_verify_pin_attempt(st.creds.pin));
+
+    teardown_mocks();
+}
+
+TEST_CASE("ota_service controla timeout com wraparound uint32_t", "[ota_service]")
+{
+    uint32_t last = 0xFFFFF000U;
+    TEST_ASSERT_FALSE(ota_service_is_session_expired(last + OTA_INACTIVITY_TIMEOUT_MS - 1U,
+                                                     last, OTA_INACTIVITY_TIMEOUT_MS, OTA_STATE_READY));
+    TEST_ASSERT_TRUE(ota_service_is_session_expired(last + OTA_INACTIVITY_TIMEOUT_MS,
+                                                    last, OTA_INACTIVITY_TIMEOUT_MS, OTA_STATE_READY));
+    TEST_ASSERT_TRUE(ota_service_is_session_expired(last + OTA_INACTIVITY_TIMEOUT_MS,
+                                                    last, OTA_INACTIVITY_TIMEOUT_MS, OTA_STATE_LOG_ACTIVE));
+    TEST_ASSERT_FALSE(ota_service_is_session_expired(last + OTA_INACTIVITY_TIMEOUT_MS + 1000U,
+                                                     last, OTA_INACTIVITY_TIMEOUT_MS, OTA_STATE_UPLOADING));
+    TEST_ASSERT_FALSE(ota_service_is_session_expired(last + OTA_INACTIVITY_TIMEOUT_MS + 1000U,
+                                                     last, OTA_INACTIVITY_TIMEOUT_MS, OTA_STATE_SUCCESS));
+}
+
+TEST_CASE("ota_service faz upload fragmentado, agenda reboot e persiste one-shot", "[ota_service]")
+{
+    setup_mocks();
+    TEST_ASSERT_TRUE(ota_service_start_ota());
+    ota_status_t st;
+    ota_service_get_status(&st);
+
+    uint8_t img[400];
+    build_valid_header(img, OTA_EXPECTED_PROJECT_NAME, "2.0.0");
+    memset(img + OTA_IMG_HEADER_MIN_LEN, 0x5A, sizeof(img) - OTA_IMG_HEADER_MIN_LEN);
+
+    TEST_ASSERT_EQUAL_INT(200, ota_service_handle_upload_begin(st.creds.pin, sizeof(img), 4U * 1024U * 1024U, true));
+    TEST_ASSERT_TRUE(ota_service_is_busy());
+
+    /* Fragmentado abaixo e acima de 288 bytes */
+    TEST_ASSERT_EQUAL_INT(200, ota_service_handle_upload_chunk(img, 100));
+    TEST_ASSERT_EQUAL_INT(0, s_ota_begins);
+    TEST_ASSERT_EQUAL_INT(200, ota_service_handle_upload_chunk(img + 100, sizeof(img) - 100));
+    TEST_ASSERT_EQUAL_INT(1, s_ota_begins);
+    TEST_ASSERT_EQUAL_INT(200, ota_service_handle_upload_finish());
+    TEST_ASSERT_EQUAL_INT(1, s_ota_ends);
+    TEST_ASSERT_EQUAL_INT(1, s_ota_set_boots);
+
+    ota_service_get_status(&st);
+    TEST_ASSERT_EQUAL(OTA_STATE_SUCCESS, st.state);
+    TEST_ASSERT_EQUAL_UINT8(100, st.progress_pct);
+
+    /* Reboot dispara apos OTA_REBOOT_DELAY_MS */
+    ota_service_tick(s_fake_now + OTA_REBOOT_DELAY_MS - 1U);
+    TEST_ASSERT_EQUAL_INT(0, s_restarts);
+    ota_service_tick(s_fake_now + OTA_REBOOT_DELAY_MS);
+    TEST_ASSERT_EQUAL_INT(1, s_restarts);
+
+    /* One-shot consumido na primeira leitura e servidor nao sobe duas vezes */
+    TEST_ASSERT_TRUE(ota_service_boot_prepare_log_capture());
+    TEST_ASSERT_TRUE(ota_service_boot_start_pending_log_server());
+    TEST_ASSERT_TRUE(ota_service_is_log_active());
+    TEST_ASSERT_FALSE(ota_service_boot_start_pending_log_server());
+    TEST_ASSERT_FALSE(ota_service_boot_prepare_log_capture());
+
+    teardown_mocks();
+}
+
+TEST_CASE("ota_log_ring preserva bytes mais recentes no wraparound", "[ota_service]")
+{
+    ota_log_ring_t r = {0};
+    TEST_ASSERT_FALSE(ota_log_ring_init(&r, 0));
+    TEST_ASSERT_TRUE(ota_log_ring_init(&r, 10));
+
+    ota_log_ring_write(&r, (const uint8_t *)"ABCDE", 5);
+    uint64_t cur = 0;
+    uint8_t out[16] = {0};
+    size_t n = ota_log_ring_read(&r, &cur, out, sizeof(out));
+    TEST_ASSERT_EQUAL_UINT32(5, (uint32_t)n);
+    TEST_ASSERT_EQUAL_MEMORY("ABCDE", out, 5);
+    TEST_ASSERT_EQUAL_UINT32(5, (uint32_t)cur);
+
+    /* Escreve mais 10 bytes causando wraparound */
+    ota_log_ring_write(&r, (const uint8_t *)"0123456789", 10);
+    uint64_t stale = 0;
+    n = ota_log_ring_read(&r, &stale, out, sizeof(out));
+    TEST_ASSERT_EQUAL_UINT32(10, (uint32_t)n);
+    TEST_ASSERT_EQUAL_MEMORY("0123456789", out, 10);
+    TEST_ASSERT_EQUAL_UINT32(15, (uint32_t)stale);
+
+    ota_log_ring_deinit(&r);
+}

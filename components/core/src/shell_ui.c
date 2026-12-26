@@ -4,6 +4,10 @@
 #include "system_info_screen.h"
 #include "settings_screen.h"
 #include "ble_scan_screen.h"
+#include "ota_screen.h"
+#include "wifi_log_screen.h"
+#include "ui_flex_list.h"
+#include "ota_service.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -11,25 +15,94 @@
 
 static const char *TAG = "shell_ui";
 
-#define SWIPE_MIN_DX      36
 #define MAX_SUB_DEPTH     4
 #define MAX_STRIP_COLS    (APP_MAX_PAGES + 2)
+#define MAX_HOOKED_INDEVS 4
+
+static int32_t abs_i32(int32_t v)
+{
+    return (v < 0) ? -v : v;
+}
 
 shell_swipe_dir_t shell_evaluate_swipe(int32_t start_x, int32_t start_y,
                                        int32_t end_x, int32_t end_y)
 {
     int32_t dx = end_x - start_x;
     int32_t dy = end_y - start_y;
-    int32_t adx = (dx < 0) ? -dx : dx;
-    int32_t ady = (dy < 0) ? -dy : dy;
+    int32_t adx = abs_i32(dx);
+    int32_t ady = abs_i32(dy);
 
-    if (adx < SWIPE_MIN_DX) {
+    if (adx < SHELL_SWIPE_MIN_DX) {
         return SHELL_SWIPE_NONE;
     }
     if ((adx * 10) < (ady * 13)) {
         return SHELL_SWIPE_NONE;
     }
     return (dx < 0) ? SHELL_SWIPE_LEFT : SHELL_SWIPE_RIGHT;
+}
+
+void shell_swipe_tracker_reset(shell_swipe_tracker_t *tr)
+{
+    if (tr == NULL) {
+        return;
+    }
+    memset(tr, 0, sizeof(*tr));
+}
+
+void shell_swipe_tracker_begin(shell_swipe_tracker_t *tr,
+                               int32_t x, int32_t y, bool on_slider)
+{
+    if (tr == NULL) {
+        return;
+    }
+    tr->active = true;
+    tr->click_canceled = false;
+    tr->start_x = x;
+    tr->start_y = y;
+    tr->last_x = x;
+    tr->last_y = y;
+    tr->lock = on_slider ? SHELL_GESTURE_LOCK_SLIDER : SHELL_GESTURE_LOCK_NONE;
+}
+
+bool shell_swipe_tracker_move(shell_swipe_tracker_t *tr, int32_t x, int32_t y)
+{
+    if (tr == NULL || !tr->active) {
+        return false;
+    }
+    tr->last_x = x;
+    tr->last_y = y;
+
+    if (tr->lock != SHELL_GESTURE_LOCK_NONE) {
+        return false;
+    }
+
+    int32_t adx = abs_i32(x - tr->start_x);
+    int32_t ady = abs_i32(y - tr->start_y);
+
+    if (adx >= SHELL_SWIPE_CANCEL_DIST && adx > ady) {
+        tr->lock = SHELL_GESTURE_LOCK_HORIZONTAL;
+        tr->click_canceled = true;
+        return true;
+    }
+    if (ady >= SHELL_SWIPE_CANCEL_DIST && ady >= adx) {
+        tr->lock = SHELL_GESTURE_LOCK_VERTICAL;
+    }
+    return false;
+}
+
+shell_swipe_dir_t shell_swipe_tracker_end(shell_swipe_tracker_t *tr,
+                                          int32_t x, int32_t y)
+{
+    if (tr == NULL || !tr->active) {
+        return SHELL_SWIPE_NONE;
+    }
+    (void)shell_swipe_tracker_move(tr, x, y);
+    shell_swipe_dir_t dir = SHELL_SWIPE_NONE;
+    if (tr->lock == SHELL_GESTURE_LOCK_HORIZONTAL) {
+        dir = shell_evaluate_swipe(tr->start_x, tr->start_y, x, y);
+    }
+    tr->active = false;
+    return dir;
 }
 
 #ifndef HOST_TESTING
@@ -46,16 +119,41 @@ static int s_current_col = 0;
 static shell_subscreen_t s_sub_stack[MAX_SUB_DEPTH];
 static int s_sub_depth = 0;
 static lv_obj_t *s_sub_overlay = NULL;
+static lv_obj_t *s_back_btn = NULL;
 
-/* Rastreamento manual de swipe no indev (sem brigar com slider/botão) */
-static bool s_indev_pressed = false;
-static bool s_swipe_blocked = false;
-static lv_point_t s_press_start = {0, 0};
-static lv_point_t s_press_last = {0, 0};
+/* Rastreamento síncrono de swipe no indev (cancela clique de botão sem brigar com slider/lista) */
+static shell_swipe_tracker_t s_tracker = {0};
+static lv_indev_t *s_active_indev = NULL;
+static lv_indev_t *s_hooked_indevs[MAX_HOOKED_INDEVS] = {0};
 static lv_timer_t *s_swipe_poll_timer = NULL;
+
+/* Foco adaptativo HID (visivel em teclado/joystick, oculto no touch) */
+static lv_style_t s_focus_style;
+static lv_style_t s_readonly_focus_style;
+static lv_style_t s_slider_edit_style;
+static bool s_focus_styles_inited = false;
+static lv_obj_t *s_focused_obj = NULL;
+static bool s_focus_visible = false;
+static bool s_slider_editing = false;
+
+/* Cursor de mouse BLE (criado sob demanda em lv_layer_sys) */
+static lv_obj_t *s_mouse_cursor = NULL;
+static lv_indev_t *s_mouse_indev = NULL;
+static bool s_mouse_visible = false;
+static int32_t s_mouse_x = 160;
+static int32_t s_mouse_y = 86;
+static uint8_t s_mouse_buttons = 0U;
+
+/* Popup modal de passkey BLE (6 digitos) */
+static lv_obj_t *s_passkey_popup = NULL;
+
+#define MAX_FOCUS_ITEMS 64
 
 static void rebuild_strip(void);
 static void render_top_subscreen(void);
+static void ensure_focus_styles(void);
+static void clear_focus_obj(void);
+static void set_focus_visible(bool visible);
 
 static bool is_obj_or_ancestor_slider(lv_obj_t *obj)
 {
@@ -99,6 +197,16 @@ static void on_sys_exit_app(void)
 static void on_settings_open_ble(void)
 {
     shell_ui_push_subscreen(SHELL_SUBSCREEN_BLE_SCAN);
+}
+
+static void on_settings_open_ota(void)
+{
+    shell_ui_push_subscreen(SHELL_SUBSCREEN_OTA);
+}
+
+static void on_settings_open_wifi_logs(void)
+{
+    shell_ui_push_subscreen(SHELL_SUBSCREEN_WIFI_LOGS);
 }
 
 static void exit_warning_click_cb(lv_event_t *e)
@@ -153,12 +261,17 @@ static void build_exit_warning_page(lv_obj_t *parent, const app_desc_t *app)
 
 static void clear_sub_overlay(void)
 {
+    clear_focus_obj();
     if (s_sub_depth > 0) {
         shell_subscreen_t cur = s_sub_stack[s_sub_depth - 1];
         if (cur == SHELL_SUBSCREEN_SETTINGS) {
             settings_screen_deinit();
         } else if (cur == SHELL_SUBSCREEN_BLE_SCAN) {
             ble_scan_screen_deinit();
+        } else if (cur == SHELL_SUBSCREEN_OTA) {
+            ota_screen_deinit();
+        } else if (cur == SHELL_SUBSCREEN_WIFI_LOGS) {
+            wifi_log_screen_deinit();
         } else if (cur == SHELL_SUBSCREEN_APP_SETTINGS) {
             const app_desc_t *app = app_manager_get_active();
             if (app != NULL && app->on_close_settings != NULL) {
@@ -166,6 +279,7 @@ static void clear_sub_overlay(void)
             }
         }
     }
+    s_back_btn = NULL;
     if (s_sub_overlay != NULL) {
         lv_obj_delete(s_sub_overlay);
         s_sub_overlay = NULL;
@@ -213,7 +327,8 @@ static void render_top_subscreen(void)
     lv_obj_set_style_pad_ver(bar, 0, 0);
     lv_obj_set_scrollable(bar, false);
 
-    lv_obj_t *back = lv_button_create(bar);
+    s_back_btn = lv_button_create(bar);
+    lv_obj_t *back = s_back_btn;
     lv_obj_set_size(back, 68, 22);
     lv_obj_align(back, LV_ALIGN_LEFT_MID, 0, 0);
     lv_obj_set_style_bg_color(back, lv_color_make(45, 48, 64), 0);
@@ -222,6 +337,10 @@ static void render_top_subscreen(void)
     lv_obj_set_style_shadow_width(back, 0, 0);
     lv_obj_set_ext_click_area(back, 10);
     lv_obj_add_event_cb(back, back_btn_cb, LV_EVENT_CLICKED, NULL);
+    if (ota_service_is_busy()) {
+        lv_obj_add_state(back, LV_STATE_DISABLED);
+        lv_obj_set_style_opa(back, LV_OPA_40, 0);
+    }
 
     lv_obj_t *back_lbl = lv_label_create(back);
     lv_label_set_text(back_lbl, LV_SYMBOL_LEFT " Voltar");
@@ -247,11 +366,19 @@ static void render_top_subscreen(void)
             .get_rotation = s_cfg.get_rotation,
             .on_toggle_rotation = s_cfg.on_toggle_rotation,
             .on_open_ble_scan = on_settings_open_ble,
+            .on_open_ota = on_settings_open_ota,
+            .on_open_wifi_logs = on_settings_open_wifi_logs,
         };
         settings_screen_init(body, &scbs);
     } else if (top == SHELL_SUBSCREEN_BLE_SCAN) {
         lv_label_set_text(title, "Sincronizar BLE");
         ble_scan_screen_init(body);
+    } else if (top == SHELL_SUBSCREEN_OTA) {
+        lv_label_set_text(title, "Atualizacao OTA");
+        ota_screen_init(body);
+    } else if (top == SHELL_SUBSCREEN_WIFI_LOGS) {
+        lv_label_set_text(title, "Logs Wi-Fi");
+        wifi_log_screen_init(body);
     } else if (top == SHELL_SUBSCREEN_APP_SETTINGS) {
         char buf[48];
         snprintf(buf, sizeof(buf), "Config. %s", active != NULL ? active->name : "App");
@@ -264,6 +391,7 @@ static void render_top_subscreen(void)
 
 static void destroy_current_strip(void)
 {
+    clear_focus_obj();
     launcher_screen_deinit();
     system_info_screen_deinit();
     if (s_tileview != NULL) {
@@ -353,47 +481,166 @@ static void rebuild_strip(void)
     }
 }
 
-static void swipe_poll_timer_cb(lv_timer_t *t)
+static bool is_indev_still_registered(lv_indev_t *target)
 {
-    (void)t;
     lv_indev_t *indev = lv_indev_get_next(NULL);
     while (indev != NULL) {
-        if (lv_indev_get_type(indev) == LV_INDEV_TYPE_POINTER) {
-            break;
+        if (indev == target) {
+            return true;
         }
         indev = lv_indev_get_next(indev);
     }
+    return false;
+}
+
+static void indev_gesture_event_cb(lv_event_t *e)
+{
+    lv_indev_t *indev = (lv_indev_t *)lv_event_get_target(e);
     if (indev == NULL) {
         return;
     }
+    lv_event_code_t code = lv_event_get_code(e);
+    if (code == LV_EVENT_PRESSED) {
+        set_focus_visible(false);
+        lv_obj_t *hit = (lv_obj_t *)lv_event_get_param(e);
+        lv_point_t pt = {0, 0};
+        lv_indev_get_point(indev, &pt);
+        if (s_cfg.on_user_activity != NULL) {
+            s_cfg.on_user_activity();
+        }
+        s_active_indev = indev;
+        shell_swipe_tracker_begin(&s_tracker, pt.x, pt.y, is_obj_or_ancestor_slider(hit));
+    } else if (code == LV_EVENT_RELEASED) {
+        if (s_tracker.active && s_active_indev == indev) {
+            lv_point_t pt = {0, 0};
+            lv_indev_get_point(indev, &pt);
+            (void)shell_swipe_tracker_move(&s_tracker, pt.x, pt.y);
+            if (s_tracker.lock == SHELL_GESTURE_LOCK_HORIZONTAL) {
+                /* Cancela RELEASED/SHORT_CLICKED/CLICKED no botao antes da entrega */
+                lv_indev_reset(indev, NULL);
+                shell_swipe_dir_t dir = shell_swipe_tracker_end(&s_tracker, pt.x, pt.y);
+                s_active_indev = NULL;
+                if (dir != SHELL_SWIPE_NONE) {
+                    shell_ui_navigate_swipe(dir);
+                }
+            } else {
+                shell_swipe_tracker_reset(&s_tracker);
+                s_active_indev = NULL;
+            }
+        }
+    } else if (code == LV_EVENT_DELETE) {
+        for (int i = 0; i < MAX_HOOKED_INDEVS; i++) {
+            if (s_hooked_indevs[i] == indev) {
+                s_hooked_indevs[i] = NULL;
+            }
+        }
+        if (s_active_indev == indev) {
+            s_active_indev = NULL;
+            shell_swipe_tracker_reset(&s_tracker);
+        }
+    }
+}
 
-    lv_indev_state_t st = lv_indev_get_state(indev);
+static void attach_pointer_indevs(void)
+{
+    lv_indev_t *indev = lv_indev_get_next(NULL);
+    while (indev != NULL) {
+        if (lv_indev_get_type(indev) == LV_INDEV_TYPE_POINTER) {
+            bool already = false;
+            int free_slot = -1;
+            for (int i = 0; i < MAX_HOOKED_INDEVS; i++) {
+                if (s_hooked_indevs[i] == indev) {
+                    already = true;
+                    break;
+                }
+                if (s_hooked_indevs[i] == NULL && free_slot < 0) {
+                    free_slot = i;
+                }
+            }
+            if (!already && free_slot >= 0) {
+                lv_indev_add_event_cb(indev, indev_gesture_event_cb, LV_EVENT_ALL, NULL);
+                s_hooked_indevs[free_slot] = indev;
+            }
+        }
+        indev = lv_indev_get_next(indev);
+    }
+}
+
+static void detach_pointer_indevs(void)
+{
+    for (int i = 0; i < MAX_HOOKED_INDEVS; i++) {
+        if (s_hooked_indevs[i] != NULL) {
+            if (is_indev_still_registered(s_hooked_indevs[i])) {
+                (void)lv_indev_remove_event_cb_with_user_data(s_hooked_indevs[i], indev_gesture_event_cb, NULL);
+            }
+            s_hooked_indevs[i] = NULL;
+        }
+    }
+    s_active_indev = NULL;
+    shell_swipe_tracker_reset(&s_tracker);
+}
+
+static void swipe_poll_timer_cb(lv_timer_t *t)
+{
+    (void)t;
+    if (s_back_btn != NULL) {
+        bool busy = ota_service_is_busy();
+        bool is_disabled = lv_obj_has_state(s_back_btn, LV_STATE_DISABLED);
+        if (busy && !is_disabled) {
+            lv_obj_add_state(s_back_btn, LV_STATE_DISABLED);
+            lv_obj_set_style_opa(s_back_btn, LV_OPA_40, 0);
+        } else if (!busy && is_disabled) {
+            lv_obj_remove_state(s_back_btn, LV_STATE_DISABLED);
+            lv_obj_set_style_opa(s_back_btn, LV_OPA_COVER, 0);
+        }
+    }
+
+    attach_pointer_indevs();
+
+    if (s_active_indev != NULL && !is_indev_still_registered(s_active_indev)) {
+        s_active_indev = NULL;
+        shell_swipe_tracker_reset(&s_tracker);
+    }
+
+    if (s_active_indev == NULL) {
+        lv_indev_t *indev = lv_indev_get_next(NULL);
+        while (indev != NULL) {
+            if (lv_indev_get_type(indev) == LV_INDEV_TYPE_POINTER &&
+                lv_indev_get_state(indev) == LV_INDEV_STATE_PRESSED) {
+                set_focus_visible(false);
+                lv_point_t pt = {0, 0};
+                lv_indev_get_point(indev, &pt);
+                if (s_cfg.on_user_activity != NULL) {
+                    s_cfg.on_user_activity();
+                }
+                s_active_indev = indev;
+                shell_swipe_tracker_begin(&s_tracker, pt.x, pt.y, false);
+                break;
+            }
+            indev = lv_indev_get_next(indev);
+        }
+        return;
+    }
+
+    lv_indev_state_t st = lv_indev_get_state(s_active_indev);
     lv_point_t pt = {0, 0};
-    lv_indev_get_point(indev, &pt);
+    lv_indev_get_point(s_active_indev, &pt);
 
     if (st == LV_INDEV_STATE_PRESSED) {
         if (s_cfg.on_user_activity != NULL) {
             s_cfg.on_user_activity();
         }
-        if (!s_indev_pressed) {
-            s_indev_pressed = true;
-            s_press_start = pt;
-            s_press_last = pt;
-            lv_obj_t *hit = lv_indev_get_active_obj();
-            s_swipe_blocked = is_obj_or_ancestor_slider(hit);
-        } else {
-            s_press_last = pt;
+        if (shell_swipe_tracker_move(&s_tracker, pt.x, pt.y)) {
+            /* Cancelamento imediato ao cruzar 12px horizontais (tira LV_STATE_PRESSED e scroll) */
+            lv_indev_reset(s_active_indev, NULL);
+            lv_indev_wait_release(s_active_indev);
         }
-    } else if (s_indev_pressed) {
-        s_indev_pressed = false;
-        if (!s_swipe_blocked) {
-            shell_swipe_dir_t dir = shell_evaluate_swipe(
-                s_press_start.x, s_press_start.y, s_press_last.x, s_press_last.y);
-            if (dir != SHELL_SWIPE_NONE) {
-                shell_ui_navigate_swipe(dir);
-            }
+    } else if (s_tracker.active) {
+        shell_swipe_dir_t dir = shell_swipe_tracker_end(&s_tracker, pt.x, pt.y);
+        s_active_indev = NULL;
+        if (dir != SHELL_SWIPE_NONE) {
+            shell_ui_navigate_swipe(dir);
         }
-        s_swipe_blocked = false;
     }
 }
 
@@ -451,8 +698,10 @@ void shell_ui_init(const shell_ui_config_t *cfg)
 
     s_sub_depth = 0;
     s_sub_overlay = NULL;
+    ensure_focus_styles();
     rebuild_strip();
 
+    attach_pointer_indevs();
     if (s_swipe_poll_timer == NULL) {
         s_swipe_poll_timer = lv_timer_create(swipe_poll_timer_cb, 16, NULL);
     }
@@ -468,10 +717,14 @@ void shell_ui_refresh_launcher(void)
 
 void shell_ui_deinit(void)
 {
+    shell_ui_hide_passkey_popup();
+    shell_ui_set_mouse_visible(false);
+    clear_focus_obj();
     if (s_swipe_poll_timer != NULL) {
         lv_timer_del(s_swipe_poll_timer);
         s_swipe_poll_timer = NULL;
     }
+    detach_pointer_indevs();
     while (s_sub_depth > 0) {
         clear_sub_overlay();
         s_sub_depth--;
@@ -501,6 +754,9 @@ void shell_ui_goto_col(int col)
     }
     if (col < 0) col = 0;
     if (col >= s_total_cols) col = s_total_cols - 1;
+    if (col != s_current_col) {
+        clear_focus_obj();
+    }
     s_current_col = col;
     lv_obj_set_tile_id(s_tileview, (uint32_t)col, 0, LV_ANIM_OFF);
 }
@@ -525,7 +781,17 @@ void shell_ui_navigate_swipe(shell_swipe_dir_t dir)
 
 void shell_ui_push_subscreen(shell_subscreen_t sub)
 {
-    if (sub == SHELL_SUBSCREEN_NONE || s_sub_depth >= MAX_SUB_DEPTH) {
+    if (sub == SHELL_SUBSCREEN_NONE) {
+        return;
+    }
+    if (sub == SHELL_SUBSCREEN_OTA && app_manager_get_active() != NULL) {
+        /* Encerra app ativo para liberar RAM, tasks e radios antes do OTA */
+        (void)app_manager_stop_active();
+        shell_ui_goto_col(s_total_cols - 1);
+        s_sub_stack[0] = SHELL_SUBSCREEN_SETTINGS;
+        s_sub_depth = 1;
+    }
+    if (s_sub_depth >= MAX_SUB_DEPTH) {
         return;
     }
     /* Desativa tela anterior sem remover da pilha */
@@ -533,6 +799,8 @@ void shell_ui_push_subscreen(shell_subscreen_t sub)
         shell_subscreen_t prev = s_sub_stack[s_sub_depth - 1];
         if (prev == SHELL_SUBSCREEN_SETTINGS) settings_screen_deinit();
         else if (prev == SHELL_SUBSCREEN_BLE_SCAN) ble_scan_screen_deinit();
+        else if (prev == SHELL_SUBSCREEN_OTA) ota_screen_deinit();
+        else if (prev == SHELL_SUBSCREEN_WIFI_LOGS) wifi_log_screen_deinit();
     }
     s_sub_stack[s_sub_depth++] = sub;
     render_top_subscreen();
@@ -540,7 +808,7 @@ void shell_ui_push_subscreen(shell_subscreen_t sub)
 
 void shell_ui_pop_subscreen(void)
 {
-    if (s_sub_depth <= 0) {
+    if (s_sub_depth <= 0 || ota_service_is_busy()) {
         return;
     }
     clear_sub_overlay();
@@ -552,6 +820,10 @@ void shell_ui_pop_subscreen(void)
 
 void shell_ui_handle_home_button(void)
 {
+    if (ota_service_is_busy()) {
+        ESP_LOGW(TAG, "Ignoring HOME button while OTA flash write is active");
+        return;
+    }
     while (s_sub_depth > 0) {
         clear_sub_overlay();
         s_sub_depth--;
@@ -570,6 +842,632 @@ shell_subscreen_t shell_ui_get_top_subscreen(void)
 {
     return (s_sub_depth > 0) ? s_sub_stack[s_sub_depth - 1] : SHELL_SUBSCREEN_NONE;
 }
+bool shell_ui_wants_keep_screen_on(void)
+{
+    return (shell_ui_get_top_subscreen() == SHELL_SUBSCREEN_OTA) || ota_service_is_busy();
+}
+
+static void ensure_focus_styles(void)
+{
+    if (s_focus_styles_inited) {
+        return;
+    }
+    lv_style_init(&s_focus_style);
+    lv_style_set_outline_width(&s_focus_style, 2);
+    lv_style_set_outline_color(&s_focus_style, lv_color_make(0, 140, 255));
+    lv_style_set_outline_pad(&s_focus_style, 1);
+    lv_style_set_outline_opa(&s_focus_style, LV_OPA_COVER);
+
+    lv_style_init(&s_readonly_focus_style);
+    lv_style_set_outline_width(&s_readonly_focus_style, 2);
+    lv_style_set_outline_color(&s_readonly_focus_style, lv_color_make(115, 130, 160));
+    lv_style_set_outline_pad(&s_readonly_focus_style, 1);
+    lv_style_set_outline_opa(&s_readonly_focus_style, LV_OPA_COVER);
+
+    lv_style_init(&s_slider_edit_style);
+    lv_style_set_outline_width(&s_slider_edit_style, 2);
+    lv_style_set_outline_color(&s_slider_edit_style, lv_color_make(255, 160, 0));
+    lv_style_set_outline_pad(&s_slider_edit_style, 2);
+    lv_style_set_outline_opa(&s_slider_edit_style, LV_OPA_COVER);
+
+    s_focus_styles_inited = true;
+}
+
+static void focus_obj_delete_cb(lv_event_t *e)
+{
+    if (lv_event_get_code(e) == LV_EVENT_DELETE) {
+        lv_obj_t *deleted = (lv_obj_t *)lv_event_get_target(e);
+        if (deleted == s_focused_obj) {
+            s_focused_obj = NULL;
+            s_slider_editing = false;
+        }
+    }
+}
+
+static void apply_focus_style(lv_obj_t *obj)
+{
+    if (obj == NULL || !s_focus_styles_inited) {
+        return;
+    }
+    lv_obj_remove_style(obj, &s_focus_style, 0);
+    lv_obj_remove_style(obj, &s_readonly_focus_style, 0);
+    lv_obj_remove_style(obj, &s_slider_edit_style, 0);
+    if (!s_focus_visible) {
+        return;
+    }
+    if (s_slider_editing) {
+        lv_obj_add_style(obj, &s_slider_edit_style, 0);
+    } else if (!lv_obj_is_clickable(obj)) {
+        lv_obj_add_style(obj, &s_readonly_focus_style, 0);
+    } else {
+        lv_obj_add_style(obj, &s_focus_style, 0);
+    }
+}
+
+static void clear_focus_obj(void)
+{
+    if (s_focused_obj != NULL) {
+        if (s_focus_styles_inited) {
+            lv_obj_remove_style(s_focused_obj, &s_focus_style, 0);
+            lv_obj_remove_style(s_focused_obj, &s_readonly_focus_style, 0);
+            lv_obj_remove_style(s_focused_obj, &s_slider_edit_style, 0);
+        }
+        (void)lv_obj_remove_event_cb(s_focused_obj, focus_obj_delete_cb);
+        s_focused_obj = NULL;
+    }
+    s_slider_editing = false;
+}
+
+static void set_focus_obj(lv_obj_t *obj)
+{
+    ensure_focus_styles();
+    if (s_focused_obj == obj) {
+        apply_focus_style(obj);
+        if (obj != NULL) {
+            lv_obj_scroll_to_view_recursive(obj, LV_ANIM_OFF);
+        }
+        return;
+    }
+    clear_focus_obj();
+    if (obj != NULL) {
+        s_focused_obj = obj;
+        lv_obj_add_event_cb(obj, focus_obj_delete_cb, LV_EVENT_DELETE, NULL);
+        apply_focus_style(obj);
+        lv_obj_scroll_to_view_recursive(obj, LV_ANIM_OFF);
+    }
+}
+
+static void set_focus_visible(bool visible)
+{
+    if (s_focus_visible == visible) {
+        return;
+    }
+    s_focus_visible = visible;
+    if (!visible) {
+        s_slider_editing = false;
+    }
+    if (s_focused_obj != NULL) {
+        apply_focus_style(s_focused_obj);
+    }
+}
+
+static bool is_focusable_widget(lv_obj_t *obj)
+{
+    if (obj == NULL || lv_obj_is_hidden(obj)) {
+        return false;
+    }
+    if (lv_obj_has_state(obj, LV_STATE_DISABLED)) {
+        return false;
+    }
+    if (lv_obj_check_type(obj, &lv_button_class)) {
+        return lv_obj_is_clickable(obj) || ui_flex_list_is_item(obj);
+    }
+    if (lv_obj_check_type(obj, &lv_switch_class) ||
+        lv_obj_check_type(obj, &lv_slider_class)) {
+        return lv_obj_is_clickable(obj);
+    }
+    return false;
+}
+
+static lv_obj_t *find_enclosing_scrollable(lv_obj_t *obj, lv_obj_t *stop_root)
+{
+    lv_obj_t *cur = (obj != NULL) ? lv_obj_get_parent(obj) : NULL;
+    while (cur != NULL && cur != stop_root) {
+        if (lv_obj_is_scrollable(cur)) {
+            return cur;
+        }
+        cur = lv_obj_get_parent(cur);
+    }
+    return NULL;
+}
+
+static void collect_focusables_rec(lv_obj_t *node,
+                                   lv_obj_t *root,
+                                   hid_focus_item_t *out_list,
+                                   int *out_count,
+                                   int max_items)
+{
+    if (node == NULL || *out_count >= max_items || lv_obj_is_hidden(node)) {
+        return;
+    }
+    if (is_focusable_widget(node)) {
+        lv_area_t a;
+        lv_obj_get_coords(node, &a);
+        int32_t cx = (a.x1 + a.x2) / 2;
+        int32_t cy = (a.y1 + a.y2) / 2;
+        lv_obj_t *scr = find_enclosing_scrollable(node, root);
+
+        hid_focus_item_t *it = &out_list[(*out_count)++];
+        it->cx = cx;
+        it->cy = cy;
+        it->clickable = lv_obj_is_clickable(node);
+        it->user_ptr = node;
+        if (scr != NULL) {
+            lv_area_t sa;
+            lv_obj_get_coords(scr, &sa);
+            it->scroll_group_id = (uintptr_t)scr;
+            it->group_y = sa.y1;
+            it->group_x = sa.x1;
+        } else {
+            it->scroll_group_id = 0U;
+            it->group_y = cy;
+            it->group_x = 0;
+        }
+        return;
+    }
+    uint32_t cnt = lv_obj_get_child_count(node);
+    for (uint32_t i = 0; i < cnt && *out_count < max_items; i++) {
+        collect_focusables_rec(lv_obj_get_child(node, (int32_t)i), root, out_list, out_count, max_items);
+    }
+}
+
+static int collect_sorted_focusables(lv_obj_t *root, hid_focus_item_t *out_list, int max_items)
+{
+    if (root == NULL || out_list == NULL || max_items <= 0) {
+        return 0;
+    }
+    lv_obj_update_layout(root);
+    int count = 0;
+    collect_focusables_rec(root, root, out_list, &count, max_items);
+    hid_focus_sort_items(out_list, count);
+    return count;
+}
+
+static lv_obj_t *find_active_msgbox(void)
+{
+    lv_obj_t *top = lv_layer_top();
+    uint32_t cnt = lv_obj_get_child_count(top);
+    for (int32_t i = (int32_t)cnt - 1; i >= 0; i--) {
+        lv_obj_t *c = lv_obj_get_child(top, i);
+        if (lv_obj_check_type(c, &lv_msgbox_class)) {
+            return c;
+        }
+    }
+    return NULL;
+}
+
+static lv_obj_t *get_active_focus_root(void)
+{
+    if (s_passkey_popup != NULL) {
+        return s_passkey_popup;
+    }
+    lv_obj_t *mb = find_active_msgbox();
+    if (mb != NULL) {
+        return mb;
+    }
+    if (s_sub_depth > 0 && s_sub_overlay != NULL) {
+        return s_sub_overlay;
+    }
+    if (s_current_col >= 0 && s_current_col < s_total_cols && s_tiles[s_current_col] != NULL) {
+        return s_tiles[s_current_col];
+    }
+    return s_root;
+}
+
+static void adjust_slider_by_step(lv_obj_t *slider, int dir_sign)
+{
+    int32_t min_v = lv_slider_get_min_value(slider);
+    int32_t max_v = lv_slider_get_max_value(slider);
+    int32_t range = max_v - min_v;
+    int32_t step = (range + 10) / 20; /* 5% rounded */
+    if (step < 1) {
+        step = 1;
+    }
+    int32_t cur = lv_slider_get_value(slider);
+    int32_t next = cur + (dir_sign * step);
+    if (next < min_v) next = min_v;
+    if (next > max_v) next = max_v;
+    if (next != cur) {
+        lv_slider_set_value(slider, next, LV_ANIM_OFF);
+        (void)lv_obj_send_event(slider, LV_EVENT_VALUE_CHANGED, NULL);
+    }
+}
+
+void shell_ui_handle_hid_event(const hid_event_t *ev)
+{
+    if (ev == NULL || ev->action == HID_ACTION_NONE) {
+        return;
+    }
+    if (s_cfg.on_user_activity != NULL) {
+        s_cfg.on_user_activity();
+    }
+
+    const app_desc_t *active = app_manager_get_active();
+    bool on_app_page = (active != NULL && s_sub_depth == 0 && s_current_col >= 1 && s_current_col <= active->page_count);
+
+    if (!ev->pressed) {
+        if (on_app_page) {
+            (void)app_manager_dispatch_hid(ev);
+        }
+        return;
+    }
+
+    if (s_passkey_popup != NULL) {
+        if (ev->action == HID_ACTION_BACK || ev->action == HID_ACTION_ENTER) {
+            shell_ui_hide_passkey_popup();
+        }
+        return;
+    }
+
+    if (s_slider_editing && s_focused_obj != NULL && lv_obj_check_type(s_focused_obj, &lv_slider_class)) {
+        if (ev->action == HID_ACTION_LEFT) {
+            adjust_slider_by_step(s_focused_obj, -1);
+            return;
+        }
+        if (ev->action == HID_ACTION_RIGHT) {
+            adjust_slider_by_step(s_focused_obj, 1);
+            return;
+        }
+        if (ev->action == HID_ACTION_ENTER || ev->action == HID_ACTION_BACK) {
+            s_slider_editing = false;
+            apply_focus_style(s_focused_obj);
+            return;
+        }
+        return;
+    }
+
+    if (on_app_page && app_manager_dispatch_hid(ev)) {
+        return;
+    }
+
+    if (ev->action == HID_ACTION_HOME) {
+        shell_ui_handle_home_button();
+        return;
+    }
+
+    if (ev->action == HID_ACTION_PAGE_PREV) {
+        if (s_sub_depth == 0 && s_current_col > 0) {
+            shell_ui_goto_col(s_current_col - 1);
+        }
+        return;
+    }
+    if (ev->action == HID_ACTION_PAGE_NEXT) {
+        if (s_sub_depth == 0 && s_current_col < (s_total_cols - 1)) {
+            shell_ui_goto_col(s_current_col + 1);
+        }
+        return;
+    }
+
+    if (ev->action == HID_ACTION_BACK) {
+        lv_obj_t *mb = find_active_msgbox();
+        hid_back_context_t bctx = {
+            .has_modal = (s_passkey_popup != NULL || mb != NULL),
+            .editing_slider = s_slider_editing,
+            .ota_busy = ota_service_is_busy(),
+            .sub_depth = s_sub_depth,
+            .app_active = (active != NULL),
+            .current_col = s_current_col,
+            .exit_confirm_col = 0,
+            .first_app_col = 1,
+        };
+        hid_back_outcome_t outcome = hid_resolve_back_action(&bctx);
+        switch (outcome) {
+            case HID_BACK_CLOSE_MODAL:
+                if (s_passkey_popup != NULL) {
+                    shell_ui_hide_passkey_popup();
+                } else if (mb != NULL) {
+                    clear_focus_obj();
+                    lv_msgbox_close(mb);
+                }
+                break;
+            case HID_BACK_EXIT_SLIDER_EDIT:
+                s_slider_editing = false;
+                apply_focus_style(s_focused_obj);
+                break;
+            case HID_BACK_POP_SUBSCREEN:
+                shell_ui_pop_subscreen();
+                break;
+            case HID_BACK_PREV_PAGE:
+                shell_ui_goto_col(s_current_col - 1);
+                break;
+            case HID_BACK_OPEN_EXIT_CONFIRM:
+                shell_ui_goto_col(0);
+                break;
+            case HID_BACK_CANCEL_EXIT_CONFIRM:
+                shell_ui_goto_col(1);
+                break;
+            default:
+                break;
+        }
+        return;
+    }
+
+    lv_obj_t *focus_root = get_active_focus_root();
+    hid_focus_item_t items[MAX_FOCUS_ITEMS];
+    int count = collect_sorted_focusables(focus_root, items, MAX_FOCUS_ITEMS);
+
+    int cur_idx = -1;
+    for (int i = 0; i < count; i++) {
+        if ((lv_obj_t *)items[i].user_ptr == s_focused_obj) {
+            cur_idx = i;
+            break;
+        }
+    }
+
+    if (ev->action == HID_ACTION_UP || ev->action == HID_ACTION_DOWN ||
+        ev->action == HID_ACTION_LEFT || ev->action == HID_ACTION_RIGHT) {
+        set_focus_visible(true);
+        hid_focus_move_t mv = hid_focus_step(items, count, cur_idx, ev->action);
+        if (mv.kind == HID_FOCUS_MOVE_TO && mv.target_index >= 0 && mv.target_index < count) {
+            set_focus_obj((lv_obj_t *)items[mv.target_index].user_ptr);
+        } else if ((mv.kind == HID_FOCUS_MOVE_EDGE_LEFT || mv.kind == HID_FOCUS_MOVE_EDGE_RIGHT) &&
+                   s_sub_depth == 0 && find_active_msgbox() == NULL) {
+            int target_col = s_current_col + (mv.kind == HID_FOCUS_MOVE_EDGE_RIGHT ? 1 : -1);
+            if (target_col >= 0 && target_col < s_total_cols) {
+                shell_ui_goto_col(target_col);
+                hid_focus_item_t new_items[MAX_FOCUS_ITEMS];
+                int new_count = collect_sorted_focusables(get_active_focus_root(), new_items, MAX_FOCUS_ITEMS);
+                if (new_count > 0) {
+                    set_focus_visible(true);
+                    set_focus_obj((lv_obj_t *)new_items[0].user_ptr);
+                }
+            }
+        }
+        return;
+    }
+
+    if (ev->action == HID_ACTION_ENTER) {
+        if (active != NULL && s_sub_depth == 0 && s_current_col == 0) {
+            shell_ui_exit_app();
+            return;
+        }
+        set_focus_visible(true);
+        if (cur_idx < 0) {
+            if (count > 0) {
+                set_focus_obj((lv_obj_t *)items[0].user_ptr);
+            }
+            return;
+        }
+        lv_obj_t *target = (lv_obj_t *)items[cur_idx].user_ptr;
+        if (!lv_obj_is_clickable(target)) {
+            return; /* Item somente-leitura: ENTER e no-op silencioso */
+        }
+        if (lv_obj_check_type(target, &lv_slider_class)) {
+            s_slider_editing = true;
+            apply_focus_style(target);
+        } else if (lv_obj_check_type(target, &lv_switch_class)) {
+            if (lv_obj_has_state(target, LV_STATE_CHECKED)) {
+                lv_obj_remove_state(target, LV_STATE_CHECKED);
+            } else {
+                lv_obj_add_state(target, LV_STATE_CHECKED);
+            }
+            (void)lv_obj_send_event(target, LV_EVENT_VALUE_CHANGED, NULL);
+        } else {
+            (void)lv_obj_send_event(target, LV_EVENT_CLICKED, NULL);
+        }
+    }
+}
+
+static void ble_mouse_read_cb(lv_indev_t *indev, lv_indev_data_t *data)
+{
+    (void)indev;
+    data->point.x = s_mouse_x;
+    data->point.y = s_mouse_y;
+    data->state = (s_mouse_buttons & 0x01U) ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+}
+
+static lv_obj_t *find_scrollable_under(lv_obj_t *node)
+{
+    if (node == NULL) {
+        return NULL;
+    }
+    if (!lv_obj_is_hidden(node) && lv_obj_is_scrollable(node)) {
+        lv_dir_t dir = lv_obj_get_scroll_dir(node);
+        if ((dir & LV_DIR_VER) != 0) {
+            return node;
+        }
+    }
+    uint32_t cnt = lv_obj_get_child_count(node);
+    for (uint32_t i = 0; i < cnt; i++) {
+        lv_obj_t *found = find_scrollable_under(lv_obj_get_child(node, (int32_t)i));
+        if (found != NULL) {
+            return found;
+        }
+    }
+    return NULL;
+}
+
+void shell_ui_set_mouse_visible(bool visible)
+{
+    if (visible == s_mouse_visible) {
+        return;
+    }
+    s_mouse_visible = visible;
+    if (visible) {
+        if (s_mouse_cursor == NULL) {
+            s_mouse_cursor = lv_label_create(lv_layer_sys());
+            lv_label_set_text(s_mouse_cursor, LV_SYMBOL_GPS);
+            lv_obj_set_style_text_font(s_mouse_cursor, &lv_font_montserrat_12, 0);
+            lv_obj_set_style_text_color(s_mouse_cursor, lv_color_make(0, 220, 255), 0);
+            lv_obj_set_pos(s_mouse_cursor, s_mouse_x, s_mouse_y);
+        }
+        if (s_mouse_indev == NULL) {
+            s_mouse_indev = lv_indev_create();
+            lv_indev_set_type(s_mouse_indev, LV_INDEV_TYPE_POINTER);
+            lv_indev_set_read_cb(s_mouse_indev, ble_mouse_read_cb);
+            attach_pointer_indevs();
+        }
+    } else {
+        if (s_mouse_indev != NULL) {
+            if (s_active_indev == s_mouse_indev) {
+                s_active_indev = NULL;
+                shell_swipe_tracker_reset(&s_tracker);
+            }
+            for (int i = 0; i < MAX_HOOKED_INDEVS; i++) {
+                if (s_hooked_indevs[i] == s_mouse_indev) {
+                    s_hooked_indevs[i] = NULL;
+                }
+            }
+            lv_indev_delete(s_mouse_indev);
+            s_mouse_indev = NULL;
+        }
+        if (s_mouse_cursor != NULL) {
+            lv_obj_delete(s_mouse_cursor);
+            s_mouse_cursor = NULL;
+        }
+        s_mouse_buttons = 0U;
+    }
+}
+
+bool shell_ui_is_mouse_visible(void)
+{
+    return s_mouse_visible;
+}
+
+void shell_ui_get_mouse_pos(int32_t *out_x, int32_t *out_y)
+{
+    if (out_x != NULL) *out_x = s_mouse_x;
+    if (out_y != NULL) *out_y = s_mouse_y;
+}
+
+void shell_ui_handle_mouse_report(int16_t dx, int16_t dy, int8_t wheel, uint8_t buttons)
+{
+    if (!s_mouse_visible) {
+        shell_ui_set_mouse_visible(true);
+    }
+    if (s_cfg.on_user_activity != NULL) {
+        s_cfg.on_user_activity();
+    }
+    s_mouse_x += dx;
+    s_mouse_y += dy;
+    if (s_mouse_x < 0) s_mouse_x = 0;
+    if (s_mouse_x > 319) s_mouse_x = 319;
+    if (s_mouse_y < 0) s_mouse_y = 0;
+    if (s_mouse_y > 171) s_mouse_y = 171;
+    s_mouse_buttons = buttons;
+
+    if (s_mouse_cursor != NULL) {
+        lv_obj_set_pos(s_mouse_cursor, s_mouse_x, s_mouse_y);
+    }
+    if (wheel != 0) {
+        lv_obj_t *scr = find_scrollable_under(get_active_focus_root());
+        if (scr != NULL) {
+            lv_obj_scroll_by(scr, 0, (int32_t)wheel * 24, LV_ANIM_OFF);
+        }
+    }
+}
+
+static void passkey_cancel_cb(lv_event_t *e)
+{
+    if (lv_event_get_code(e) == LV_EVENT_CLICKED) {
+        shell_ui_hide_passkey_popup();
+    }
+}
+
+void shell_ui_show_passkey_popup(uint32_t passkey, const uint8_t mac[6])
+{
+    shell_ui_hide_passkey_popup();
+    s_passkey_popup = lv_obj_create(lv_layer_top());
+    lv_obj_set_size(s_passkey_popup, 260, 126);
+    lv_obj_center(s_passkey_popup);
+    lv_obj_set_style_bg_color(s_passkey_popup, lv_color_make(24, 28, 40), 0);
+    lv_obj_set_style_border_color(s_passkey_popup, lv_color_make(0, 140, 255), 0);
+    lv_obj_set_style_border_width(s_passkey_popup, 2, 0);
+    lv_obj_set_style_radius(s_passkey_popup, 10, 0);
+    lv_obj_set_flex_flow(s_passkey_popup, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(s_passkey_popup, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_row(s_passkey_popup, 4, 0);
+    lv_obj_set_scrollable(s_passkey_popup, false);
+
+    lv_obj_t *t = lv_label_create(s_passkey_popup);
+    lv_label_set_text(t, "Parear Bluetooth");
+    lv_obj_set_style_text_font(t, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_color(t, lv_color_make(255, 255, 255), 0);
+
+    lv_obj_t *code = lv_label_create(s_passkey_popup);
+    lv_label_set_text_fmt(code, "%06lu", (unsigned long)(passkey % 1000000UL));
+    lv_obj_set_style_text_font(code, &lv_font_montserrat_24, 0);
+    lv_obj_set_style_text_color(code, lv_color_make(255, 200, 0), 0);
+
+    lv_obj_t *hint = lv_label_create(s_passkey_popup);
+    if (mac != NULL) {
+        lv_label_set_text_fmt(hint, "Digite no disp. (%02X:%02X) + Enter", mac[4], mac[5]);
+    } else {
+        lv_label_set_text(hint, "Digite no teclado + Enter");
+    }
+    lv_obj_set_style_text_font(hint, &lv_font_montserrat_10, 0);
+    lv_obj_set_style_text_color(hint, lv_color_make(190, 200, 220), 0);
+
+    lv_obj_t *btn = lv_button_create(s_passkey_popup);
+    lv_obj_set_size(btn, 92, 24);
+    lv_obj_set_style_bg_color(btn, lv_color_make(55, 58, 76), 0);
+    lv_obj_set_style_radius(btn, 6, 0);
+    lv_obj_add_event_cb(btn, passkey_cancel_cb, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *bl = lv_label_create(btn);
+    lv_label_set_text(bl, "Fechar");
+    lv_obj_set_style_text_font(bl, &lv_font_montserrat_10, 0);
+    lv_obj_center(bl);
+}
+
+void shell_ui_hide_passkey_popup(void)
+{
+    if (s_passkey_popup != NULL) {
+        clear_focus_obj();
+        lv_obj_delete(s_passkey_popup);
+        s_passkey_popup = NULL;
+    }
+}
+
+bool shell_ui_is_passkey_popup_visible(void)
+{
+    return s_passkey_popup != NULL;
+}
+
+bool shell_ui_is_focus_visible(void)
+{
+    return s_focus_visible && (s_focused_obj != NULL);
+}
+
+bool shell_ui_is_focused_clickable(void)
+{
+    return s_focus_visible && (s_focused_obj != NULL) && lv_obj_is_clickable(s_focused_obj);
+}
+
+bool shell_ui_is_slider_editing(void)
+{
+    return s_slider_editing;
+}
+
+int shell_ui_get_focus_index(void)
+{
+    if (s_focused_obj == NULL) {
+        return -1;
+    }
+    hid_focus_item_t items[MAX_FOCUS_ITEMS];
+    int count = collect_sorted_focusables(get_active_focus_root(), items, MAX_FOCUS_ITEMS);
+    for (int i = 0; i < count; i++) {
+        if ((lv_obj_t *)items[i].user_ptr == s_focused_obj) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+int shell_ui_get_focus_count(void)
+{
+    hid_focus_item_t items[MAX_FOCUS_ITEMS];
+    return collect_sorted_focusables(get_active_focus_root(), items, MAX_FOCUS_ITEMS);
+}
 
 #else
 void shell_ui_init(const shell_ui_config_t *cfg) { (void)cfg; }
@@ -586,4 +1484,28 @@ int shell_ui_get_current_col(void) { return 0; }
 int shell_ui_get_total_cols(void) { return 1; }
 int shell_ui_get_subscreen_depth(void) { return 0; }
 shell_subscreen_t shell_ui_get_top_subscreen(void) { return SHELL_SUBSCREEN_NONE; }
+bool shell_ui_wants_keep_screen_on(void) { return false; }
+void shell_ui_handle_hid_event(const hid_event_t *ev) { (void)ev; }
+void shell_ui_handle_mouse_report(int16_t dx, int16_t dy, int8_t wheel, uint8_t buttons)
+{
+    (void)dx; (void)dy; (void)wheel; (void)buttons;
+}
+void shell_ui_set_mouse_visible(bool visible) { (void)visible; }
+bool shell_ui_is_mouse_visible(void) { return false; }
+void shell_ui_get_mouse_pos(int32_t *out_x, int32_t *out_y)
+{
+    if (out_x != NULL) *out_x = 0;
+    if (out_y != NULL) *out_y = 0;
+}
+void shell_ui_show_passkey_popup(uint32_t passkey, const uint8_t mac[6])
+{
+    (void)passkey; (void)mac;
+}
+void shell_ui_hide_passkey_popup(void) {}
+bool shell_ui_is_passkey_popup_visible(void) { return false; }
+bool shell_ui_is_focus_visible(void) { return false; }
+bool shell_ui_is_focused_clickable(void) { return false; }
+bool shell_ui_is_slider_editing(void) { return false; }
+int shell_ui_get_focus_index(void) { return -1; }
+int shell_ui_get_focus_count(void) { return 0; }
 #endif
