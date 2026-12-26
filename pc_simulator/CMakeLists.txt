@@ -14,10 +14,7 @@ add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../managed_components/lvgl__lvgl" 
 
 set(REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/..")
 
-add_executable(system_pc_sim
-    src/main.c
-    src/pc_display.c
-    src/pc_mocks.c
+set(EMBEDDED_SOURCES
     "${REPO_ROOT}/components/core/src/app_manager.c"
     "${REPO_ROOT}/components/core/src/screen_power.c"
     "${REPO_ROOT}/components/core/src/ui_flex_list.c"
@@ -32,6 +29,18 @@ add_executable(system_pc_sim
     "${REPO_ROOT}/components/services/bluetooth/src/ble_service.c"
     "${REPO_ROOT}/components/services/wifi/src/wifi_service.c"
     "${REPO_ROOT}/apps/app_example/src/app_example.c"
+)
+
+add_executable(system_pc_sim
+    src/main.c
+    src/pc_display.c
+    src/pc_mem_tracker.c
+    src/pc_mocks.c
+    ${EMBEDDED_SOURCES}
+)
+
+set_source_files_properties(${EMBEDDED_SOURCES} PROPERTIES
+    COMPILE_OPTIONS "-include;${CMAKE_CURRENT_SOURCE_DIR}/src/pc_mem_intercept.h"
 )
 
 target_include_directories(system_pc_sim PRIVATE

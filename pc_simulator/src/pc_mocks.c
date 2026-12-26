@@ -1,8 +1,10 @@
 #include "pc_mocks.h"
+#include "pc_mem_tracker.h"
 #include "system_hal.h"
 #include "system_config_storage.h"
 #include "app_manager.h"
 #include "ble_service.h"
+#include "wifi_service.h"
 #include "esp_lvgl_port.h"
 #include "freertos/FreeRTOS.h"
 
@@ -30,14 +32,17 @@ void vTaskDelay(TickType_t ticks_to_delay) { (void)ticks_to_delay; }
 
 static bool mock_sys_hal_provider(system_hal_info_t *out)
 {
+    pc_mem_stats_t mem;
+    pc_mem_get_stats(&mem, ble_service_is_active(), wifi_service_is_active());
+
     snprintf(out->chip_name, sizeof(out->chip_name), "ESP32-S3 (Sim)");
     out->cpu_freq_mhz = 240;
     out->has_temp = true;
     out->chip_temp_c = 40.2f;
-    out->ram_free_bytes = 264U * 1024U;
-    out->ram_total_bytes = 512U * 1024U;
-    out->psram_free_bytes = 7400U * 1024U;
-    out->psram_total_bytes = 8192U * 1024U;
+    out->ram_free_bytes = (uint32_t)mem.internal_free_bytes;
+    out->ram_total_bytes = (uint32_t)mem.internal_total_bytes;
+    out->psram_free_bytes = (uint32_t)mem.psram_free_bytes;
+    out->psram_total_bytes = (uint32_t)mem.psram_total_bytes;
     out->flash_free_bytes = 3200U * 1024U;
     out->flash_total_bytes = 4096U * 1024U;
     out->sd_mounted = true;
