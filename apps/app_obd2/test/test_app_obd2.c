@@ -10,6 +10,19 @@
 #include "phone_sync.h"
 #include "ble_service.h"
 #include "wifi_service.h"
+#include "storage_service.h"
+
+#if !defined(HOST_TESTING) && !defined(PC_SIMULATOR)
+#include <stdio.h>
+#include <dirent.h>
+#include <sys/stat.h>
+#include <sys/time.h>
+#include <unistd.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "esp_vfs_fat.h"
+#include "wear_levelling.h"
+#endif
 
 static void reset_env(void)
 {
@@ -196,3 +209,138 @@ TEST_CASE("app_obd2 lifecycle aloca no start, segura radios e libera no stop", "
 
     reset_env();
 }
+
+#if !defined(HOST_TESTING) && !defined(PC_SIMULATOR)
+static uint64_t s_test_fs_free_bytes = 512ULL * 1024ULL * 1024ULL;
+static bool test_fs_is_mounted(void) { return true; }
+static uint64_t test_fs_get_size(void) { return 512ULL * 1024ULL * 1024ULL; }
+static uint64_t test_fs_get_free(void) { return s_test_fs_free_bytes; }
+static const char *test_fs_get_mp(void) { return "/test_sd"; }
+
+static bool file_exists(const char *path)
+{
+    struct stat st;
+    return (stat(path, &st) == 0);
+}
+
+static bool file_contains(const char *path, const char *needle)
+{
+    FILE *f = fopen(path, "r");
+    if (f == NULL) {
+        return false;
+    }
+    char buf[512];
+    size_t n = fread(buf, 1, sizeof(buf) - 1, f);
+    fclose(f);
+    buf[n] = '\0';
+    return (strstr(buf, needle) != NULL);
+}
+
+static void clean_dir(const char *mp)
+{
+    DIR *dir = opendir(mp);
+    if (dir == NULL) {
+        return;
+    }
+    struct dirent *ent;
+    char p[288];
+    while ((ent = readdir(dir)) != NULL) {
+        if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) {
+            continue;
+        }
+        snprintf(p, sizeof(p), "%s/%s", mp, ent->d_name);
+        (void)unlink(p);
+    }
+    closedir(dir);
+}
+
+static void create_dummy_file(const char *path)
+{
+    FILE *f = fopen(path, "w");
+    if (f != NULL) {
+        fputs("dummy\n", f);
+        fclose(f);
+    }
+}
+
+TEST_CASE("obd_logger sem SD degrada graciosamente e opera CSV real em particao FAT", "[app_obd2][fs][hw]")
+{
+    reset_env();
+
+    /* Parte A: ausencia real de cartao SD no SuperMini */
+    storage_service_set_ops(NULL);
+    TEST_ASSERT_FALSE(storage_service_sdcard_is_mounted());
+    char list_buf[128] = {0};
+    TEST_ASSERT_EQUAL_INT(0, obd_logger_list_sd_files(list_buf, sizeof(list_buf)));
+
+    /* Parte B: particao FAT real wear-levelling em Flash (test_fs) */
+    wl_handle_t wl_handle = WL_INVALID_HANDLE;
+    const esp_vfs_fat_mount_config_t mount_cfg = {
+        .max_files = 6,
+        .format_if_mount_failed = true,
+        .allocation_unit_size = CONFIG_WL_SECTOR_SIZE,
+    };
+    esp_err_t merr = esp_vfs_fat_spiflash_mount_rw_wl("/test_sd", "test_fs", &mount_cfg, &wl_handle);
+    TEST_ASSERT_EQUAL(ESP_OK, merr);
+    clean_dir("/test_sd");
+
+    s_test_fs_free_bytes = 512ULL * 1024ULL * 1024ULL;
+    storage_service_ops_t fs_ops = {
+        .is_mounted = test_fs_is_mounted,
+        .get_size = test_fs_get_size,
+        .get_free_bytes = test_fs_get_free,
+        .get_mount_point = test_fs_get_mp,
+    };
+    storage_service_set_ops(&fs_ops);
+
+    /* Relogio antes de 2023-11 -> grava em obd_unsynced.csv */
+    struct timeval tv = {.tv_sec = 100000, .tv_usec = 0};
+    settimeofday(&tv, NULL);
+
+    TEST_ASSERT_TRUE(obd_logger_start(""));
+    obd_logger_write_row("0C", "RPM", 1850.0f, "rpm");
+    obd_logger_write_row("05", "Coolant", 90.0f, "C");
+    vTaskDelay(pdMS_TO_TICKS(300));
+
+    TEST_ASSERT_TRUE(file_exists("/test_sd/obd_unsynced.csv"));
+    TEST_ASSERT_TRUE(file_contains("/test_sd/obd_unsynced.csv", "timestamp,pid,desc,value,unit"));
+    TEST_ASSERT_TRUE(file_contains("/test_sd/obd_unsynced.csv", "0C,RPM,1850.00,rpm"));
+
+    /* Sincronizacao de relogio -> renomeia arquivo ativo */
+    tv.tv_sec = 1735264512;
+    settimeofday(&tv, NULL);
+    obd_logger_on_time_synced();
+    vTaskDelay(pdMS_TO_TICKS(300));
+
+    char expected_path[128];
+    TEST_ASSERT_TRUE(obd_logger_build_synced_filename("/test_sd", 1735264512U,
+                                                      expected_path, sizeof(expected_path)));
+    TEST_ASSERT_FALSE(file_exists("/test_sd/obd_unsynced.csv"));
+    TEST_ASSERT_TRUE(file_exists(expected_path));
+    TEST_ASSERT_EQUAL_INT(1, obd_logger_list_sd_files(list_buf, sizeof(list_buf)));
+
+    /* Politica de espaco baixo (<256 MB): apaga .csv.uploaded, mantem pendente e ativo */
+    create_dummy_file("/test_sd/obd_old.csv.uploaded");
+    create_dummy_file("/test_sd/obd_pending.csv");
+    s_test_fs_free_bytes = 200ULL * 1024ULL * 1024ULL;
+    obd_logger_write_row("0D", "Speed", 60.0f, "km/h");
+    vTaskDelay(pdMS_TO_TICKS(300));
+
+    TEST_ASSERT_FALSE(file_exists("/test_sd/obd_old.csv.uploaded"));
+    TEST_ASSERT_TRUE(file_exists("/test_sd/obd_pending.csv"));
+    TEST_ASSERT_TRUE(file_exists(expected_path));
+
+    /* Politica critica (<64 MB): apaga pendente, preserva arquivo ativo */
+    s_test_fs_free_bytes = 32ULL * 1024ULL * 1024ULL;
+    obd_logger_write_row("0B", "MAP", 45.0f, "kPa");
+    vTaskDelay(pdMS_TO_TICKS(300));
+
+    TEST_ASSERT_FALSE(file_exists("/test_sd/obd_pending.csv"));
+    TEST_ASSERT_TRUE(file_exists(expected_path));
+
+    obd_logger_stop();
+    storage_service_set_ops(NULL);
+    (void)esp_vfs_fat_spiflash_unmount_rw_wl("/test_sd", wl_handle);
+    reset_env();
+}
+#endif

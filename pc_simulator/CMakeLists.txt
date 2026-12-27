@@ -56,6 +56,8 @@ add_executable(system_pc_sim
     src/pc_hid_input.c
     src/pc_mem_tracker.c
     src/pc_mocks.c
+    src/pc_ble_bridge.c
+    "${REPO_ROOT}/components/bench/supermini_bench/src/supermini_bench_proto.c"
     ${EMBEDDED_SOURCES}
 )
 
@@ -74,6 +76,7 @@ target_include_directories(system_pc_sim PRIVATE
     "${REPO_ROOT}/components/services/wifi/include"
     "${REPO_ROOT}/components/services/phone_sync/include"
     "${REPO_ROOT}/components/services/ota_service/include"
+    "${REPO_ROOT}/components/bench/supermini_bench/include"
     "${REPO_ROOT}/apps/app_example/include"
     "${REPO_ROOT}/apps/app_obd2/include"
     "${REPO_ROOT}/apps/app_trackpad/include"

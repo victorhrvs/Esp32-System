@@ -10,12 +10,14 @@
 #include "pc_hid_input.h"
 #include "pc_mem_tracker.h"
 #include "pc_mocks.h"
+#include "pc_ble_bridge.h"
 #include "shell_ui.h"
 #include "launcher_screen.h"
 #include "hid_input.h"
 #include "app_manager.h"
 #include "app_example.h"
 #include "app_obd2.h"
+#include "obd_reader.h"
 #include "app_trackpad.h"
 #include "trackpad_storage.h"
 #include "phone_sync.h"
@@ -31,11 +33,33 @@ static const app_desc_t *s_last_app = NULL;
 static shell_subscreen_t s_last_sub = SHELL_SUBSCREEN_NONE;
 static bool s_last_ble = false;
 static bool s_last_wifi = false;
+static bool s_bridge_obd_active = false;
+static uint32_t s_bridge_last_obd_ms = 0U;
 
 static void sim_timer_cb(lv_timer_t *t)
 {
     (void)t;
+    uint32_t now_ms = lv_tick_get();
     pc_hid_input_poll(s_hwnd);
+    pc_ble_bridge_poll(now_ms);
+    pc_ble_bridge_tick_local_gps(now_ms);
+
+    if (pc_ble_bridge_is_open()) {
+        bool obd_now = app_obd2_is_running();
+        if (obd_now != s_bridge_obd_active) {
+            s_bridge_obd_active = obd_now;
+            (void)pc_ble_bridge_send_cmd(obd_now ? "sim off" : "sim on");
+            s_bridge_last_obd_ms = now_ms;
+        }
+        if (obd_now && phone_sync_is_connected() &&
+            (uint32_t)(now_ms - s_bridge_last_obd_ms) >= 1000U) {
+            s_bridge_last_obd_ms = now_ms;
+            char csv[96];
+            if (obd_reader_format_phone_csv(csv, sizeof(csv)) > 0) {
+                (void)pc_ble_bridge_send_obd_csv(csv);
+            }
+        }
+    }
 
     const app_desc_t *cur_app = app_manager_get_active();
     shell_subscreen_t cur_sub = shell_ui_get_top_subscreen();
@@ -1660,6 +1684,38 @@ static int run_smoke_test(lv_display_t *disp, int initial_zoom)
         return 1;
     }
 
+    /* Valida protocolo da ponte serial SuperMini (@BRIDGE -> phone_sync -> GPS/UI) */
+    uint32_t bnow = lv_tick_get();
+    if (pc_ble_bridge_feed_line("I (123) supermini_bench: ignore normal log", bnow)) {
+        fprintf(stderr, "FAIL: bridge should ignore ordinary ESP_LOGI lines\n");
+        return 1;
+    }
+    if (!pc_ble_bridge_feed_line("@BRIDGE CONN 1", bnow) || !phone_sync_is_connected()) {
+        fprintf(stderr, "FAIL: bridge CONN 1 did not mark phone connected\n");
+        return 1;
+    }
+    if (!pc_ble_bridge_feed_line("@BRIDGE TIME 1735264512", bnow)) {
+        fprintf(stderr, "FAIL: bridge TIME failed to parse\n");
+        return 1;
+    }
+    if (!pc_ble_bridge_feed_line("@BRIDGE GPS -23.5505,-46.6333,84.5,4.0", bnow)) {
+        fprintf(stderr, "FAIL: bridge GPS failed to parse\n");
+        return 1;
+    }
+    float bspd = 0.0f;
+    if (phone_sync_get_gps_status(bnow) != PHONE_GPS_VALID ||
+        !phone_sync_get_speed(bnow, &bspd) || bspd < 84.0f || bspd > 85.0f) {
+        fprintf(stderr, "FAIL: bridge GPS speed unexpected (spd=%.1f)\n", bspd);
+        return 1;
+    }
+    if (!pc_ble_bridge_feed_line("@BRIDGE CONN 0", bnow) ||
+        phone_sync_is_connected() ||
+        phone_sync_get_gps_status(bnow) != PHONE_GPS_DISCONNECTED) {
+        fprintf(stderr, "FAIL: bridge CONN 0 did not clear phone/GPS state\n");
+        return 1;
+    }
+    run_frames(2);
+
     pc_mem_stats_t mem_after;
     pc_mem_get_stats(&mem_after, false, false);
     if (mem_after.internal_used_bytes != mem_base.internal_used_bytes ||
@@ -1688,6 +1744,8 @@ static void print_help(int zoom)
     printf("Mouse drag left/right : Swipe entre telas / Exit App / Voltar\n");
     printf("Setas / Enter / Esc   : Navegar foco / Confirmar / Voltar (HID)\n");
     printf("PageUp / PageDown     : Trocar pagina | H = Home | R = Rotacionar | T = Gatilho\n");
+    printf("Android (sem ponte)   : P = Conectar/Desc | G = GPS Sim | W = Wake CAR_ON\n");
+    printf("Ponte SuperMini BLE   : --bridge=COM4 (espelha AutoMonitor real no simulador)\n");
     printf("Joystick (XInput/WinMM): D-pad/Esq=Mover, A=Entrar, X=Voltar, LB/RB=Pag, Start=Home\n");
     printf("Window border drag    : Redimensionar em escala inteira (1x..6x)\n");
     printf("===============================================================\n");
@@ -1717,12 +1775,15 @@ int main(int argc, char **argv)
     int zoom = 3;
     bool smoke_test = false;
     const char *capture_dir = NULL;
+    const char *bridge_port = NULL;
 
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--smoke-test") == 0) {
             smoke_test = true;
         } else if (strncmp(argv[i], "--capture-portrait=", 19) == 0) {
             capture_dir = argv[i] + 19;
+        } else if (strncmp(argv[i], "--bridge=", 9) == 0) {
+            bridge_port = argv[i] + 9;
         } else if (strncmp(argv[i], "--zoom=", 7) == 0) {
             int parsed = atoi(argv[i] + 7);
             if (parsed >= 1 && parsed <= 6) {
@@ -1770,6 +1831,9 @@ int main(int argc, char **argv)
     }
 
     pc_hid_input_init();
+    if (bridge_port != NULL && bridge_port[0] != '\0') {
+        (void)pc_ble_bridge_open(bridge_port);
+    }
     print_help(zoom);
     s_last_app = app_manager_get_active();
     s_last_sub = shell_ui_get_top_subscreen();
@@ -1787,6 +1851,7 @@ int main(int argc, char **argv)
     }
 
     pc_hid_input_deinit();
+    pc_ble_bridge_close();
 
     pc_display_deinit();
     return 0;

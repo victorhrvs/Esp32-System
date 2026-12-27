@@ -2,7 +2,8 @@ param(
     [int]$Zoom = 1,
     [switch]$SmokeTest,
     [switch]$Rebuild,
-    [string]$CapturePortrait = ""
+    [string]$CapturePortrait = "",
+    [string]$Bridge = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -55,6 +56,9 @@ if ($SmokeTest) {
 }
 if ($CapturePortrait -ne "") {
     $argsList += "--capture-portrait=$CapturePortrait"
+}
+if ($Bridge -ne "") {
+    $argsList += "--bridge=$Bridge"
 }
 
 & $exePath @argsList

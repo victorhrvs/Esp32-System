@@ -160,6 +160,7 @@ ble_hid_mouse_state_t ble_service_hid_mouse_get_state(void);
 bool ble_service_hid_mouse_send(uint8_t buttons, int8_t dx, int8_t dy, int8_t wheel);
 bool ble_service_hid_mouse_pair_new(void);
 int ble_service_hid_mouse_forget_peers(const ble_peer_addr_t *peers, int count);
+bool ble_service_is_advertising(void);
 
 /* Helpers puros testaveis */
 uint32_t ble_service_calc_reconnect_delay_ms(uint8_t attempt);

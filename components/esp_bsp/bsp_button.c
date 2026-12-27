@@ -25,9 +25,15 @@ void bsp_button_init(void)
     ESP_LOGI(TAG, "BOOT/Home button initialized on GPIO%d", BSP_PIN_HOME_BTN);
 }
 
-bool bsp_button_poll_home_short_press(uint32_t now_ms)
+void bsp_button_reset_for_test(void)
 {
-    bool raw_pressed = (gpio_get_level(BSP_PIN_HOME_BTN) == 0);
+    s_last_raw_pressed = false;
+    s_stable_pressed = false;
+    s_last_change_ms = 0;
+}
+
+bool bsp_button_debounce_step(bool raw_pressed, uint32_t now_ms)
+{
     if (raw_pressed != s_last_raw_pressed) {
         s_last_raw_pressed = raw_pressed;
         s_last_change_ms = now_ms;
@@ -40,4 +46,9 @@ bool bsp_button_poll_home_short_press(uint32_t now_ms)
         }
     }
     return false;
+}
+
+bool bsp_button_poll_home_short_press(uint32_t now_ms)
+{
+    return bsp_button_debounce_step(gpio_get_level(BSP_PIN_HOME_BTN) == 0, now_ms);
 }

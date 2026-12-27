@@ -28,6 +28,7 @@ static uint32_t s_last_activity_ms = 0;
 static uint32_t s_reboot_due_ms = 0;
 static bool s_reboot_pending = false;
 static bool s_stop_log_pending = false;
+static bool s_lock_release_pending = false;
 static bool s_wifi_acquired_by_ota = false;
 static bool s_http_running = false;
 static bool s_log_active = false;
@@ -952,6 +953,7 @@ void ota_service_set_ops(const ota_service_ops_t *ops)
         memset(&s_custom_ops, 0, sizeof(s_custom_ops));
         s_has_custom_ops = false;
     }
+    s_lock_release_pending = false;
 }
 
 bool ota_service_start_ota(void)
@@ -1006,6 +1008,7 @@ bool ota_service_start_ota(void)
     s_pin_failures = 0;
     s_reboot_pending = false;
     s_stop_log_pending = false;
+    s_lock_release_pending = false;
     s_last_activity_ms = op_now_ms();
     s_state = OTA_STATE_READY;
     set_message("Aguardando upload...");
@@ -1020,6 +1023,10 @@ void ota_service_stop_ota(void)
         s_upload_ota_begun = false;
     }
     if (!s_log_active) {
+        s_lock_release_pending = false;
+        release_radio_and_http();
+    } else if (s_lock_release_pending) {
+        s_lock_release_pending = false;
         release_radio_and_http();
     }
     reset_upload_state();
@@ -1060,6 +1067,7 @@ static bool start_log_server_with_creds(const ota_session_creds_t *creds)
     s_log_active = true;
     s_log_client_seen = false;
     s_stop_log_pending = false;
+    s_lock_release_pending = false;
     s_last_activity_ms = op_now_ms();
     s_state = OTA_STATE_LOG_ACTIVE;
     set_message("Aguardando PC conectar...");
@@ -1094,12 +1102,13 @@ bool ota_service_start_log_session(void)
 
 void ota_service_stop_log_session(void)
 {
-    if (!s_log_active && !s_stop_log_pending) {
+    if (!s_log_active && !s_stop_log_pending && !s_lock_release_pending) {
         return;
     }
     s_log_active = false;
     s_log_client_seen = false;
     s_stop_log_pending = false;
+    s_lock_release_pending = false;
     release_radio_and_http();
     uninstall_log_hook();
     if (s_state == OTA_STATE_LOG_ACTIVE) {
@@ -1146,6 +1155,12 @@ void ota_service_tick(uint32_t now_ms)
             release_radio_and_http();
             op_restart();
         }
+        return;
+    }
+
+    if (s_lock_release_pending) {
+        s_lock_release_pending = false;
+        release_radio_and_http();
         return;
     }
 
@@ -1232,9 +1247,16 @@ int ota_service_verify_pin_attempt(const char *provided_pin)
             s_log_active = false;
             uninstall_log_hook();
         }
-        release_radio_and_http();
         s_state = OTA_STATE_LOCKED;
         set_message("Bloqueado: 5 PINs errados");
+#if !defined(HOST_TESTING) && !defined(PC_SIMULATOR)
+        if (!s_has_custom_ops && s_httpd != NULL) {
+            /* Adia httpd_stop() para o tick() evitando deadlock dentro do handler HTTP */
+            s_lock_release_pending = true;
+            return 423;
+        }
+#endif
+        release_radio_and_http();
         return 423;
     }
     char msg[64];

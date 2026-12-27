@@ -8,6 +8,15 @@
 extern "C" {
 #endif
 
+typedef struct {
+    bool (*is_mounted)(void);
+    uint64_t (*get_size)(void);
+    uint64_t (*get_free_bytes)(void);
+    const char *(*get_mount_point)(void);
+} storage_service_ops_t;
+
+void storage_service_set_ops(const storage_service_ops_t *ops);
+
 bool storage_service_sdcard_init(void);
 bool storage_service_sdcard_format(void);
 bool storage_service_sdcard_is_mounted(void);

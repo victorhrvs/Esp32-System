@@ -22,6 +22,14 @@ typedef enum {
 
 typedef int (*phone_sync_telemetry_provider_t)(char *buf, size_t max_len);
 
+typedef struct {
+    void (*on_connection_changed)(bool connected);
+    void (*on_time_sync)(uint32_t epoch_sec);
+    void (*on_gps_payload)(const char *raw_payload, phone_gps_status_t status, float speed_kmh);
+} phone_sync_observer_t;
+
+void phone_sync_register_observer(const phone_sync_observer_t *obs);
+
 /* Controle sob demanda (refcount + toggle persistente de boot em NVS) */
 bool phone_sync_acquire(void);
 void phone_sync_release(void);

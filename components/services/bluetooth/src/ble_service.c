@@ -1593,21 +1593,40 @@ static void hidd_start_advertise(void)
     fields.flags = BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP;
     fields.appearance = ESP_HID_APPEARANCE_MOUSE;
     fields.appearance_is_present = 1;
-    fields.tx_pwr_lvl_is_present = 1;
-    fields.tx_pwr_lvl = BLE_HS_ADV_TX_PWR_LVL_AUTO;
-    fields.name = (uint8_t *)s_hid_mouse_name;
-    fields.name_len = (uint8_t)strlen(s_hid_mouse_name);
-    fields.name_is_complete = 1;
 
     static const ble_uuid16_t hid_uuid = BLE_UUID16_INIT(0x1812);
     fields.uuids16 = &hid_uuid;
     fields.num_uuids16 = 1;
     fields.uuids16_is_complete = 1;
 
+    /* Orcamento ADV legado: 31 - (3 flags + 4 appearance + 4 uuid16 + 2 header nome) = 18 B */
+    size_t name_len = strlen(s_hid_mouse_name);
+    struct ble_hs_adv_fields rsp_fields;
+    memset(&rsp_fields, 0, sizeof(rsp_fields));
+    rsp_fields.tx_pwr_lvl_is_present = 1;
+    rsp_fields.tx_pwr_lvl = BLE_HS_ADV_TX_PWR_LVL_AUTO;
+
+    if (name_len <= 18U) {
+        fields.name = (uint8_t *)s_hid_mouse_name;
+        fields.name_len = (uint8_t)name_len;
+        fields.name_is_complete = 1;
+    } else {
+        fields.name = (uint8_t *)s_hid_mouse_name;
+        fields.name_len = 18U;
+        fields.name_is_complete = 0;
+        rsp_fields.name = (uint8_t *)s_hid_mouse_name;
+        rsp_fields.name_len = (uint8_t)name_len;
+        rsp_fields.name_is_complete = 1;
+    }
+
     int rc = ble_gap_adv_set_fields(&fields);
     if (rc != 0) {
         ESP_LOGE(TAG, "HIDD adv set fields failed: rc=%d", rc);
         return;
+    }
+    rc = ble_gap_adv_rsp_set_fields(&rsp_fields);
+    if (rc != 0) {
+        ESP_LOGW(TAG, "HIDD adv rsp set fields failed: rc=%d", rc);
     }
 
     struct ble_gap_adv_params adv_params;
@@ -2665,6 +2684,20 @@ bool ble_service_hid_mouse_is_active(void)
 ble_hid_mouse_state_t ble_service_hid_mouse_get_state(void)
 {
     return s_hid_mouse_state;
+}
+
+bool ble_service_is_advertising(void)
+{
+#if !defined(HOST_TESTING) && !defined(PC_SIMULATOR)
+    if (s_has_custom_ops) {
+        return (s_hid_mouse_active ||
+                (s_active && s_phone_server_enabled && !s_phone_connected));
+    }
+    return (s_host_synced && (ble_gap_adv_active() != 0));
+#else
+    return ((s_hid_mouse_active && s_hid_mouse_state != BLE_HID_MOUSE_CONNECTED) ||
+            (s_active && s_phone_server_enabled && !s_phone_connected));
+#endif
 }
 
 bool ble_service_hid_mouse_send(uint8_t buttons, int8_t dx, int8_t dy, int8_t wheel)

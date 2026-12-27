@@ -7,6 +7,7 @@
 
 #include "hid_input.h"
 #include "pc_mocks.h"
+#include "pc_ble_bridge.h"
 #include "shell_ui.h"
 
 /* Minimal XInput structures to avoid external header/DLL coupling */
@@ -112,6 +113,15 @@ static void poll_keyboard(uint32_t now_ms)
     }
     if (key_just_pressed('T')) {
         pc_mocks_trigger_example();
+    }
+    if (key_just_pressed('P')) {
+        pc_ble_bridge_toggle_local_phone(now_ms);
+    }
+    if (key_just_pressed('G')) {
+        pc_ble_bridge_toggle_local_gps(now_ms);
+    }
+    if (key_just_pressed('W')) {
+        pc_ble_bridge_trigger_wake();
     }
 }
 

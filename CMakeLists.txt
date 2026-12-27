@@ -6,6 +6,7 @@ set(EXTRA_COMPONENT_DIRS
     "components/core"
     "components/services"
     "components/drivers"
+    "components/bench"
     "components"
 )
 

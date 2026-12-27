@@ -2,6 +2,11 @@
 #include "unity.h"
 #include "ble_service.h"
 
+#if !defined(HOST_TESTING) && !defined(PC_SIMULATOR)
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#endif
+
 static int s_init_calls = 0;
 static int s_deinit_calls = 0;
 static int s_scan_calls = 0;
@@ -347,3 +352,62 @@ TEST_CASE("ble_service hid_mouse pausa modo normal e restaura no stop", "[blueto
 
     ble_service_reset_for_test();
 }
+
+#if !defined(HOST_TESTING) && !defined(PC_SIMULATOR)
+static bool wait_for_adv(bool expected, int timeout_ms)
+{
+    int elapsed = 0;
+    while (elapsed < timeout_ms) {
+        if (ble_service_is_advertising() == expected) {
+            return true;
+        }
+        vTaskDelay(pdMS_TO_TICKS(50));
+        elapsed += 50;
+    }
+    return (ble_service_is_advertising() == expected);
+}
+
+TEST_CASE("ble_service radio real: scan, GATT 0xFF50, CAR_ON e alternancia HIDD", "[bluetooth][hw]")
+{
+    ble_service_reset_for_test();
+
+    TEST_ASSERT_TRUE(ble_service_set_phone_server_enabled(true));
+    TEST_ASSERT_TRUE(ble_service_acquire());
+    TEST_ASSERT_TRUE(wait_for_adv(true, 2000));
+
+    /* Disparo de wakeup CAR_ON mantem advertising ativo */
+    TEST_ASSERT_TRUE(ble_service_trigger_phone_app_wake());
+    vTaskDelay(pdMS_TO_TICKS(100));
+    TEST_ASSERT_TRUE(ble_service_is_advertising());
+
+    /* Scan BLE real */
+    TEST_ASSERT_TRUE(ble_service_start_scan());
+    vTaskDelay(pdMS_TO_TICKS(150));
+    ble_service_stop_scan();
+    TEST_ASSERT_FALSE(ble_service_is_scanning());
+
+    /* Alternancia para modo exclusivo Trackpad HID Mouse (valida fix rc=4) */
+    uint8_t rnd_addr[6] = {0x12, 0x34, 0x56, 0x78, 0x9A, 0x01};
+    ble_service_format_static_random_addr(rnd_addr);
+    ble_hid_mouse_config_t cfg = {
+        .device_name = "ESP32-S3 Trackpad",
+    };
+    memcpy(cfg.random_addr, rnd_addr, sizeof(rnd_addr));
+
+    TEST_ASSERT_TRUE(ble_service_hid_mouse_start(&cfg));
+    TEST_ASSERT_TRUE(ble_service_hid_mouse_is_active());
+    TEST_ASSERT_TRUE(wait_for_adv(true, 2000));
+
+    /* Retorna ao modo normal e restaura advertising GATT 0xFF50 */
+    ble_service_hid_mouse_stop();
+    TEST_ASSERT_FALSE(ble_service_hid_mouse_is_active());
+    TEST_ASSERT_TRUE(wait_for_adv(true, 2000));
+
+    TEST_ASSERT_TRUE(ble_service_set_phone_server_enabled(false));
+    ble_service_release();
+    TEST_ASSERT_EQUAL_INT(0, ble_service_get_refcount());
+    TEST_ASSERT_FALSE(ble_service_is_active());
+
+    ble_service_reset_for_test();
+}
+#endif

@@ -57,6 +57,8 @@ static bool s_boot_hold = false;
 static bool s_active = false;
 static bool s_phone_connected = false;
 static phone_sync_telemetry_provider_t s_telemetry_provider = NULL;
+static phone_sync_observer_t s_observer = {0};
+static bool s_has_observer = false;
 
 static bool s_has_prev_pos = false;
 static double s_prev_lat = 0.0;
@@ -296,12 +298,20 @@ bool phone_sync_is_connected(void)
 
 void phone_sync_on_connection_changed(bool connected)
 {
+    void (*cb)(bool) = NULL;
     lock_ps();
     s_phone_connected = connected;
     if (!connected) {
         reset_gps_state_locked();
     }
+    if (s_has_observer) {
+        cb = s_observer.on_connection_changed;
+    }
     unlock_ps();
+
+    if (cb != NULL) {
+        cb(connected);
+    }
 }
 
 void phone_sync_on_time_sync(uint32_t epoch_sec)
@@ -318,6 +328,17 @@ void phone_sync_on_time_sync(uint32_t epoch_sec)
     ESP_LOGI(TAG, "Clock synced from Android: %lu", (unsigned long)epoch_sec);
 #endif
     wifi_service_notify_ble_time_synced();
+
+    void (*cb)(uint32_t) = NULL;
+    lock_ps();
+    if (s_has_observer) {
+        cb = s_observer.on_time_sync;
+    }
+    unlock_ps();
+
+    if (cb != NULL) {
+        cb(epoch_sec);
+    }
 }
 
 void phone_sync_on_gps_payload(const char *payload, uint32_t now_ms)
@@ -383,7 +404,11 @@ void phone_sync_on_gps_payload(const char *payload, uint32_t now_ms)
         s_last_packet_ms = now_ms;
         s_last_speed_kmh = explicit_speed_kmh;
         s_has_speed_sample = true;
+        void (*gps_cb)(const char *, phone_gps_status_t, float) = s_has_observer ? s_observer.on_gps_payload : NULL;
         unlock_ps();
+        if (gps_cb != NULL) {
+            gps_cb(payload, PHONE_GPS_VALID, explicit_speed_kmh);
+        }
         return;
     }
 
@@ -393,7 +418,11 @@ void phone_sync_on_gps_payload(const char *payload, uint32_t now_ms)
         s_prev_ms = now_ms;
         s_has_prev_pos = true;
         s_last_packet_ms = now_ms;
+        void (*gps_cb)(const char *, phone_gps_status_t, float) = s_has_observer ? s_observer.on_gps_payload : NULL;
         unlock_ps();
+        if (gps_cb != NULL) {
+            gps_cb(payload, PHONE_GPS_CONNECTED_NO_FIX, 0.0f);
+        }
         return;
     }
 
@@ -413,7 +442,11 @@ void phone_sync_on_gps_payload(const char *payload, uint32_t now_ms)
         s_prev_ms = now_ms;
         s_last_packet_ms = now_ms;
         s_has_speed_sample = false;
+        void (*gps_cb)(const char *, phone_gps_status_t, float) = s_has_observer ? s_observer.on_gps_payload : NULL;
         unlock_ps();
+        if (gps_cb != NULL) {
+            gps_cb(payload, PHONE_GPS_CONNECTED_NO_FIX, 0.0f);
+        }
         return;
     }
 
@@ -435,7 +468,11 @@ void phone_sync_on_gps_payload(const char *payload, uint32_t now_ms)
 
     s_last_speed_kmh = (float)calc_kmh;
     s_has_speed_sample = true;
+    void (*gps_cb)(const char *, phone_gps_status_t, float) = s_has_observer ? s_observer.on_gps_payload : NULL;
     unlock_ps();
+    if (gps_cb != NULL) {
+        gps_cb(payload, PHONE_GPS_VALID, (float)calc_kmh);
+    }
 }
 
 static bool is_gps_fresh_locked(uint32_t now_ms)
@@ -506,6 +543,19 @@ void phone_sync_register_telemetry_provider(phone_sync_telemetry_provider_t prov
     unlock_ps();
 }
 
+void phone_sync_register_observer(const phone_sync_observer_t *obs)
+{
+    lock_ps();
+    if (obs != NULL) {
+        s_observer = *obs;
+        s_has_observer = true;
+    } else {
+        memset(&s_observer, 0, sizeof(s_observer));
+        s_has_observer = false;
+    }
+    unlock_ps();
+}
+
 bool phone_sync_notify_obd(const char *csv)
 {
     return ble_service_notify_phone_obd(csv);
@@ -526,6 +576,8 @@ void phone_sync_reset_for_test(void)
     s_active = false;
     s_phone_connected = false;
     s_telemetry_provider = NULL;
+    memset(&s_observer, 0, sizeof(s_observer));
+    s_has_observer = false;
     reset_gps_state_locked();
     unlock_ps();
 

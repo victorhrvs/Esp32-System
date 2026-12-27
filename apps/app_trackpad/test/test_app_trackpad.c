@@ -266,12 +266,23 @@ TEST_CASE("app_trackpad ciclo de vida inicia e encerra modo BLE exclusivo", "[ap
     TEST_ASSERT_TRUE(ble_service_hid_mouse_is_active());
 
 #if !defined(HOST_TESTING) && !defined(PC_SIMULATOR)
-    vTaskDelay(pdMS_TO_TICKS(150));
+    bool adv_ok = false;
+    for (int i = 0; i < 40; i++) {
+        if (ble_service_is_advertising()) {
+            adv_ok = true;
+            break;
+        }
+        vTaskDelay(pdMS_TO_TICKS(50));
+    }
+    TEST_ASSERT_TRUE(adv_ok);
 #endif
 
     desc->on_stop();
     TEST_ASSERT_FALSE(app_trackpad_is_running());
     TEST_ASSERT_FALSE(ble_service_hid_mouse_is_active());
+#if !defined(HOST_TESTING) && !defined(PC_SIMULATOR)
+    TEST_ASSERT_FALSE(ble_service_is_advertising());
+#endif
 
     trackpad_storage_reset_for_test();
     ble_service_reset_for_test();

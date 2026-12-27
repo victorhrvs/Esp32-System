@@ -15,6 +15,16 @@ void bsp_button_init(void);
  */
 bool bsp_button_poll_home_short_press(uint32_t now_ms);
 
+/**
+ * @brief Passo puro de debounce (testável sem acionar GPIO físico).
+ */
+bool bsp_button_debounce_step(bool raw_pressed, uint32_t now_ms);
+
+/**
+ * @brief Reinicia o estado interno de debounce para testes unitários.
+ */
+void bsp_button_reset_for_test(void);
+
 #ifdef __cplusplus
 }
 #endif

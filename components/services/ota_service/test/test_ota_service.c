@@ -5,6 +5,14 @@
 #include "wifi_service.h"
 #include "system_hal.h"
 
+#if !defined(HOST_TESTING) && !defined(PC_SIMULATOR)
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "esp_http_client.h"
+#include "esp_log.h"
+#include "esp_timer.h"
+#endif
+
 static uint32_t s_fake_now = 1000U;
 static uint32_t s_fake_rng = 0x12345U;
 static int s_http_starts = 0;
@@ -308,3 +316,157 @@ TEST_CASE("ota_log_ring preserva bytes mais recentes no wraparound", "[ota_servi
 
     ota_log_ring_deinit(&r);
 }
+
+#if !defined(HOST_TESTING) && !defined(PC_SIMULATOR)
+static int local_http_call(esp_http_client_method_t method,
+                           const char *path,
+                           const char *pin,
+                           const uint8_t *body,
+                           size_t body_len,
+                           char *resp_buf,
+                           size_t resp_sz)
+{
+    if (resp_buf != NULL && resp_sz > 0) {
+        resp_buf[0] = '\0';
+    }
+    char url[96];
+    snprintf(url, sizeof(url), "http://127.0.0.1%s", path);
+
+    esp_http_client_config_t cfg = {
+        .url = url,
+        .method = method,
+        .timeout_ms = 5000,
+        .disable_auto_redirect = true,
+        .keep_alive_enable = false,
+    };
+    esp_http_client_handle_t cli = esp_http_client_init(&cfg);
+    if (cli == NULL) {
+        return -1;
+    }
+    if (pin != NULL) {
+        esp_http_client_set_header(cli, "X-OTA-Pin", pin);
+    }
+    esp_err_t err = esp_http_client_open(cli, (int)body_len);
+    if (err != ESP_OK) {
+        esp_http_client_cleanup(cli);
+        return -1;
+    }
+    if (body != NULL && body_len > 0) {
+        int wr = esp_http_client_write(cli, (const char *)body, (int)body_len);
+        if (wr != (int)body_len) {
+            esp_http_client_close(cli);
+            esp_http_client_cleanup(cli);
+            return -1;
+        }
+    }
+    (void)esp_http_client_fetch_headers(cli);
+    int status = esp_http_client_get_status_code(cli);
+    if (resp_buf != NULL && resp_sz > 1) {
+        int rd = esp_http_client_read_response(cli, resp_buf, (int)(resp_sz - 1));
+        if (rd > 0) {
+            resp_buf[rd] = '\0';
+        }
+    }
+    esp_http_client_close(cli);
+    esp_http_client_cleanup(cli);
+    return status;
+}
+
+static char s_http_resp[2048];
+
+TEST_CASE("ota_service SoftAP e HTTP reais via loopback (OTA, PIN lock e logs)", "[ota_service][wifi][hw]")
+{
+    ota_service_stop_log_session();
+    ota_service_stop_ota();
+    ota_service_set_ops(NULL);
+    wifi_service_set_ops(NULL);
+    system_hal_set_provider(NULL);
+
+    ota_status_t st;
+
+    /* 1. Sessao OTA real */
+    TEST_ASSERT_TRUE(ota_service_start_ota());
+    TEST_ASSERT_TRUE(wifi_service_is_softap_active());
+    ota_service_get_status(&st);
+    TEST_ASSERT_EQUAL(OTA_STATE_READY, st.state);
+    TEST_ASSERT_EQUAL_UINT32(OTA_PIN_LEN, (uint32_t)strlen(st.creds.pin));
+
+    TEST_ASSERT_EQUAL_INT(200, local_http_call(HTTP_METHOD_GET, "/status", NULL, NULL, 0,
+                                               s_http_resp, sizeof(s_http_resp)));
+    TEST_ASSERT_NOT_NULL(strstr(s_http_resp, "\"ready\""));
+
+    TEST_ASSERT_EQUAL_INT(200, local_http_call(HTTP_METHOD_GET, "/", NULL, NULL, 0,
+                                               s_http_resp, sizeof(s_http_resp)));
+    TEST_ASSERT_NOT_NULL(strstr(s_http_resp, "html"));
+
+    /* Payload menor que OTA_IMG_HEADER_MIN_LEN (288 B): rejeita 400 e mantem READY */
+    static uint8_t s_short_bin[64];
+    memset(s_short_bin, 0x00, sizeof(s_short_bin));
+    TEST_ASSERT_EQUAL_INT(400, local_http_call(HTTP_METHOD_POST, "/ota", st.creds.pin,
+                                               s_short_bin, sizeof(s_short_bin),
+                                               s_http_resp, sizeof(s_http_resp)));
+    ota_service_get_status(&st);
+    TEST_ASSERT_EQUAL(OTA_STATE_READY, st.state);
+
+    /* Header com >= 288 B e magic invalido: rejeita 400 -> OTA_STATE_ERROR sem gravar flash */
+    static uint8_t s_bad_bin[OTA_IMG_HEADER_MIN_LEN];
+    memset(s_bad_bin, 0x00, sizeof(s_bad_bin));
+    TEST_ASSERT_EQUAL_INT(400, local_http_call(HTTP_METHOD_POST, "/ota", st.creds.pin,
+                                               s_bad_bin, sizeof(s_bad_bin),
+                                               s_http_resp, sizeof(s_http_resp)));
+    ota_service_get_status(&st);
+    TEST_ASSERT_EQUAL(OTA_STATE_ERROR, st.state);
+
+    /* Reinicia sessao OTA para validar lockout de 5 PINs errados sem deadlock no httpd */
+    ota_service_stop_ota();
+    TEST_ASSERT_TRUE(ota_service_start_ota());
+    ota_service_get_status(&st);
+    TEST_ASSERT_EQUAL(OTA_STATE_READY, st.state);
+
+    for (int i = 0; i < 4; i++) {
+        TEST_ASSERT_EQUAL_INT(401, local_http_call(HTTP_METHOD_POST, "/ota", "000000",
+                                                   NULL, 0, s_http_resp, sizeof(s_http_resp)));
+    }
+    TEST_ASSERT_EQUAL_INT(423, local_http_call(HTTP_METHOD_POST, "/ota", "999999",
+                                               NULL, 0, s_http_resp, sizeof(s_http_resp)));
+    vTaskDelay(pdMS_TO_TICKS(50));
+    ota_service_tick((uint32_t)(esp_timer_get_time() / 1000LL));
+    ota_service_get_status(&st);
+    TEST_ASSERT_EQUAL(OTA_STATE_LOCKED, st.state);
+    TEST_ASSERT_FALSE(wifi_service_is_active());
+    ota_service_stop_ota();
+
+    /* 2. Sessao real de Logs Wi-Fi */
+    TEST_ASSERT_TRUE(ota_service_start_log_session());
+    ota_service_get_status(&st);
+    TEST_ASSERT_EQUAL(OTA_STATE_LOG_ACTIVE, st.state);
+
+    TEST_ASSERT_EQUAL_INT(401, local_http_call(HTTP_METHOD_GET, "/logs?since=0", "000000",
+                                               NULL, 0, s_http_resp, sizeof(s_http_resp)));
+
+    /* Drena logs de boot do SoftAP e avanca cursor */
+    TEST_ASSERT_EQUAL_INT(200, local_http_call(HTTP_METHOD_GET, "/logs?since=0", st.creds.pin,
+                                               NULL, 0, s_http_resp, sizeof(s_http_resp)));
+    size_t drained = strlen(s_http_resp);
+
+    ESP_LOGI("ota_test", "WIFI_LOG_MARKER_42");
+    vTaskDelay(pdMS_TO_TICKS(40));
+
+    char log_path[48];
+    snprintf(log_path, sizeof(log_path), "/logs?since=%u", (unsigned)drained);
+    TEST_ASSERT_EQUAL_INT(200, local_http_call(HTTP_METHOD_GET, log_path, st.creds.pin,
+                                               NULL, 0, s_http_resp, sizeof(s_http_resp)));
+    TEST_ASSERT_NOT_NULL(strstr(s_http_resp, "WIFI_LOG_MARKER_42"));
+
+    TEST_ASSERT_EQUAL_INT(200, local_http_call(HTTP_METHOD_POST, "/logs/stop", st.creds.pin,
+                                               NULL, 0, s_http_resp, sizeof(s_http_resp)));
+    vTaskDelay(pdMS_TO_TICKS(50));
+    ota_service_tick((uint32_t)(esp_timer_get_time() / 1000LL));
+    TEST_ASSERT_FALSE(ota_service_is_log_active());
+    TEST_ASSERT_FALSE(wifi_service_is_active());
+
+    ota_service_stop_log_session();
+    ota_service_stop_ota();
+    TEST_ASSERT_EQUAL_INT(0, wifi_service_get_refcount());
+}
+#endif

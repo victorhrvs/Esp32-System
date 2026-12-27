@@ -13,7 +13,9 @@ O perfil é **100% isolado** em `build_supermini/`, sem alterar o `build/` ou o 
 | [`partitions_supermini_ota.csv`](./partitions_supermini_ota.csv) | Tabela de partições OTA A/B para **4 MB Flash**: `ota_0` (`1984K`) + `ota_1` (`1984K`) |
 | [`sdkconfig.supermini`](./sdkconfig.supermini) | `4MB` Flash `DIO`, PSRAM **Quad** 2 MB (`CONFIG_SPIRAM_IGNORE_NOTFOUND=y`), `-Os`, `CONFIG_SYSTEM_HEADLESS_BENCH=y` |
 | [`main/Kconfig.projbuild`](./main/Kconfig.projbuild) | Define a flag `CONFIG_SYSTEM_HEADLESS_BENCH` (padrão `n` na Waveshare) |
-| [`main/main.c`](./main/main.c) | Em modo bancada (`CONFIG_SYSTEM_HEADLESS_BENCH=y`), pula LCD/Touch/SD/Bateria, sobe o SoftAP OTA no boot, imprime credenciais no serial e controla o modo pelo botão `BOOT` (GPIO0) |
+| [`components/bench/supermini_bench/`](./components/bench/supermini_bench/) | Componente isolado de bancada (BLE Android `0xFF50` + OTA A/B + protocolo `@BRIDGE`). **Zero bytes** na build da Waveshare |
+| [`pc_simulator/src/pc_ble_bridge.c`](./pc_simulator/src/pc_ble_bridge.c) | Ponte Win32 serial `--bridge=COMx` que espelha o BLE Android real do SuperMini no simulador de PC |
+| [`main/main.c`](./main/main.c) | Em modo bancada (`CONFIG_SYSTEM_HEADLESS_BENCH=y`), delega diretamente para `supermini_bench_run()` |
 | [`tools/ota.ps1`](./tools/ota.ps1) | Flag `-SuperMini` compila em `build_supermini/` e valida limite `1984K` (`2031616` B) antes do upload |
 
 > [!WARNING]
@@ -68,6 +70,41 @@ I (...) main: ================================================
 
 *(Deixe o monitor serial aberto para ver os estados e o progresso na placa — ou feche-o e acompanhe pelos logs Wi-Fi no Passo 2.)*
 
+No boot padrão, o SuperMini sobe **BLE Android (`ESP32C6-Scanner` / GATT `0xFF50..0xFF54`)** pronto para conectar no app **AutoMonitor**. Dê **1 clique curto no botão `BOOT` (GPIO0)** — ou digite `ota` no monitor serial — para alternar para o modo **Wi-Fi OTA A/B** (o BLE é desligado antes de subir o SoftAP, evitando conflito de rádio).
+
+*(Após um OTA com `X-OTA-Keep-Log: 1`, os logs Wi-Fi pós-OTA continuam subindo automaticamente no próximo boot.)*
+
+---
+
+## 3.1. Testando o app Android AutoMonitor no SuperMini
+
+### Opção A — Direto no monitor serial (`idf.py monitor`)
+
+Conecte o **AutoMonitor** no Android ao dispositivo **`ESP32C6-Scanner`** (se o app ainda lembrar o MAC antigo do ESP32-C6, remova e associe novamente). Ao conectar, o SuperMini envia telemetria OBD2 simulada automaticamente a cada `1 s` em `0xFF53`.
+
+Comandos disponíveis no serial (115200):
+
+| Comando | Ação |
+| :--- | :--- |
+| `help` / `?` | Mostra a lista de comandos |
+| `status` | Exibe modo atual, conexão Android, GPS (`km/h`), relógio e estado de simulação |
+| `wake` | Dispara despertar `CAR_ON` (`0xFF54` + Service Data `0xFF50`) |
+| `sim on` / `sim off` | Liga/pausa o envio automático de telemetria OBD2 simulada (`1 Hz`) |
+| `obd <csv>` | Envia imediatamente uma notificação CSV customizada em `0xFF53` |
+| `ota` / `ble` | Alterna explicitamente entre **Wi-Fi OTA** e **BLE Android** |
+
+### Opção B — Ponte em tempo real com o Simulador de PC (`--bridge=COMx`)
+
+Feche o `idf.py monitor` (para liberar a porta serial) e abra o simulador de PC conectado ao SuperMini:
+
+```powershell
+.\pc_simulator\run.ps1 -Bridge COM4
+```
+
+- O simulador recebe conexão real, relógio (`0xFF51`) e GPS real (`0xFF52`) do AutoMonitor, atualizando ao vivo o ícone `LV_SYMBOL_GPS` no **System Info** e as 3 telas do **OBD2 Civic** (Velocímetro, Dashboard e Eficiência).
+- Quando o **OBD2 Civic** é aberto no simulador, ele pausa a simulação interna da placa (`sim off`) e passa a repassar o CSV **ao vivo** do PC para o celular Android.
+- **Atalhos no simulador**: `W` dispara `CAR_ON` (local ou via ponte no SuperMini); sem `--bridge`, `P` conecta/desconecta Android simulado e `G` liga/desliga GPS simulado.
+
 ---
 
 ## 4. Passo 2 — Fazer OTA + Monitorar Logs Wi-Fi
@@ -105,8 +142,8 @@ O que acontece automaticamente:
 ## 5. Passo 3 — Testes rápidos de bancada
 
 - **Botão `BOOT` (GPIO0):**
-  - Em `READY`: para a sessão OTA e desliga o Wi-Fi.
-  - Em `IDLE` / `EXPIRED` / `LOCKED` / `ERROR`: inicia nova sessão OTA com nova senha WPA2 e novo PIN (imprime novo banner no serial).
+  - Em `BLE`: encerra BLE Android e inicia nova sessão Wi-Fi OTA (nova senha WPA2 e novo PIN no serial).
+  - Em `OTA`: encerra a sessão OTA e retorna para **BLE Android** (`ESP32C6-Scanner`).
   - Em `LOG_ACTIVE`: encerra o servidor de logs Wi-Fi e abre nova sessão OTA.
   - Em `UPLOADING` / `SUCCESS`: **ignorado** (protege a escrita na Flash).
 - **Lockout de PIN:** envie 5 tentativas erradas e confirme HTTP `423 Locked` + desligamento do SoftAP.

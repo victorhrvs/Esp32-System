@@ -19,7 +19,16 @@
 #include "system_hal.h"
 #include "ota_service.h"
 
-#if !CONFIG_SYSTEM_HEADLESS_BENCH
+#if CONFIG_SYSTEM_HEADLESS_BENCH
+#include "supermini_bench.h"
+
+void app_main(void)
+{
+    supermini_bench_run();
+}
+
+#else /* !CONFIG_SYSTEM_HEADLESS_BENCH — Waveshare ESP32-S3-Touch-LCD-1.47 */
+
 #include "esp_lvgl_port.h"
 #include "bsp_pins.h"
 #include "bsp_spi.h"
@@ -42,7 +51,6 @@
 #include "esp_lcd_touch_axs5106.h"
 #include <stdlib.h>
 #include <time.h>
-#endif
 
 static const char *TAG = "main";
 
@@ -50,149 +58,6 @@ static uint32_t now_ms(void)
 {
     return (uint32_t)(esp_timer_get_time() / 1000LL);
 }
-
-#if CONFIG_SYSTEM_HEADLESS_BENCH
-
-static const char *bench_state_name(ota_state_t st)
-{
-    switch (st) {
-        case OTA_STATE_READY:      return "READY";
-        case OTA_STATE_UPLOADING:  return "UPLOADING";
-        case OTA_STATE_SUCCESS:    return "SUCCESS";
-        case OTA_STATE_ERROR:      return "ERROR";
-        case OTA_STATE_LOCKED:     return "LOCKED";
-        case OTA_STATE_EXPIRED:    return "EXPIRED";
-        case OTA_STATE_LOG_ACTIVE: return "LOG_ACTIVE";
-        default:                   return "IDLE";
-    }
-}
-
-static void bench_print_creds(const char *mode_label)
-{
-    ota_status_t st;
-    ota_service_get_status(&st);
-    const char *ip = (st.creds.ip[0] != '\0') ? st.creds.ip : OTA_SOFTAP_IP;
-    ESP_LOGI(TAG, "================================================");
-    ESP_LOGI(TAG, " [SUPERMINI BENCH] %s", mode_label);
-    ESP_LOGI(TAG, " SSID  : %s", st.creds.ssid);
-    ESP_LOGI(TAG, " PASS  : %s", st.creds.password);
-    ESP_LOGI(TAG, " PIN   : %s", st.creds.pin);
-    ESP_LOGI(TAG, " URL   : http://%s", ip);
-    ESP_LOGI(TAG, " CLI   : .\\tools\\ota.ps1 -SuperMini -Ssid \"%s\" -Pass \"%s\" -Pin \"%s\"",
-             st.creds.ssid, st.creds.password, st.creds.pin);
-    ESP_LOGI(TAG, "================================================");
-}
-
-static void bench_task(void *arg)
-{
-    (void)arg;
-    (void)esp_task_wdt_add(NULL);
-
-    ota_state_t last_state = OTA_STATE_IDLE;
-    uint8_t last_pct_bucket = 255U;
-
-    while (true) {
-        uint32_t t = now_ms();
-        ota_service_tick(t);
-
-        if (bsp_button_poll_home_short_press(t)) {
-            if (ota_service_is_busy()) {
-                ESP_LOGW(TAG, "BOOT ignored while OTA flash write is in progress");
-            } else if (ota_service_is_log_active()) {
-                ESP_LOGI(TAG, "BOOT pressed -> stopping Wi-Fi logs and starting OTA session");
-                ota_service_stop_log_session();
-                if (ota_service_start_ota()) {
-                    bench_print_creds("OTA SoftAP READY (via BOOT)");
-                }
-            } else {
-                ota_status_t cur;
-                ota_service_get_status(&cur);
-                if (cur.state == OTA_STATE_READY) {
-                    ESP_LOGI(TAG, "BOOT pressed -> stopping OTA session (press again to restart)");
-                    ota_service_stop_ota();
-                } else {
-                    ESP_LOGI(TAG, "BOOT pressed -> starting new OTA session");
-                    if (ota_service_start_ota()) {
-                        bench_print_creds("OTA SoftAP READY (via BOOT)");
-                    }
-                }
-            }
-        }
-
-        ota_status_t st;
-        ota_service_get_status(&st);
-        if (st.state != last_state) {
-            ESP_LOGI(TAG, "OTA state: %s -> %s (%s)",
-                     bench_state_name(last_state),
-                     bench_state_name(st.state),
-                     st.message);
-            last_state = st.state;
-            last_pct_bucket = 255U;
-        } else if (st.state == OTA_STATE_UPLOADING) {
-            uint8_t bucket = (uint8_t)(st.progress_pct / 10U);
-            if (bucket != last_pct_bucket) {
-                last_pct_bucket = bucket;
-                ESP_LOGI(TAG, "OTA progress: %u%% (%u / %u KB)",
-                         (unsigned)st.progress_pct,
-                         (unsigned)(st.bytes_written / 1024U),
-                         (unsigned)(st.total_bytes / 1024U));
-            }
-        }
-
-        (void)esp_task_wdt_reset();
-        vTaskDelay(pdMS_TO_TICKS(50));
-    }
-}
-
-void app_main(void)
-{
-    const esp_partition_t *running = esp_ota_get_running_partition();
-    const esp_app_desc_t *desc = esp_app_get_description();
-    ESP_LOGI(TAG, "Booting ESP32-S3 SuperMini HEADLESS BENCH mode");
-    ESP_LOGI(TAG, "Running partition: %s @ 0x%lx (size=%lu KB) | project=%s ver=%s",
-             running != NULL ? running->label : "unknown",
-             running != NULL ? (unsigned long)running->address : 0UL,
-             running != NULL ? (unsigned long)(running->size / 1024U) : 0UL,
-             desc->project_name,
-             desc->version);
-
-    esp_err_t ret = nvs_flash_init();
-    if (ret == ESP_ERR_NVS_NO_FREE_PAGES || ret == ESP_ERR_NVS_NEW_VERSION_FOUND) {
-        ESP_ERROR_CHECK(nvs_flash_erase());
-        ret = nvs_flash_init();
-    }
-    ESP_ERROR_CHECK(ret);
-
-    bool has_post_ota_log = ota_service_boot_prepare_log_capture();
-    bsp_button_init();
-    system_hal_init();
-
-    (void)esp_ota_mark_app_valid_cancel_rollback();
-    ESP_LOGI(TAG, "OTA rollback cancelled (running=%s)",
-             running != NULL ? running->label : "unknown");
-
-    if (has_post_ota_log) {
-        if (ota_service_boot_start_pending_log_server()) {
-            bench_print_creds("POST-OTA WIFI LOGS ACTIVE (press BOOT to enter OTA)");
-        } else {
-            ESP_LOGE(TAG, "Failed to start post-OTA Wi-Fi log server");
-        }
-    } else {
-        if (ota_service_start_ota()) {
-            bench_print_creds("OTA SoftAP READY (press BOOT to stop/restart)");
-        } else {
-            ota_status_t st;
-            ota_service_get_status(&st);
-            ESP_LOGE(TAG, "Failed to start OTA SoftAP: %s", st.message);
-        }
-    }
-
-    if (xTaskCreate(bench_task, "bench_task", 4096, NULL, 3, NULL) != pdPASS) {
-        ESP_LOGE(TAG, "Failed to create bench_task");
-    }
-}
-
-#else /* !CONFIG_SYSTEM_HEADLESS_BENCH — Waveshare ESP32-S3-Touch-LCD-1.47 */
 
 static esp_lcd_panel_io_handle_t s_io_handle = NULL;
 static esp_lcd_panel_handle_t s_panel_handle = NULL;
