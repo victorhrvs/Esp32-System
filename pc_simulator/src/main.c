@@ -239,6 +239,12 @@ static int run_trackpad_e2e_test(void)
                 lw, lh, (int)shell_ui_get_top_subscreen());
         return 1;
     }
+    int32_t sl_w = 0, sl_h = 0;
+    if (!app_trackpad_get_settings_list_size(&sl_w, &sl_h) || sl_w > 172 || sl_h < 240) {
+        fprintf(stderr, "FAIL: portrait settings list size invalid (%ldx%ld, expected w<=172 h>=240)\n",
+                (long)sl_w, (long)sl_h);
+        return 1;
+    }
     /* Cicla para Vertical 180 e verifica novamente 172x320 */
     send_hid_key(HID_ACTION_DOWN);
     send_hid_key(HID_ACTION_DOWN);

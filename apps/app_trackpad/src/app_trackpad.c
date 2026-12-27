@@ -160,3 +160,18 @@ bool app_trackpad_is_running(void)
 {
     return (s_ctx != NULL);
 }
+
+bool app_trackpad_get_settings_list_size(int32_t *out_w, int32_t *out_h)
+{
+    if (s_ctx == NULL || s_ctx->settings_list == NULL) {
+        return false;
+    }
+    lv_obj_update_layout(s_ctx->settings_list);
+    if (out_w != NULL) {
+        *out_w = lv_obj_get_width(s_ctx->settings_list);
+    }
+    if (out_h != NULL) {
+        *out_h = lv_obj_get_height(s_ctx->settings_list);
+    }
+    return true;
+}

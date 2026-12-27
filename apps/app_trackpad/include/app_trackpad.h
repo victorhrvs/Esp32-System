@@ -10,6 +10,7 @@ extern "C" {
 
 const app_desc_t *app_trackpad_get_desc(void);
 bool app_trackpad_is_running(void);
+bool app_trackpad_get_settings_list_size(int32_t *out_w, int32_t *out_h);
 
 #ifdef __cplusplus
 }

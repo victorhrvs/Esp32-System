@@ -189,36 +189,43 @@ static void on_forget_click(lv_event_t *e)
     if (ctx == NULL || ctx->confirm_msgbox != NULL) {
         return;
     }
+    bool narrow = false;
+    lv_display_t *disp = lv_display_get_default();
+    if (disp != NULL && lv_display_get_horizontal_resolution(disp) < 240) {
+        narrow = true;
+    }
     lv_obj_t *mb = lv_msgbox_create(NULL);
+    lv_obj_set_width(mb, narrow ? 160 : 250);
     lv_msgbox_add_title(mb, "Esquecer BLE?");
     lv_msgbox_add_text(mb, "Remove apenas bonds do Trackpad.");
     lv_obj_t *btn_yes = lv_msgbox_add_footer_button(mb, "Esquecer");
     lv_obj_t *btn_no = lv_msgbox_add_footer_button(mb, "Cancelar");
     lv_obj_add_event_cb(btn_yes, on_forget_confirm_cb, LV_EVENT_CLICKED, ctx);
     lv_obj_add_event_cb(btn_no, on_forget_cancel_cb, LV_EVENT_CLICKED, ctx);
+    lv_obj_center(mb);
     ctx->confirm_msgbox = mb;
 }
 
-static lv_obj_t *create_row(lv_obj_t *list, int32_t row_w, int32_t row_h)
+static lv_obj_t *create_row(lv_obj_t *list, int32_t row_h, bool narrow)
 {
     lv_obj_t *row = lv_obj_create(list);
-    lv_obj_set_size(row, row_w, row_h);
+    lv_obj_set_size(row, LV_PCT(100), row_h);
     lv_obj_set_style_bg_color(row, lv_color_make(35, 35, 48), 0);
     lv_obj_set_style_bg_opa(row, LV_OPA_COVER, 0);
     lv_obj_set_style_border_color(row, lv_color_make(60, 60, 80), 0);
     lv_obj_set_style_border_width(row, 1, 0);
     lv_obj_set_style_radius(row, 6, 0);
-    lv_obj_set_style_pad_hor(row, 8, 0);
-    lv_obj_set_style_pad_ver(row, 2, 0);
+    lv_obj_set_style_pad_hor(row, narrow ? 6 : 8, 0);
+    lv_obj_set_style_pad_ver(row, narrow ? 4 : 2, 0);
     lv_obj_set_scrollable(row, false);
     return row;
 }
 
-static lv_obj_t *create_switch_row(lv_obj_t *list, int32_t row_w, bool narrow,
+static lv_obj_t *create_switch_row(lv_obj_t *list, bool narrow,
                                    const char *label_txt, bool checked,
                                    lv_event_cb_t cb, app_trackpad_ctx_t *ctx)
 {
-    lv_obj_t *row = create_row(list, row_w, 30);
+    lv_obj_t *row = create_row(list, 30, narrow);
     lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(row, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
@@ -236,19 +243,20 @@ static lv_obj_t *create_switch_row(lv_obj_t *list, int32_t row_w, bool narrow,
     return sw;
 }
 
-static lv_obj_t *create_slider_row(lv_obj_t *list, int32_t row_w, bool narrow,
+static lv_obj_t *create_slider_row(lv_obj_t *list, bool narrow,
                                    const char *label_txt, int32_t min_v, int32_t max_v,
                                    int32_t cur_v, lv_obj_t **out_val_lbl,
                                    lv_event_cb_t cb, app_trackpad_ctx_t *ctx)
 {
-    lv_obj_t *row = create_row(list, row_w, narrow ? 42 : 36);
+    lv_obj_t *row = create_row(list, narrow ? 44 : 36, narrow);
     if (narrow) {
+        lv_obj_set_style_pad_hor(row, 8, 0);
         lv_obj_set_flex_flow(row, LV_FLEX_FLOW_COLUMN);
         lv_obj_set_flex_align(row, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-        lv_obj_set_style_pad_row(row, 4, 0);
+        lv_obj_set_style_pad_row(row, 5, 0);
 
         lv_obj_t *top = lv_obj_create(row);
-        lv_obj_set_size(top, row_w - 16, 14);
+        lv_obj_set_size(top, LV_PCT(100), 14);
         lv_obj_set_style_bg_opa(top, LV_OPA_TRANSP, 0);
         lv_obj_set_style_border_width(top, 0, 0);
         lv_obj_set_style_pad_all(top, 0, 0);
@@ -267,7 +275,7 @@ static lv_obj_t *create_slider_row(lv_obj_t *list, int32_t row_w, bool narrow,
         *out_val_lbl = val;
 
         lv_obj_t *sl = lv_slider_create(row);
-        lv_obj_set_size(sl, row_w - 20, 8);
+        lv_obj_set_size(sl, LV_PCT(100), 8);
         lv_slider_set_range(sl, min_v, max_v);
         lv_slider_set_value(sl, cur_v, LV_ANIM_OFF);
         lv_obj_add_event_cb(sl, cb, LV_EVENT_VALUE_CHANGED, ctx);
@@ -303,24 +311,34 @@ void trackpad_settings_create(app_trackpad_ctx_t *ctx, lv_obj_t *parent)
     if (ctx == NULL || parent == NULL) {
         return;
     }
-    int32_t pw = lv_obj_get_width(parent);
-    int32_t ph = lv_obj_get_height(parent);
+    lv_display_t *disp = lv_display_get_default();
+    int32_t pw = (disp != NULL) ? lv_display_get_horizontal_resolution(disp) : 320;
+    int32_t ph = (disp != NULL) ? (lv_display_get_vertical_resolution(disp) - 30) : 142;
     if (pw <= 0) pw = 320;
     if (ph <= 0) ph = 142;
 
     bool narrow = (pw < 240);
-    int32_t list_w = pw - 12;
-    int32_t list_h = ph - 10;
-    int32_t row_w = list_w - 14;
+    int32_t list_w = pw - 8;
+    int32_t list_h = ph - 8;
 
     lv_obj_t *list = ui_flex_list_create(parent);
     lv_obj_set_size(list, list_w, list_h);
     lv_obj_align(list, LV_ALIGN_CENTER, 0, 0);
+    lv_obj_set_style_bg_color(list, lv_color_make(22, 22, 30), 0);
+    lv_obj_set_style_bg_opa(list, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_color(list, lv_color_make(45, 47, 60), 0);
+    lv_obj_set_style_border_width(list, 1, 0);
+    lv_obj_set_style_radius(list, 6, 0);
+    lv_obj_set_style_pad_all(list, 4, 0);
     ctx->settings_list = list;
 
     /* 1. Orientacao (Horizontal -> Vertical 0 -> Vertical 180) */
     lv_obj_t *btn_orient = ui_flex_list_add_button(list, NULL, narrow ? "Orient." : "Orientacao");
     lv_obj_add_event_cb(btn_orient, on_orient_click, LV_EVENT_CLICKED, ctx);
+    if (narrow) {
+        lv_obj_set_style_pad_hor(btn_orient, 6, 0);
+        lv_obj_set_style_text_font(btn_orient, &lv_font_montserrat_10, 0);
+    }
     lv_obj_set_flex_align(btn_orient, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_t *lbl_o = lv_label_create(btn_orient);
     lv_obj_set_style_text_font(lbl_o, narrow ? &lv_font_montserrat_10 : &lv_font_montserrat_12, 0);
@@ -329,12 +347,12 @@ void trackpad_settings_create(app_trackpad_ctx_t *ctx, lv_obj_t *parent)
     refresh_orient_label(ctx);
 
     /* 2. Fixar barras */
-    ctx->sw_pin = create_switch_row(list, row_w, narrow,
+    ctx->sw_pin = create_switch_row(list, narrow,
                                     "Fixar barras", ctx->cfg.pin_bars,
                                     on_pin_changed, ctx);
 
     /* 3. Sensibilidade do cursor (0.5x..3.0x) */
-    ctx->sl_sens = create_slider_row(list, row_w, narrow,
+    ctx->sl_sens = create_slider_row(list, narrow,
                                      narrow ? "Sensib." : "Sensibilidade",
                                      (int32_t)TRACKPAD_SENS_MIN_X10,
                                      (int32_t)TRACKPAD_SENS_MAX_X10,
@@ -344,12 +362,12 @@ void trackpad_settings_create(app_trackpad_ctx_t *ctx, lv_obj_t *parent)
     refresh_sens_label(ctx);
 
     /* 4. Scroll natural */
-    ctx->sw_nat_scroll = create_switch_row(list, row_w, narrow,
+    ctx->sw_nat_scroll = create_switch_row(list, narrow,
                                            "Scroll natural", ctx->cfg.natural_scroll,
                                            on_nat_scroll_changed, ctx);
 
     /* 5. Velocidade do scroll (1..5) */
-    ctx->sl_scroll_spd = create_slider_row(list, row_w, narrow,
+    ctx->sl_scroll_spd = create_slider_row(list, narrow,
                                            "Vel. scroll",
                                            (int32_t)TRACKPAD_SCROLL_SPD_MIN,
                                            (int32_t)TRACKPAD_SCROLL_SPD_MAX,
@@ -362,6 +380,10 @@ void trackpad_settings_create(app_trackpad_ctx_t *ctx, lv_obj_t *parent)
     lv_obj_t *btn_pair = ui_flex_list_add_button(list, LV_SYMBOL_BLUETOOTH,
                                                  narrow ? "Parear novo" : "Parear novo dispositivo");
     lv_obj_add_event_cb(btn_pair, on_pair_new_click, LV_EVENT_CLICKED, ctx);
+    if (narrow) {
+        lv_obj_set_style_pad_hor(btn_pair, 6, 0);
+        lv_obj_set_style_text_font(btn_pair, &lv_font_montserrat_10, 0);
+    }
     lv_obj_set_flex_align(btn_pair, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_t *lbl_ps = lv_label_create(btn_pair);
     lv_label_set_text(lbl_ps, "");
@@ -373,6 +395,10 @@ void trackpad_settings_create(app_trackpad_ctx_t *ctx, lv_obj_t *parent)
     lv_obj_t *btn_forget = ui_flex_list_add_button(list, LV_SYMBOL_TRASH,
                                                    narrow ? "Esquecer BLE" : "Esquecer disp. Trackpad");
     lv_obj_add_event_cb(btn_forget, on_forget_click, LV_EVENT_CLICKED, ctx);
+    if (narrow) {
+        lv_obj_set_style_pad_hor(btn_forget, 6, 0);
+        lv_obj_set_style_text_font(btn_forget, &lv_font_montserrat_10, 0);
+    }
     lv_obj_set_style_border_color(btn_forget, lv_color_make(140, 50, 50), 0);
 }
 
