@@ -413,7 +413,7 @@ static int run_hid_e2e_test(void)
         return 1;
     }
 
-    /* 4. System Info: 10 itens somente-leitura + Configuracoes + Brilho slider = 12 */
+    /* 4. System Info: Configuracoes + 10 itens somente-leitura + Brilho slider = 12 */
     shell_ui_goto_col(shell_ui_get_total_cols() - 1);
     run_frames(3);
     bool orig_autorec = ble_service_get_auto_reconnect();
@@ -426,12 +426,12 @@ static int run_hid_e2e_test(void)
         return 1;
     }
 
-    /* DOWN sem foco seleciona item 0 (Hora - nao clicavel) */
+    /* DOWN sem foco seleciona item 0 (Configuracoes - clicavel) */
     send_hid_key(HID_ACTION_DOWN);
     run_frames(1);
     if (!shell_ui_is_focus_visible() || shell_ui_get_focus_index() != 0 ||
-        shell_ui_is_focused_clickable()) {
-        fprintf(stderr, "FAIL: DOWN on System Info expected readonly item 0 (vis=%d idx=%d clk=%d)\n",
+        !shell_ui_is_focused_clickable()) {
+        fprintf(stderr, "FAIL: DOWN on System Info expected clickable Configuracoes at 0 (vis=%d idx=%d clk=%d)\n",
                 (int)shell_ui_is_focus_visible(), shell_ui_get_focus_index(),
                 (int)shell_ui_is_focused_clickable());
         (void)ble_service_set_auto_reconnect(orig_autorec);
@@ -448,12 +448,20 @@ static int run_hid_e2e_test(void)
         return 1;
     }
 
-    /* ENTER em item nao clicavel e no-op silencioso */
+    /* DOWN vai para item 1 (Hora - nao clicavel); ENTER e no-op silencioso */
+    send_hid_key(HID_ACTION_DOWN);
+    run_frames(1);
+    if (shell_ui_get_focus_index() != 1 || shell_ui_is_focused_clickable()) {
+        fprintf(stderr, "FAIL: 2nd DOWN on System Info expected readonly Hora at 1 (idx=%d clk=%d)\n",
+                shell_ui_get_focus_index(), (int)shell_ui_is_focused_clickable());
+        (void)ble_service_set_auto_reconnect(orig_autorec);
+        return 1;
+    }
     send_hid_key(HID_ACTION_ENTER);
     run_frames(1);
     if (shell_ui_get_top_subscreen() != SHELL_SUBSCREEN_NONE ||
         shell_ui_is_slider_editing() ||
-        shell_ui_get_focus_index() != 0) {
+        shell_ui_get_focus_index() != 1) {
         fprintf(stderr, "FAIL: ENTER on readonly item must be no-op (top=%d edit=%d idx=%d)\n",
                 (int)shell_ui_get_top_subscreen(), (int)shell_ui_is_slider_editing(),
                 shell_ui_get_focus_index());
@@ -461,13 +469,25 @@ static int run_hid_e2e_test(void)
         return 1;
     }
 
-    /* 10x DOWN percorre os 10 itens de telemetria ate Configuracoes (index 10, clicavel) */
-    for (int i = 0; i < 10; i++) {
+    /* 9x DOWN percorre telemetria ate Bateria (index 10, nao clicavel) */
+    for (int i = 0; i < 9; i++) {
         send_hid_key(HID_ACTION_DOWN);
     }
     run_frames(2);
-    if (shell_ui_get_focus_index() != 10 || !shell_ui_is_focused_clickable()) {
-        fprintf(stderr, "FAIL: 10x DOWN on System Info expected clickable Configuracoes at 10 (idx=%d clk=%d)\n",
+    if (shell_ui_get_focus_index() != 10 || shell_ui_is_focused_clickable()) {
+        fprintf(stderr, "FAIL: 9x DOWN on System Info expected readonly Bateria at 10 (idx=%d clk=%d)\n",
+                shell_ui_get_focus_index(), (int)shell_ui_is_focused_clickable());
+        (void)ble_service_set_auto_reconnect(orig_autorec);
+        return 1;
+    }
+
+    /* 10x UP retorna a Configuracoes (index 0, clicavel) e ENTER abre Settings */
+    for (int i = 0; i < 10; i++) {
+        send_hid_key(HID_ACTION_UP);
+    }
+    run_frames(2);
+    if (shell_ui_get_focus_index() != 0 || !shell_ui_is_focused_clickable()) {
+        fprintf(stderr, "FAIL: 10x UP on System Info expected clickable Configuracoes at 0 (idx=%d clk=%d)\n",
                 shell_ui_get_focus_index(), (int)shell_ui_is_focused_clickable());
         (void)ble_service_set_auto_reconnect(orig_autorec);
         return 1;

@@ -277,22 +277,7 @@ void system_info_screen_init(lv_obj_t *parent, const system_info_callbacks_t *cb
     lv_obj_set_style_radius(list, 6, 0);
     lv_obj_set_style_pad_all(list, 4, 0);
 
-    s_lbl_time = add_info_row(list, "Hora", "--:--:--", narrow);
-    s_lbl_chip = add_info_row(list, "Chip", "ESP32-S3", narrow);
-    s_lbl_temp = add_info_row(list, "Temp", "--", narrow);
-    s_lbl_freq = add_info_row(list, "Freq", "--", narrow);
-
-    char bright_buf[16];
-    snprintf(bright_buf, sizeof(bright_buf), "%u%%", (unsigned)s_cbs.initial_brightness);
-    s_lbl_bright = add_info_row(list, "Brilho", bright_buf, narrow);
-
-    s_lbl_ram = add_info_row(list, narrow ? "RAM" : "RAM Interna", "--", narrow);
-    s_lbl_psram = add_info_row(list, "PSRAM", "--", narrow);
-    s_lbl_flash = add_info_row(list, "Flash", "--", narrow);
-    s_lbl_sd = add_info_row(list, narrow ? "SD" : "SD Card", "--", narrow);
-    s_lbl_bat = add_info_row(list, "Bateria", "--", narrow);
-
-    /* Rodapé de ações */
+    /* Botões de ação no topo da lista (sistema e apps) */
     if (s_cbs.has_active_app && s_cbs.has_app_settings) {
         char app_cfg_txt[64];
         snprintf(app_cfg_txt, sizeof(app_cfg_txt), "Config. %s",
@@ -326,6 +311,21 @@ void system_info_screen_init(lv_obj_t *parent, const system_info_callbacks_t *cb
         lv_obj_set_style_border_color(btn_exit, lv_color_make(160, 40, 40), 0);
         lv_obj_add_event_cb(btn_exit, exit_app_cb, LV_EVENT_CLICKED, NULL);
     }
+
+    s_lbl_time = add_info_row(list, "Hora", "--:--:--", narrow);
+    s_lbl_chip = add_info_row(list, "Chip", "ESP32-S3", narrow);
+    s_lbl_temp = add_info_row(list, "Temp", "--", narrow);
+    s_lbl_freq = add_info_row(list, "Freq", "--", narrow);
+
+    char bright_buf[16];
+    snprintf(bright_buf, sizeof(bright_buf), "%u%%", (unsigned)s_cbs.initial_brightness);
+    s_lbl_bright = add_info_row(list, "Brilho", bright_buf, narrow);
+
+    s_lbl_ram = add_info_row(list, narrow ? "RAM" : "RAM Interna", "--", narrow);
+    s_lbl_psram = add_info_row(list, "PSRAM", "--", narrow);
+    s_lbl_flash = add_info_row(list, "Flash", "--", narrow);
+    s_lbl_sd = add_info_row(list, narrow ? "SD" : "SD Card", "--", narrow);
+    s_lbl_bat = add_info_row(list, "Bateria", "--", narrow);
 
     /* Slider de brilho na base */
     lv_obj_t *slider = lv_slider_create(parent);
