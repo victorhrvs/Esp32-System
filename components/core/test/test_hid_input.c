@@ -214,3 +214,41 @@ TEST_CASE("hid_focus_step trata foco inicial extremos sem wrap e navegacao 2D", 
     TEST_ASSERT_EQUAL_INT(HID_FOCUS_MOVE_TO, mv.kind);
     TEST_ASSERT_EQUAL_INT(4, mv.target_index);
 }
+
+TEST_CASE("hid_kbd_parse_chars decodifica ASCII shift teclas especiais e dedup", "[core][hid]")
+{
+    char out[6];
+    uint8_t prev[6] = {0};
+
+    TEST_ASSERT_EQUAL_INT(0, hid_kbd_parse_chars(NULL, 8, prev, 6, out, 6));
+    uint8_t short_rpt[2] = {0, 0};
+    TEST_ASSERT_EQUAL_INT(0, hid_kbd_parse_chars(short_rpt, 2, prev, 6, out, 6));
+    TEST_ASSERT_EQUAL_INT(0, hid_kbd_parse_chars(short_rpt, 8, prev, 6, NULL, 6));
+
+    /* 'a' (0x04), '1' (0x1E), Space (0x2C), Backspace (0x2A), Enter (0x28), Esc (0x29) */
+    uint8_t rpt_lo[8] = {0x00, 0x00, 0x04, 0x1E, 0x2C, 0x2A, 0x28, 0x29};
+    int n = hid_kbd_parse_chars(rpt_lo, sizeof(rpt_lo), prev, 6, out, 6);
+    TEST_ASSERT_EQUAL_INT(6, n);
+    TEST_ASSERT_EQUAL_CHAR('a', out[0]);
+    TEST_ASSERT_EQUAL_CHAR('1', out[1]);
+    TEST_ASSERT_EQUAL_CHAR(' ', out[2]);
+    TEST_ASSERT_EQUAL_CHAR('\b', out[3]);
+    TEST_ASSERT_EQUAL_CHAR('\n', out[4]);
+    TEST_ASSERT_EQUAL_CHAR((char)0x1B, out[5]);
+
+    /* Left Shift (0x02): 'Z' (0x1D), '!' (0x1E), '@' (0x1F) */
+    uint8_t rpt_ls[8] = {0x02, 0x00, 0x1D, 0x1E, 0x1F, 0, 0, 0};
+    n = hid_kbd_parse_chars(rpt_ls, sizeof(rpt_ls), prev, 6, out, 6);
+    TEST_ASSERT_EQUAL_INT(3, n);
+    TEST_ASSERT_EQUAL_CHAR('Z', out[0]);
+    TEST_ASSERT_EQUAL_CHAR('!', out[1]);
+    TEST_ASSERT_EQUAL_CHAR('@', out[2]);
+
+    /* Right Shift (0x20): '#' (0x20), ':' (0x33), mantem 'Z' ja pressionado em prev */
+    uint8_t held[6] = {0x1D, 0, 0, 0, 0, 0};
+    uint8_t rpt_rs[8] = {0x20, 0x00, 0x1D, 0x20, 0x33, 0, 0, 0};
+    n = hid_kbd_parse_chars(rpt_rs, sizeof(rpt_rs), held, 6, out, 6);
+    TEST_ASSERT_EQUAL_INT(2, n);
+    TEST_ASSERT_EQUAL_CHAR('#', out[0]);
+    TEST_ASSERT_EQUAL_CHAR(':', out[1]);
+}

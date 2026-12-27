@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include "hid_input.h"
 #include "app_manager.h"
+#include "ui_keyboard.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -39,6 +40,7 @@ typedef struct {
 typedef enum {
     SHELL_SUBSCREEN_NONE = 0,
     SHELL_SUBSCREEN_SETTINGS,
+    SHELL_SUBSCREEN_WIFI_CONFIG,
     SHELL_SUBSCREEN_BLE_SCAN,
     SHELL_SUBSCREEN_APP_SETTINGS,
     SHELL_SUBSCREEN_OTA,
@@ -101,6 +103,12 @@ bool shell_ui_is_focused_clickable(void);
 bool shell_ui_is_slider_editing(void);
 int shell_ui_get_focus_index(void);
 int shell_ui_get_focus_count(void);
+
+/* Teclado virtual de sistema (API unica para sistema e aplicativos) */
+bool shell_ui_show_keyboard(const ui_keyboard_opts_t *opts, ui_keyboard_cb_t cb, void *user_data);
+void shell_ui_close_keyboard(void);
+bool shell_ui_is_keyboard_open(void);
+void shell_ui_handle_text_input(char ch);
 
 #ifdef __cplusplus
 }

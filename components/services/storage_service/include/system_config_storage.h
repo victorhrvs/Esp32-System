@@ -11,6 +11,15 @@ extern "C" {
 #define SYSTEM_CONFIG_MAX_PAIRED_HIDS 4
 #define SYSTEM_CONFIG_HID_NAME_LEN    32
 
+#define SYSTEM_CONFIG_MAX_WIFI_NETWORKS 4
+#define SYSTEM_CONFIG_WIFI_SSID_LEN     33
+#define SYSTEM_CONFIG_WIFI_PASS_LEN     65
+
+typedef struct {
+    char ssid[SYSTEM_CONFIG_WIFI_SSID_LEN];
+    char password[SYSTEM_CONFIG_WIFI_PASS_LEN];
+} system_wifi_network_t;
+
 typedef struct {
     uint8_t mac[6];
     uint8_t addr_type;
@@ -37,6 +46,11 @@ int system_config_load_paired_hids(system_paired_hid_t *out_list, int max_items)
 bool system_config_upsert_paired_hid(const system_paired_hid_t *item);
 bool system_config_remove_paired_hid(const uint8_t mac[6]);
 bool system_config_clear_paired_hids(void);
+
+int system_config_load_wifi_networks(system_wifi_network_t *out_list, int max_items);
+bool system_config_upsert_wifi_network(const char *ssid, const char *password);
+bool system_config_remove_wifi_network(const char *ssid);
+bool system_config_clear_wifi_networks(void);
 
 #ifdef __cplusplus
 }

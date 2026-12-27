@@ -22,6 +22,9 @@
 #include "trackpad_storage.h"
 #include "phone_sync.h"
 #include "system_info_screen.h"
+#include "ui_keyboard.h"
+#include "wifi_config_screen.h"
+#include "system_config_storage.h"
 #include "ble_service.h"
 #include "wifi_service.h"
 #include "ota_service.h"
@@ -183,6 +186,251 @@ static bool pc_cb_get_multitouch(app_multitouch_state_t *out)
         return true;
     }
     return pc_display_get_multitouch(out);
+}
+
+typedef struct {
+    int calls;
+    bool confirmed;
+    char text[128];
+} kbd_test_res_t;
+
+static void kbd_test_cb(bool confirmed, const char *text, void *user_data)
+{
+    kbd_test_res_t *r = (kbd_test_res_t *)user_data;
+    r->calls++;
+    r->confirmed = confirmed;
+    snprintf(r->text, sizeof(r->text), "%s", text != NULL ? text : "");
+}
+
+static void send_gp_key(hid_action_t action)
+{
+    hid_event_t ev = {
+        .action = action,
+        .source = HID_SRC_GAMEPAD,
+        .pressed = true,
+        .is_repeat = false,
+        .timestamp_ms = lv_tick_get(),
+    };
+    shell_ui_handle_hid_event(&ev);
+}
+
+static int run_keyboard_and_wifi_e2e_test(lv_display_t *disp)
+{
+    (void)disp;
+    pc_mocks_set_rotation(90U);
+    shell_ui_handle_home_button();
+    (void)system_config_clear_wifi_networks();
+    run_frames(2);
+
+    /* 1. Abrir Configuracoes -> Configurar Wi-Fi (index 1, acima de Sincronizar Bluetooth) */
+    shell_ui_push_subscreen(SHELL_SUBSCREEN_SETTINGS);
+    run_frames(2);
+    send_hid_key(HID_ACTION_DOWN); /* 0 = < Voltar */
+    send_hid_key(HID_ACTION_DOWN); /* 1 = Configurar Wi-Fi */
+    run_frames(1);
+    if (shell_ui_get_focus_index() != 1) {
+        fprintf(stderr, "FAIL: expected Configurar Wi-Fi at index 1 got %d\n",
+                shell_ui_get_focus_index());
+        return 1;
+    }
+    send_hid_key(HID_ACTION_ENTER);
+    run_frames(2);
+    if (shell_ui_get_top_subscreen() != SHELL_SUBSCREEN_WIFI_CONFIG ||
+        !wifi_service_is_active() || wifi_service_get_refcount() != 1) {
+        fprintf(stderr, "FAIL: Wi-Fi config screen did not open/acquire Wi-Fi (top=%d act=%d ref=%d)\n",
+                (int)shell_ui_get_top_subscreen(),
+                (int)wifi_service_is_active(),
+                wifi_service_get_refcount());
+        return 1;
+    }
+    if (wifi_config_screen_get_scan_count() != 2) {
+        fprintf(stderr, "FAIL: expected 2 mock Wi-Fi scan networks, got %d\n",
+                wifi_config_screen_get_scan_count());
+        return 1;
+    }
+
+    /* 2. Manual add chained keyboard (SSID -> PASSWORD) */
+    wifi_config_screen_trigger_manual_add();
+    run_frames(2);
+    if (!shell_ui_is_keyboard_open()) {
+        fprintf(stderr, "FAIL: manual Wi-Fi did not open SSID keyboard\n");
+        return 1;
+    }
+    const char *ssid = "MinhaRede";
+    for (size_t i = 0; ssid[i] != '\0'; i++) {
+        shell_ui_handle_text_input(ssid[i]);
+    }
+    shell_ui_handle_text_input('\n');
+    run_frames(2);
+    if (!shell_ui_is_keyboard_open()) {
+        fprintf(stderr, "FAIL: SSID confirm did not chain PASSWORD keyboard\n");
+        return 1;
+    }
+    if (ui_keyboard_is_password_visible()) {
+        fprintf(stderr, "FAIL: PASSWORD keyboard should start masked\n");
+        return 1;
+    }
+    ui_keyboard_toggle_password_visibility();
+    if (!ui_keyboard_is_password_visible()) {
+        fprintf(stderr, "FAIL: toggle password visibility failed\n");
+        return 1;
+    }
+    const char *pass = "Segredo123";
+    for (size_t i = 0; pass[i] != '\0'; i++) {
+        shell_ui_handle_text_input(pass[i]);
+    }
+    shell_ui_handle_text_input('\n');
+    run_frames(2);
+    if (shell_ui_is_keyboard_open()) {
+        fprintf(stderr, "FAIL: PASSWORD confirm did not close keyboard\n");
+        return 1;
+    }
+    system_wifi_network_t nets[SYSTEM_CONFIG_MAX_WIFI_NETWORKS];
+    int n = system_config_load_wifi_networks(nets, SYSTEM_CONFIG_MAX_WIFI_NETWORKS);
+    if (n != 1 || strcmp(nets[0].ssid, "MinhaRede") != 0 || strcmp(nets[0].password, "Segredo123") != 0) {
+        fprintf(stderr, "FAIL: manual Wi-Fi save mismatch (n=%d ssid=%s)\n", n, n > 0 ? nets[0].ssid : "");
+        return 1;
+    }
+    wifi_config_screen_trigger_test_network("MinhaRede", "Segredo123");
+    run_frames(2);
+
+    /* 3. Teclado TEXT: digitacao + Backspace + Enter / Esc cancel */
+    kbd_test_res_t res = {0};
+    ui_keyboard_opts_t opts_text = {
+        .title = "Teste",
+        .placeholder = "Digite",
+        .mode = UI_KBD_MODE_TEXT,
+        .max_len = 24,
+        .allow_empty = false,
+    };
+    if (!shell_ui_show_keyboard(&opts_text, kbd_test_cb, &res)) {
+        fprintf(stderr, "FAIL: could not open TEXT keyboard\n");
+        return 1;
+    }
+    shell_ui_handle_text_input('A');
+    shell_ui_handle_text_input('B');
+    shell_ui_handle_text_input('x');
+    shell_ui_handle_text_input('\b');
+    shell_ui_handle_text_input('C');
+    shell_ui_handle_text_input('\n');
+    if (res.calls != 1 || !res.confirmed || strcmp(res.text, "ABC") != 0) {
+        fprintf(stderr, "FAIL: TEXT keyboard result unexpected (calls=%d ok=%d txt='%s')\n",
+                res.calls, (int)res.confirmed, res.text);
+        return 1;
+    }
+
+    memset(&res, 0, sizeof(res));
+    (void)shell_ui_show_keyboard(&opts_text, kbd_test_cb, &res);
+    shell_ui_handle_text_input('Z');
+    shell_ui_handle_text_input((char)0x1B);
+    if (res.calls != 1 || res.confirmed) {
+        fprintf(stderr, "FAIL: TEXT keyboard ESC should cancel\n");
+        return 1;
+    }
+
+    /* 4. Teclado NUMBER: rejeita 'a', aceita '-12.5' */
+    memset(&res, 0, sizeof(res));
+    ui_keyboard_opts_t opts_num = {
+        .title = "Numero",
+        .mode = UI_KBD_MODE_NUMBER,
+        .max_len = 16,
+        .allow_empty = false,
+    };
+    (void)shell_ui_show_keyboard(&opts_num, kbd_test_cb, &res);
+    const char *num_in = "a-12.5z";
+    for (size_t i = 0; num_in[i] != '\0'; i++) {
+        shell_ui_handle_text_input(num_in[i]);
+    }
+    shell_ui_handle_text_input('\n');
+    if (!res.confirmed || strcmp(res.text, "-12.5") != 0) {
+        fprintf(stderr, "FAIL: NUMBER keyboard filter failed (txt='%s')\n", res.text);
+        return 1;
+    }
+
+    /* 5. Teclado HEX_MAC: rejeita 'g', uppercase automatico */
+    memset(&res, 0, sizeof(res));
+    ui_keyboard_opts_t opts_hex = {
+        .title = "MAC",
+        .mode = UI_KBD_MODE_HEX_MAC,
+        .max_len = 17,
+        .allow_empty = false,
+    };
+    (void)shell_ui_show_keyboard(&opts_hex, kbd_test_cb, &res);
+    const char *hex_in = "aa:1bg";
+    for (size_t i = 0; hex_in[i] != '\0'; i++) {
+        shell_ui_handle_text_input(hex_in[i]);
+    }
+    shell_ui_handle_text_input('\n');
+    if (!res.confirmed || strcmp(res.text, "AA:1B") != 0) {
+        fprintf(stderr, "FAIL: HEX_MAC keyboard filter/upper failed (txt='%s')\n", res.text);
+        return 1;
+    }
+
+    /* 6. Gamepad na matriz virtual (DOWN ativa foco na tecla 0='q', RIGHT='w', ENTER digita, BACK cancela) */
+    memset(&res, 0, sizeof(res));
+    (void)shell_ui_show_keyboard(&opts_text, kbd_test_cb, &res);
+    run_frames(2);
+    send_gp_key(HID_ACTION_DOWN);
+    send_gp_key(HID_ACTION_RIGHT);
+    send_gp_key(HID_ACTION_ENTER);
+    run_frames(1);
+    if (strcmp(ui_keyboard_get_text(), "w") != 0) {
+        fprintf(stderr, "FAIL: Gamepad virtual key press expected 'w' got '%s'\n",
+                ui_keyboard_get_text());
+        return 1;
+    }
+    send_gp_key(HID_ACTION_BACK);
+    if (shell_ui_is_keyboard_open() || res.confirmed) {
+        fprintf(stderr, "FAIL: Gamepad BACK should cancel/close keyboard immediately\n");
+        return 1;
+    }
+
+    /* 7. Modo Vertical (0 deg, 172x320): TEXT rotaciona para 320x172 e restaura; NUMBER fica 172x320 */
+    pc_mocks_set_rotation(0U);
+    run_frames(3);
+    int lw = 0, lh = 0;
+    (void)pc_display_get_logical_size(&lw, &lh);
+    if (lw != 172 || lh != 320) {
+        fprintf(stderr, "FAIL: expected portrait 172x320 got %dx%d\n", lw, lh);
+        return 1;
+    }
+    memset(&res, 0, sizeof(res));
+    (void)shell_ui_show_keyboard(&opts_text, kbd_test_cb, &res);
+    run_frames(2);
+    (void)pc_display_get_logical_size(&lw, &lh);
+    if (lw != 320 || lh != 172) {
+        fprintf(stderr, "FAIL: TEXT keyboard in portrait did not auto-rotate to 320x172 (got %dx%d)\n", lw, lh);
+        return 1;
+    }
+    shell_ui_close_keyboard();
+    run_frames(2);
+    (void)pc_display_get_logical_size(&lw, &lh);
+    if (lw != 172 || lh != 320 || shell_ui_get_top_subscreen() != SHELL_SUBSCREEN_WIFI_CONFIG) {
+        fprintf(stderr, "FAIL: closing TEXT keyboard did not restore 172x320 & Wi-Fi subscreen (%dx%d top=%d)\n",
+                lw, lh, (int)shell_ui_get_top_subscreen());
+        return 1;
+    }
+    (void)shell_ui_show_keyboard(&opts_num, kbd_test_cb, &res);
+    run_frames(2);
+    (void)pc_display_get_logical_size(&lw, &lh);
+    if (lw != 172 || lh != 320) {
+        fprintf(stderr, "FAIL: NUMBER keyboard should stay portrait 172x320 (got %dx%d)\n", lw, lh);
+        return 1;
+    }
+    shell_ui_close_keyboard();
+    run_frames(2);
+
+    /* Cleanup: sair do Wi-Fi libera radio e limpa NVS de teste */
+    (void)system_config_clear_wifi_networks();
+    shell_ui_handle_home_button();
+    pc_mocks_set_rotation(90U);
+    run_frames(3);
+    if (wifi_service_is_active() || wifi_service_get_refcount() != 0) {
+        fprintf(stderr, "FAIL: exiting Wi-Fi config must release wifi_service (act=%d ref=%d)\n",
+                (int)wifi_service_is_active(), wifi_service_get_refcount());
+        return 1;
+    }
+    return 0;
 }
 
 static int run_trackpad_e2e_test(void)
@@ -502,7 +750,7 @@ static int run_hid_e2e_test(void)
         return 1;
     }
 
-    /* Settings focus order: 0=<Voltar (topo), 1=Sincronizar Bluetooth, 2=Auto-reconectar HID switch */
+    /* Settings focus order: 0=<Voltar (topo), 1=Configurar Wi-Fi, 2=Sincronizar Bluetooth, 3=Auto-reconectar HID switch */
     send_hid_key(HID_ACTION_DOWN);
     run_frames(1);
     if (shell_ui_get_focus_index() != 0) {
@@ -512,10 +760,18 @@ static int run_hid_e2e_test(void)
         return 1;
     }
     send_hid_key(HID_ACTION_DOWN);
+    run_frames(1);
+    if (shell_ui_get_focus_index() != 1) {
+        fprintf(stderr, "FAIL: Settings Configurar Wi-Fi expected index 1 got %d\n",
+                shell_ui_get_focus_index());
+        (void)ble_service_set_auto_reconnect(orig_autorec);
+        return 1;
+    }
+    send_hid_key(HID_ACTION_DOWN);
     send_hid_key(HID_ACTION_DOWN);
     run_frames(1);
-    if (shell_ui_get_focus_index() != 2) {
-        fprintf(stderr, "FAIL: Settings Auto-reconectar HID expected index 2 got %d\n",
+    if (shell_ui_get_focus_index() != 3) {
+        fprintf(stderr, "FAIL: Settings Auto-reconectar HID expected index 3 got %d\n",
                 shell_ui_get_focus_index());
         (void)ble_service_set_auto_reconnect(orig_autorec);
         return 1;
@@ -536,13 +792,13 @@ static int run_hid_e2e_test(void)
     }
     (void)ble_service_set_auto_reconnect(orig_autorec);
 
-    /* Index 3: Sincronizar Android switch */
+    /* Index 4: Sincronizar Android switch */
     bool orig_ps = phone_sync_get_boot_enabled();
     (void)phone_sync_set_boot_enabled(false);
     send_hid_key(HID_ACTION_DOWN);
     run_frames(1);
-    if (shell_ui_get_focus_index() != 3) {
-        fprintf(stderr, "FAIL: Settings Sincronizar Android expected index 3 got %d\n",
+    if (shell_ui_get_focus_index() != 4) {
+        fprintf(stderr, "FAIL: Settings Sincronizar Android expected index 4 got %d\n",
                 shell_ui_get_focus_index());
         (void)phone_sync_set_boot_enabled(orig_ps);
         return 1;
@@ -563,13 +819,13 @@ static int run_hid_e2e_test(void)
     }
     (void)phone_sync_set_boot_enabled(orig_ps);
 
-    /* Index 7: Formatar Cartao SD -> modal lv_msgbox navegavel via HID (Cancelar/Formatar/BACK) */
+    /* Index 8: Formatar Cartao SD -> modal lv_msgbox navegavel via HID (Cancelar/Formatar/BACK) */
     for (int i = 0; i < 4; i++) {
         send_hid_key(HID_ACTION_DOWN);
     }
     run_frames(1);
-    if (shell_ui_get_focus_index() != 7) {
-        fprintf(stderr, "FAIL: Settings Formatar SD expected index 7 got %d\n",
+    if (shell_ui_get_focus_index() != 8) {
+        fprintf(stderr, "FAIL: Settings Formatar SD expected index 8 got %d\n",
                 shell_ui_get_focus_index());
         return 1;
     }
@@ -1701,6 +1957,10 @@ static int run_smoke_test(lv_display_t *disp, int initial_zoom)
     }
 
     if (run_portrait_e2e_test(disp) != 0) {
+        return 1;
+    }
+
+    if (run_keyboard_and_wifi_e2e_test(disp) != 0) {
         return 1;
     }
 

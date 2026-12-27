@@ -4,6 +4,7 @@ idf_component_register(
         "test_shell_swipe.c"
         "test_screen_power.c"
         "test_hid_input.c"
+        "test_ui_keyboard.c"
     INCLUDE_DIRS "."
     REQUIRES unity core
 )

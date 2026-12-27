@@ -12,11 +12,17 @@ static const char *TAG = "sys_cfg_storage";
 #define SYS_CFG_KEY_HID_AUTORECO "hid_autorec"
 #define SYS_CFG_KEY_PHONE_SYNC   "phone_sync"
 #define SYS_CFG_KEY_HID_LIST     "hid_paired"
+#define SYS_CFG_KEY_WIFI_LIST    "wifi_nets"
 
 typedef struct {
     uint8_t count;
     system_paired_hid_t items[SYSTEM_CONFIG_MAX_PAIRED_HIDS];
 } paired_hid_blob_t;
+
+typedef struct {
+    uint8_t count;
+    system_wifi_network_t items[SYSTEM_CONFIG_MAX_WIFI_NETWORKS];
+} wifi_list_blob_t;
 
 bool system_config_is_valid_rotation(uint16_t rotation)
 {
@@ -76,6 +82,63 @@ static bool blob_remove(paired_hid_blob_t *blob, const uint8_t mac[6])
             }
             blob->count--;
             memset(&blob->items[blob->count], 0, sizeof(system_paired_hid_t));
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool wifi_blob_upsert(wifi_list_blob_t *blob, const char *ssid, const char *password)
+{
+    if (ssid == NULL || ssid[0] == '\0') {
+        return false;
+    }
+    size_t ssid_len = strlen(ssid);
+    if (ssid_len >= SYSTEM_CONFIG_WIFI_SSID_LEN) {
+        return false;
+    }
+    const char *pass = (password != NULL) ? password : "";
+    size_t pass_len = strlen(pass);
+    if (pass_len > 63U) {
+        return false;
+    }
+
+    int idx = -1;
+    for (int i = 0; i < (int)blob->count && i < SYSTEM_CONFIG_MAX_WIFI_NETWORKS; i++) {
+        if (strcmp(blob->items[i].ssid, ssid) == 0) {
+            idx = i;
+            break;
+        }
+    }
+    if (idx < 0) {
+        if (blob->count < SYSTEM_CONFIG_MAX_WIFI_NETWORKS) {
+            idx = (int)blob->count++;
+        } else {
+            memmove(&blob->items[0], &blob->items[1],
+                    (SYSTEM_CONFIG_MAX_WIFI_NETWORKS - 1) * sizeof(system_wifi_network_t));
+            idx = SYSTEM_CONFIG_MAX_WIFI_NETWORKS - 1;
+        }
+    }
+    memset(&blob->items[idx], 0, sizeof(system_wifi_network_t));
+    memcpy(blob->items[idx].ssid, ssid, ssid_len);
+    if (pass_len > 0U) {
+        memcpy(blob->items[idx].password, pass, pass_len);
+    }
+    return true;
+}
+
+static bool wifi_blob_remove(wifi_list_blob_t *blob, const char *ssid)
+{
+    if (ssid == NULL || ssid[0] == '\0') {
+        return false;
+    }
+    for (int i = 0; i < (int)blob->count && i < SYSTEM_CONFIG_MAX_WIFI_NETWORKS; i++) {
+        if (strcmp(blob->items[i].ssid, ssid) == 0) {
+            for (int j = i; j < (int)blob->count - 1; j++) {
+                blob->items[j] = blob->items[j + 1];
+            }
+            blob->count--;
+            memset(&blob->items[blob->count], 0, sizeof(system_wifi_network_t));
             return true;
         }
     }
@@ -331,6 +394,87 @@ bool system_config_clear_paired_hids(void)
     memset(&blob, 0, sizeof(blob));
     return save_blob_nvs(&blob);
 }
+
+static bool load_wifi_blob_nvs(wifi_list_blob_t *blob)
+{
+    memset(blob, 0, sizeof(*blob));
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(SYS_CFG_NAMESPACE, NVS_READONLY, &handle);
+    if (err != ESP_OK) {
+        return false;
+    }
+    size_t len = sizeof(*blob);
+    err = nvs_get_blob(handle, SYS_CFG_KEY_WIFI_LIST, blob, &len);
+    nvs_close(handle);
+    if (err != ESP_OK || len != sizeof(*blob) || blob->count > SYSTEM_CONFIG_MAX_WIFI_NETWORKS) {
+        memset(blob, 0, sizeof(*blob));
+        return false;
+    }
+    return true;
+}
+
+static bool save_wifi_blob_nvs(const wifi_list_blob_t *blob)
+{
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(SYS_CFG_NAMESPACE, NVS_READWRITE, &handle);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "nvs_open failed: %s", esp_err_to_name(err));
+        return false;
+    }
+    err = nvs_set_blob(handle, SYS_CFG_KEY_WIFI_LIST, blob, sizeof(*blob));
+    if (err == ESP_OK) {
+        err = nvs_commit(handle);
+    }
+    nvs_close(handle);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Failed saving Wi-Fi list: %s", esp_err_to_name(err));
+        return false;
+    }
+    return true;
+}
+
+int system_config_load_wifi_networks(system_wifi_network_t *out_list, int max_items)
+{
+    if (out_list == NULL || max_items <= 0) {
+        return 0;
+    }
+    wifi_list_blob_t blob;
+    (void)load_wifi_blob_nvs(&blob);
+    int n = (int)blob.count < max_items ? (int)blob.count : max_items;
+    if (n > 0) {
+        memcpy(out_list, blob.items, (size_t)n * sizeof(system_wifi_network_t));
+    }
+    return n;
+}
+
+bool system_config_upsert_wifi_network(const char *ssid, const char *password)
+{
+    wifi_list_blob_t blob;
+    (void)load_wifi_blob_nvs(&blob);
+    if (!wifi_blob_upsert(&blob, ssid, password)) {
+        return false;
+    }
+    return save_wifi_blob_nvs(&blob);
+}
+
+bool system_config_remove_wifi_network(const char *ssid)
+{
+    wifi_list_blob_t blob;
+    if (!load_wifi_blob_nvs(&blob)) {
+        return false;
+    }
+    if (!wifi_blob_remove(&blob, ssid)) {
+        return false;
+    }
+    return save_wifi_blob_nvs(&blob);
+}
+
+bool system_config_clear_wifi_networks(void)
+{
+    wifi_list_blob_t blob;
+    memset(&blob, 0, sizeof(blob));
+    return save_wifi_blob_nvs(&blob);
+}
 #else
 static uint16_t s_mock_rot = 90U;
 static uint8_t s_mock_bright = 60U;
@@ -339,6 +483,7 @@ static bool s_mock_hid_autorec_set = false;
 static bool s_mock_phone_sync = false;
 static bool s_mock_phone_sync_set = false;
 static paired_hid_blob_t s_mock_hid_blob = {0};
+static wifi_list_blob_t s_mock_wifi_blob = {0};
 
 uint16_t system_config_load_rotation(uint16_t default_rotation)
 {
@@ -422,6 +567,34 @@ bool system_config_remove_paired_hid(const uint8_t mac[6])
 bool system_config_clear_paired_hids(void)
 {
     memset(&s_mock_hid_blob, 0, sizeof(s_mock_hid_blob));
+    return true;
+}
+
+int system_config_load_wifi_networks(system_wifi_network_t *out_list, int max_items)
+{
+    if (out_list == NULL || max_items <= 0) {
+        return 0;
+    }
+    int n = (int)s_mock_wifi_blob.count < max_items ? (int)s_mock_wifi_blob.count : max_items;
+    if (n > 0) {
+        memcpy(out_list, s_mock_wifi_blob.items, (size_t)n * sizeof(system_wifi_network_t));
+    }
+    return n;
+}
+
+bool system_config_upsert_wifi_network(const char *ssid, const char *password)
+{
+    return wifi_blob_upsert(&s_mock_wifi_blob, ssid, password);
+}
+
+bool system_config_remove_wifi_network(const char *ssid)
+{
+    return wifi_blob_remove(&s_mock_wifi_blob, ssid);
+}
+
+bool system_config_clear_wifi_networks(void)
+{
+    memset(&s_mock_wifi_blob, 0, sizeof(s_mock_wifi_blob));
     return true;
 }
 #endif

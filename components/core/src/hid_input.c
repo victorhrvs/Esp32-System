@@ -211,6 +211,89 @@ int hid_kbd_parse_report(const uint8_t *data,
     return emitted;
 }
 
+static char kbd_usage_to_ascii(uint8_t usage, bool shift)
+{
+    if (usage >= 0x04U && usage <= 0x1DU) {
+        return (char)((shift ? 'A' : 'a') + (usage - 0x04U));
+    }
+    if (usage >= 0x1EU && usage <= 0x27U) {
+        static const char k_unshifted[] = "1234567890";
+        static const char k_shifted[]   = "!@#$%^&*()";
+        return shift ? k_shifted[usage - 0x1EU] : k_unshifted[usage - 0x1EU];
+    }
+    switch (usage) {
+        case 0x28U: /* Enter */
+        case 0x58U: /* Keypad Enter */
+            return '\n';
+        case 0x29U: /* Escape */
+            return (char)0x1B;
+        case 0x2AU: /* Backspace */
+            return '\b';
+        case 0x2CU: /* Space */
+            return ' ';
+        case 0x2DU: return shift ? '_' : '-';
+        case 0x2EU: return shift ? '+' : '=';
+        case 0x2FU: return shift ? '{' : '[';
+        case 0x30U: return shift ? '}' : ']';
+        case 0x31U: return shift ? '|' : '\\';
+        case 0x32U: return shift ? '~' : '#';
+        case 0x33U: return shift ? ':' : ';';
+        case 0x34U: return shift ? '"' : '\'';
+        case 0x35U: return shift ? '~' : '`';
+        case 0x36U: return shift ? '<' : ',';
+        case 0x37U: return shift ? '>' : '.';
+        case 0x38U: return shift ? '?' : '/';
+        /* Keypad */
+        case 0x54U: return '/';
+        case 0x55U: return '*';
+        case 0x56U: return '-';
+        case 0x57U: return '+';
+        case 0x62U: return '0';
+        case 0x63U: return '.';
+        default:
+            break;
+    }
+    if (usage >= 0x59U && usage <= 0x61U) {
+        return (char)('1' + (usage - 0x59U));
+    }
+    return '\0';
+}
+
+int hid_kbd_parse_chars(const uint8_t *data,
+                        size_t len,
+                        const uint8_t *prev_keys,
+                        size_t prev_len,
+                        char *out_chars,
+                        int max_chars)
+{
+    if (data == NULL || len < 3U || out_chars == NULL || max_chars <= 0) {
+        return 0;
+    }
+
+    bool shift = (data[0] & 0x22U) != 0U; /* Left Shift (0x02) or Right Shift (0x20) */
+    size_t key_offset = 2U;
+    size_t key_count = len - key_offset;
+    if (key_count > 6U) {
+        key_count = 6U;
+    }
+
+    int emitted = 0;
+    for (size_t i = 0; i < key_count && emitted < max_chars; i++) {
+        uint8_t usage = data[key_offset + i];
+        if (usage <= 0x03U) {
+            continue;
+        }
+        if (key_in_list(usage, prev_keys, prev_len)) {
+            continue;
+        }
+        char ch = kbd_usage_to_ascii(usage, shift);
+        if (ch != '\0') {
+            out_chars[emitted++] = ch;
+        }
+    }
+    return emitted;
+}
+
 bool hid_mouse_parse_report(const uint8_t *data, size_t len, hid_mouse_state_t *out_state)
 {
     if (data == NULL || out_state == NULL || len < 3) {

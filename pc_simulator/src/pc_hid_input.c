@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "hid_input.h"
+#include "pc_display.h"
 #include "pc_mocks.h"
 #include "pc_ble_bridge.h"
 #include "shell_ui.h"
@@ -92,6 +93,28 @@ static void poll_keyboard(uint32_t now_ms)
     if (dir != HID_ACTION_NONE) {
         emit_hid(dir, HID_SRC_KEYBOARD, true, rep, now_ms);
     }
+
+    if (shell_ui_is_keyboard_open()) {
+        char ch = '\0';
+        while (pc_display_pop_char(&ch)) {
+            shell_ui_handle_text_input(ch);
+        }
+        /* Sincroniza estado previo sem disparar atalhos enquanto o teclado esta aberto */
+        (void)key_just_pressed(VK_RETURN);
+        (void)key_just_pressed(VK_SPACE);
+        (void)key_just_pressed(VK_ESCAPE);
+        (void)key_just_pressed(VK_PRIOR);
+        (void)key_just_pressed(VK_NEXT);
+        (void)key_just_pressed('H');
+        (void)key_just_pressed('R');
+        (void)key_just_pressed('T');
+        (void)key_just_pressed('P');
+        (void)key_just_pressed('G');
+        (void)key_just_pressed('W');
+        return;
+    }
+
+    pc_display_clear_chars();
 
     if (key_just_pressed(VK_RETURN) || key_just_pressed(VK_SPACE)) {
         emit_hid(HID_ACTION_ENTER, HID_SRC_KEYBOARD, true, false, now_ms);

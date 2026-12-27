@@ -1,7 +1,9 @@
 #include "wifi_service.h"
 #include "system_config_loader.h"
+#include "system_config_storage.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include "esp_log.h"
@@ -258,6 +260,79 @@ static bool real_get_mac(uint8_t out_mac[6])
     return (esp_read_mac(out_mac, ESP_MAC_WIFI_SOFTAP) == ESP_OK);
 }
 
+static int cmp_scan_ap_desc(const void *a, const void *b)
+{
+    const wifi_scan_ap_t *pa = (const wifi_scan_ap_t *)a;
+    const wifi_scan_ap_t *pb = (const wifi_scan_ap_t *)b;
+    return (int)pb->rssi - (int)pa->rssi;
+}
+
+static int real_scan_aps(wifi_scan_ap_t *out_list, int max_items)
+{
+    if (out_list == NULL || max_items <= 0) {
+        return 0;
+    }
+    wifi_scan_config_t cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.show_hidden = false;
+
+    esp_err_t err = esp_wifi_scan_start(&cfg, true);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "esp_wifi_scan_start failed: %s", esp_err_to_name(err));
+        return 0;
+    }
+
+    uint16_t ap_num = 0;
+    err = esp_wifi_scan_get_ap_num(&ap_num);
+    if (err != ESP_OK || ap_num == 0) {
+        return 0;
+    }
+    if (ap_num > WIFI_SERVICE_MAX_SCAN_RESULTS) {
+        ap_num = WIFI_SERVICE_MAX_SCAN_RESULTS;
+    }
+
+    wifi_ap_record_t *recs = (wifi_ap_record_t *)calloc(ap_num, sizeof(wifi_ap_record_t));
+    if (recs == NULL) {
+        return 0;
+    }
+    err = esp_wifi_scan_get_ap_records(&ap_num, recs);
+    if (err != ESP_OK) {
+        free(recs);
+        return 0;
+    }
+
+    int count = 0;
+    for (uint16_t i = 0; i < ap_num; i++) {
+        const char *ssid = (const char *)recs[i].ssid;
+        if (ssid[0] == '\0') {
+            continue;
+        }
+        int existing = -1;
+        for (int j = 0; j < count; j++) {
+            if (strcmp(out_list[j].ssid, ssid) == 0) {
+                existing = j;
+                break;
+            }
+        }
+        if (existing >= 0) {
+            if (recs[i].rssi > out_list[existing].rssi) {
+                out_list[existing].rssi = recs[i].rssi;
+                out_list[existing].is_open = (recs[i].authmode == WIFI_AUTH_OPEN);
+            }
+        } else if (count < max_items) {
+            snprintf(out_list[count].ssid, sizeof(out_list[count].ssid), "%s", ssid);
+            out_list[count].rssi = recs[i].rssi;
+            out_list[count].is_open = (recs[i].authmode == WIFI_AUTH_OPEN);
+            count++;
+        }
+    }
+    free(recs);
+    if (count > 1) {
+        qsort(out_list, (size_t)count, sizeof(wifi_scan_ap_t), cmp_scan_ap_desc);
+    }
+    return count;
+}
+
 static void sntp_fallback_task(void *arg)
 {
     (void)arg;
@@ -353,6 +428,21 @@ static bool real_get_mac(uint8_t out_mac[6])
     static const uint8_t s_mock_mac[6] = {0x68, 0xEE, 0x8F, 0xDA, 0xE1, 0x40};
     memcpy(out_mac, s_mock_mac, 6);
     return true;
+}
+static int real_scan_aps(wifi_scan_ap_t *out_list, int max_items)
+{
+    static const wifi_scan_ap_t s_mock_aps[2] = {
+        { .ssid = "Casa_5G", .rssi = -48, .is_open = false },
+        { .ssid = "Cafe_Livre", .rssi = -67, .is_open = true },
+    };
+    if (out_list == NULL || max_items <= 0) {
+        return 0;
+    }
+    int n = (max_items < 2) ? max_items : 2;
+    for (int i = 0; i < n; i++) {
+        out_list[i] = s_mock_aps[i];
+    }
+    return n;
 }
 static void real_start_sntp_fallback(uint32_t delay_ms) { (void)delay_ms; }
 static void real_stop_sntp_fallback(void) {}
@@ -459,8 +549,42 @@ bool wifi_service_connect_known_networks(uint32_t timeout_per_net_ms)
         return false;
     }
     uint32_t wait_ms = (timeout_per_net_ms > 0U) ? timeout_per_net_ms : 8000U;
+
+    /* 1. Prioriza redes salvas na NVS pela tela Configurar Wi-Fi */
+    system_wifi_network_t nvs_nets[SYSTEM_CONFIG_MAX_WIFI_NETWORKS];
+    int nvs_count = system_config_load_wifi_networks(nvs_nets, SYSTEM_CONFIG_MAX_WIFI_NETWORKS);
+    for (int i = 0; i < nvs_count; i++) {
+        if (nvs_nets[i].ssid[0] == '\0') {
+            continue;
+        }
+        if (wifi_service_is_softap_active()) {
+            return false;
+        }
+        if (wifi_service_connect(nvs_nets[i].ssid, nvs_nets[i].password)) {
+            if (s_has_custom_ops && s_custom_ops.connect_sta != NULL) {
+                s_connected = true;
+                return true;
+            }
+            if (real_wait_sta_connected(wait_ms)) {
+                ESP_LOGI(TAG, "Connected to NVS Wi-Fi network #%d", i);
+                return true;
+            }
+        }
+    }
+
+    /* 2. Fallback para redes fixas em system_config.h (sem duplicar SSIDs ja tentados) */
     for (int i = 0; i < SYS_WIFI_NETWORK_COUNT; i++) {
         if (is_placeholder_ssid(SYS_WIFI_NETWORKS[i].ssid)) {
+            continue;
+        }
+        bool dup = false;
+        for (int j = 0; j < nvs_count; j++) {
+            if (strcmp(nvs_nets[j].ssid, SYS_WIFI_NETWORKS[i].ssid) == 0) {
+                dup = true;
+                break;
+            }
+        }
+        if (dup) {
             continue;
         }
         if (wifi_service_is_softap_active()) {
@@ -472,12 +596,47 @@ bool wifi_service_connect_known_networks(uint32_t timeout_per_net_ms)
                 return true;
             }
             if (real_wait_sta_connected(wait_ms)) {
-                ESP_LOGI(TAG, "Connected to known Wi-Fi network #%d", i);
+                ESP_LOGI(TAG, "Connected to fallback Wi-Fi network #%d", i);
                 return true;
             }
         }
     }
     return false;
+}
+
+int wifi_service_scan(wifi_scan_ap_t *out_list, int max_items)
+{
+    if (out_list == NULL || max_items <= 0) {
+        return 0;
+    }
+    lock_wifi();
+    if (!s_active || s_softap_active) {
+        unlock_wifi();
+        return 0;
+    }
+    int count = (s_has_custom_ops && s_custom_ops.scan_aps != NULL)
+                    ? s_custom_ops.scan_aps(out_list, max_items)
+                    : real_scan_aps(out_list, max_items);
+    unlock_wifi();
+    return count;
+}
+
+bool wifi_service_test_connect(const char *ssid, const char *password, uint32_t timeout_ms)
+{
+    if (ssid == NULL || ssid[0] == '\0' || !s_active || s_softap_active) {
+        return false;
+    }
+    uint32_t wait_ms = (timeout_ms > 0U) ? timeout_ms : 8000U;
+    bool ok = false;
+    if (wifi_service_connect(ssid, password)) {
+        if (s_has_custom_ops && s_custom_ops.connect_sta != NULL) {
+            ok = true;
+        } else {
+            ok = real_wait_sta_connected(wait_ms);
+        }
+    }
+    wifi_service_disconnect();
+    return ok;
 }
 
 void wifi_service_disconnect(void)

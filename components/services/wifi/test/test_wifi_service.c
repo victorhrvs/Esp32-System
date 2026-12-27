@@ -174,3 +174,97 @@ TEST_CASE("wifi_service bloqueia STA com SoftAP ativo e coordena sync de hora", 
 
     wifi_service_reset_for_test();
 }
+
+#include "system_config_storage.h"
+
+static int s_scan_hits = 0;
+static int s_disc_hits = 0;
+static int s_tried_count = 0;
+static char s_tried_ssids[4][33];
+
+static int mock_scan_aps(wifi_scan_ap_t *out_list, int max_items)
+{
+    s_scan_hits++;
+    if (out_list == NULL || max_items <= 0) {
+        return 0;
+    }
+    snprintf(out_list[0].ssid, sizeof(out_list[0].ssid), "Lab_AP");
+    out_list[0].rssi = -42;
+    out_list[0].is_open = false;
+    return 1;
+}
+
+static bool mock_connect_record(const char *ssid, const char *password)
+{
+    (void)password;
+    if (s_tried_count < 4) {
+        snprintf(s_tried_ssids[s_tried_count], sizeof(s_tried_ssids[0]), "%s", ssid);
+        s_tried_count++;
+    }
+    /* Falha na primeira rede NVS para provar ordem NVS_Net_1 -> NVS_Net_2 */
+    return (strcmp(ssid, "NVS_Net_2") == 0);
+}
+
+static void mock_disconnect_record(void)
+{
+    s_disc_hits++;
+}
+
+TEST_CASE("wifi_service faz scan, teste de conexao e prioriza redes NVS", "[wifi]")
+{
+    reset_wifi_mocks();
+    s_scan_hits = 0;
+    s_disc_hits = 0;
+    s_tried_count = 0;
+    memset(s_tried_ssids, 0, sizeof(s_tried_ssids));
+    wifi_service_reset_for_test();
+    TEST_ASSERT_TRUE(system_config_clear_wifi_networks());
+
+    wifi_service_ops_t ops = {
+        .init_stack = mock_init,
+        .deinit_stack = mock_deinit,
+        .connect_sta = mock_connect_record,
+        .disconnect_sta = mock_disconnect_record,
+        .start_softap = mock_start_ap,
+        .stop_softap = mock_stop_ap,
+        .scan_aps = mock_scan_aps,
+    };
+    wifi_service_set_ops(&ops);
+
+    wifi_scan_ap_t aps[4];
+    /* Sem acquire -> 0 */
+    TEST_ASSERT_EQUAL_INT(0, wifi_service_scan(aps, 4));
+    TEST_ASSERT_FALSE(wifi_service_test_connect("NVS_Net_2", "pw", 500));
+
+    TEST_ASSERT_TRUE(wifi_service_acquire());
+    TEST_ASSERT_EQUAL_INT(0, wifi_service_scan(NULL, 4));
+    TEST_ASSERT_EQUAL_INT(0, wifi_service_scan(aps, 0));
+
+    /* Com SoftAP ativo -> scan bloqueado */
+    TEST_ASSERT_TRUE(wifi_service_start_softap("ESP32-OTA-E140", "ABCD2345"));
+    TEST_ASSERT_EQUAL_INT(0, wifi_service_scan(aps, 4));
+    wifi_service_stop_softap();
+
+    /* Scan valido */
+    TEST_ASSERT_EQUAL_INT(1, wifi_service_scan(aps, 4));
+    TEST_ASSERT_EQUAL_INT(1, s_scan_hits);
+    TEST_ASSERT_EQUAL_STRING("Lab_AP", aps[0].ssid);
+
+    /* Prioridade NVS: tenta NVS_Net_1 depois NVS_Net_2 */
+    TEST_ASSERT_TRUE(system_config_upsert_wifi_network("NVS_Net_1", "pw1"));
+    TEST_ASSERT_TRUE(system_config_upsert_wifi_network("NVS_Net_2", "pw2"));
+    TEST_ASSERT_TRUE(wifi_service_connect_known_networks(500));
+    TEST_ASSERT_EQUAL_INT(2, s_tried_count);
+    TEST_ASSERT_EQUAL_STRING("NVS_Net_1", s_tried_ssids[0]);
+    TEST_ASSERT_EQUAL_STRING("NVS_Net_2", s_tried_ssids[1]);
+
+    /* test_connect sempre desconecta ao terminar */
+    TEST_ASSERT_TRUE(wifi_service_test_connect("NVS_Net_2", "pw2", 500));
+    TEST_ASSERT_EQUAL_INT(1, s_disc_hits);
+    TEST_ASSERT_FALSE(wifi_service_test_connect("NVS_Net_1", "pw1", 500));
+    TEST_ASSERT_EQUAL_INT(2, s_disc_hits);
+
+    wifi_service_release();
+    TEST_ASSERT_TRUE(system_config_clear_wifi_networks());
+    wifi_service_reset_for_test();
+}

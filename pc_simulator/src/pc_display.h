@@ -31,6 +31,8 @@ bool pc_display_save_bmp(const char *filepath);
 bool pc_display_get_multitouch(app_multitouch_state_t *out);
 bool pc_display_get_client_size(int *out_w, int *out_h);
 int pc_display_snap_zoom(int client_w, int client_h, WPARAM sizing_edge);
+bool pc_display_pop_char(char *out_ch);
+void pc_display_clear_chars(void);
 
 #ifdef __cplusplus
 }

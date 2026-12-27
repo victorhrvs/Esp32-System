@@ -33,6 +33,13 @@ static void update_rotation_label(void)
     lv_label_set_text(s_rot_val_lbl, buf);
 }
 
+static void wifi_cfg_btn_cb(lv_event_t *e)
+{
+    if (lv_event_get_code(e) == LV_EVENT_CLICKED && s_cbs.on_open_wifi_config != NULL) {
+        s_cbs.on_open_wifi_config();
+    }
+}
+
 static void ble_btn_cb(lv_event_t *e)
 {
     if (lv_event_get_code(e) == LV_EVENT_CLICKED && s_cbs.on_open_ble_scan != NULL) {
@@ -212,6 +219,11 @@ void settings_screen_init(lv_obj_t *parent, const settings_screen_callbacks_t *c
     lv_obj_set_style_border_width(list, 1, 0);
     lv_obj_set_style_radius(list, 6, 0);
     lv_obj_set_style_pad_all(list, 4, 0);
+
+    lv_obj_t *btn_wifi = ui_flex_list_add_button(list, LV_SYMBOL_WIFI,
+                                                 narrow ? "Config. Wi-Fi" : "Configurar Wi-Fi");
+    style_settings_btn(btn_wifi, narrow);
+    lv_obj_add_event_cb(btn_wifi, wifi_cfg_btn_cb, LV_EVENT_CLICKED, NULL);
 
     lv_obj_t *btn_ble = ui_flex_list_add_button(list, LV_SYMBOL_BLUETOOTH,
                                                 narrow ? "Sincr. Bluetooth" : "Sincronizar Bluetooth");

@@ -3,6 +3,7 @@
 #include "launcher_screen.h"
 #include "system_info_screen.h"
 #include "settings_screen.h"
+#include "wifi_config_screen.h"
 #include "ble_scan_screen.h"
 #include "ota_screen.h"
 #include "wifi_log_screen.h"
@@ -152,6 +153,12 @@ static bool s_passkey_has_mac = false;
 
 static bool s_relayout_pending = false;
 
+/* Estado de rotacao temporaria para teclado virtual em modo vertical */
+static bool s_kbd_temp_rotated = false;
+static app_orientation_t s_kbd_restore_orient = APP_ORIENTATION_SYSTEM;
+static ui_keyboard_cb_t s_kbd_user_cb = NULL;
+static void *s_kbd_user_data = NULL;
+
 #define MAX_FOCUS_ITEMS 64
 
 static void rebuild_strip(void);
@@ -191,6 +198,9 @@ static int32_t get_disp_h(void)
 
 static bool should_suppress_shell_swipe(void)
 {
+    if (ui_keyboard_is_open()) {
+        return true;
+    }
     if (s_sub_depth > 0) {
         return false;
     }
@@ -226,6 +236,11 @@ static void on_sys_open_app_settings(void)
 static void on_sys_exit_app(void)
 {
     shell_ui_exit_app();
+}
+
+static void on_settings_open_wifi_config(void)
+{
+    shell_ui_push_subscreen(SHELL_SUBSCREEN_WIFI_CONFIG);
 }
 
 static void on_settings_open_ble(void)
@@ -329,6 +344,8 @@ static void clear_sub_overlay(void)
         shell_subscreen_t cur = s_sub_stack[s_sub_depth - 1];
         if (cur == SHELL_SUBSCREEN_SETTINGS) {
             settings_screen_deinit();
+        } else if (cur == SHELL_SUBSCREEN_WIFI_CONFIG) {
+            wifi_config_screen_deinit();
         } else if (cur == SHELL_SUBSCREEN_BLE_SCAN) {
             ble_scan_screen_deinit();
         } else if (cur == SHELL_SUBSCREEN_OTA) {
@@ -438,11 +455,15 @@ static void render_top_subscreen(void)
         settings_screen_callbacks_t scbs = {
             .get_rotation = s_cfg.get_rotation,
             .on_toggle_rotation = on_settings_toggle_rotation,
+            .on_open_wifi_config = on_settings_open_wifi_config,
             .on_open_ble_scan = on_settings_open_ble,
             .on_open_ota = on_settings_open_ota,
             .on_open_wifi_logs = on_settings_open_wifi_logs,
         };
         settings_screen_init(body, &scbs);
+    } else if (top == SHELL_SUBSCREEN_WIFI_CONFIG) {
+        lv_label_set_text(title, "Configurar Wi-Fi");
+        wifi_config_screen_init(body);
     } else if (top == SHELL_SUBSCREEN_BLE_SCAN) {
         lv_label_set_text(title, "Sincronizar BLE");
         ble_scan_screen_init(body);
@@ -641,6 +662,7 @@ static void indev_gesture_event_cb(lv_event_t *e)
     lv_event_code_t code = lv_event_get_code(e);
     if (code == LV_EVENT_PRESSED) {
         set_focus_visible(false);
+        ui_keyboard_on_touch_activity();
         lv_obj_t *hit = (lv_obj_t *)lv_event_get_param(e);
         lv_point_t pt = {0, 0};
         lv_indev_get_point(indev, &pt);
@@ -756,6 +778,7 @@ static void swipe_poll_timer_cb(lv_timer_t *t)
             if (lv_indev_get_type(indev) == LV_INDEV_TYPE_POINTER &&
                 lv_indev_get_state(indev) == LV_INDEV_STATE_PRESSED) {
                 set_focus_visible(false);
+                ui_keyboard_on_touch_activity();
                 if (s_cfg.on_user_activity != NULL) {
                     s_cfg.on_user_activity();
                 }
@@ -937,6 +960,7 @@ void shell_ui_on_rotation_changed(void)
 void shell_ui_deinit(void)
 {
     s_relayout_pending = false;
+    shell_ui_close_keyboard();
     shell_ui_hide_passkey_popup();
     shell_ui_set_mouse_visible(false);
     clear_focus_obj();
@@ -1018,6 +1042,7 @@ void shell_ui_push_subscreen(shell_subscreen_t sub)
     if (s_sub_depth > 0) {
         shell_subscreen_t prev = s_sub_stack[s_sub_depth - 1];
         if (prev == SHELL_SUBSCREEN_SETTINGS) settings_screen_deinit();
+        else if (prev == SHELL_SUBSCREEN_WIFI_CONFIG) wifi_config_screen_deinit();
         else if (prev == SHELL_SUBSCREEN_BLE_SCAN) ble_scan_screen_deinit();
         else if (prev == SHELL_SUBSCREEN_OTA) ota_screen_deinit();
         else if (prev == SHELL_SUBSCREEN_WIFI_LOGS) wifi_log_screen_deinit();
@@ -1044,6 +1069,7 @@ void shell_ui_handle_home_button(void)
         ESP_LOGW(TAG, "Ignoring HOME button while OTA flash write is active");
         return;
     }
+    shell_ui_close_keyboard();
     while (s_sub_depth > 0) {
         clear_sub_overlay();
         s_sub_depth--;
@@ -1321,6 +1347,13 @@ void shell_ui_handle_hid_event(const hid_event_t *ev)
     }
     if (s_cfg.on_user_activity != NULL) {
         s_cfg.on_user_activity();
+    }
+
+    if (ui_keyboard_is_open()) {
+        if (ev->pressed) {
+            (void)ui_keyboard_handle_hid_event(ev);
+        }
+        return;
     }
 
     const app_desc_t *active = app_manager_get_active();
@@ -1738,6 +1771,94 @@ int shell_ui_get_focus_count(void)
     return collect_sorted_focusables(get_active_focus_root(), items, MAX_FOCUS_ITEMS);
 }
 
+static void shell_kbd_done_trampoline(bool confirmed, const char *text, void *user_data)
+{
+    (void)user_data;
+    ui_keyboard_cb_t cb = s_kbd_user_cb;
+    void *ud = s_kbd_user_data;
+    bool restore = s_kbd_temp_rotated;
+    app_orientation_t restore_orient = s_kbd_restore_orient;
+
+    s_kbd_user_cb = NULL;
+    s_kbd_user_data = NULL;
+    s_kbd_temp_rotated = false;
+    s_kbd_restore_orient = APP_ORIENTATION_SYSTEM;
+
+    if (restore && s_cfg.on_set_orientation != NULL) {
+        s_cfg.on_set_orientation(restore_orient);
+        if (s_root != NULL) {
+            lv_obj_invalidate(s_root);
+        }
+    }
+
+    if (cb != NULL) {
+        cb(confirmed, text, ud);
+    }
+}
+
+bool shell_ui_show_keyboard(const ui_keyboard_opts_t *opts, ui_keyboard_cb_t cb, void *user_data)
+{
+    if (opts == NULL) {
+        return false;
+    }
+    if (ui_keyboard_is_open()) {
+        shell_ui_close_keyboard();
+    }
+
+    s_kbd_temp_rotated = false;
+    s_kbd_restore_orient = APP_ORIENTATION_SYSTEM;
+
+    if (get_disp_w() < 240 && ui_keyboard_needs_landscape(opts->mode) && s_cfg.on_set_orientation != NULL) {
+        uint16_t rot = (s_cfg.get_rotation != NULL) ? s_cfg.get_rotation() : 0U;
+        if (rot == 0U) {
+            s_kbd_restore_orient = APP_ORIENTATION_PORTRAIT_0;
+        } else if (rot == 180U) {
+            s_kbd_restore_orient = APP_ORIENTATION_PORTRAIT_180;
+        } else {
+            s_kbd_restore_orient = APP_ORIENTATION_SYSTEM;
+        }
+        s_kbd_temp_rotated = true;
+        s_cfg.on_set_orientation(APP_ORIENTATION_LANDSCAPE);
+    }
+
+    s_kbd_user_cb = cb;
+    s_kbd_user_data = user_data;
+    if (!ui_keyboard_open(opts, shell_kbd_done_trampoline, NULL)) {
+        if (s_kbd_temp_rotated && s_cfg.on_set_orientation != NULL) {
+            s_cfg.on_set_orientation(s_kbd_restore_orient);
+        }
+        s_kbd_temp_rotated = false;
+        s_kbd_user_cb = NULL;
+        s_kbd_user_data = NULL;
+        return false;
+    }
+    return true;
+}
+
+void shell_ui_close_keyboard(void)
+{
+    if (ui_keyboard_is_open()) {
+        ui_keyboard_close(false);
+    }
+}
+
+bool shell_ui_is_keyboard_open(void)
+{
+    return ui_keyboard_is_open();
+}
+
+void shell_ui_handle_text_input(char ch)
+{
+    hid_event_t ev = {
+        .action = HID_ACTION_TEXT_CHAR,
+        .source = HID_SRC_KEYBOARD,
+        .pressed = true,
+        .is_repeat = false,
+        .text_char = ch,
+    };
+    shell_ui_handle_hid_event(&ev);
+}
+
 #else
 void shell_ui_init(const shell_ui_config_t *cfg) { (void)cfg; }
 void shell_ui_refresh_launcher(void) {}
@@ -1778,4 +1899,12 @@ bool shell_ui_is_focused_clickable(void) { return false; }
 bool shell_ui_is_slider_editing(void) { return false; }
 int shell_ui_get_focus_index(void) { return -1; }
 int shell_ui_get_focus_count(void) { return 0; }
+bool shell_ui_show_keyboard(const ui_keyboard_opts_t *opts, ui_keyboard_cb_t cb, void *user_data)
+{
+    (void)opts; (void)cb; (void)user_data;
+    return false;
+}
+void shell_ui_close_keyboard(void) {}
+bool shell_ui_is_keyboard_open(void) { return false; }
+void shell_ui_handle_text_input(char ch) { (void)ch; }
 #endif

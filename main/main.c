@@ -130,13 +130,42 @@ static void ble_on_hid_report(ble_hid_type_t type,
     (void)report_id;
     (void)mac;
     if (type == BLE_HID_TYPE_KEYBOARD) {
+        bool kbd_open = shell_ui_is_keyboard_open();
+        char chars[6] = {0};
+        int nc = 0;
+        if (kbd_open) {
+            nc = hid_kbd_parse_chars(data, len, s_kbd_prev_keys, sizeof(s_kbd_prev_keys),
+                                     chars, 6);
+        }
         hid_action_t acts[6];
         uint8_t curr[6] = {0};
         int n = hid_kbd_parse_report(data, len, s_kbd_prev_keys, sizeof(s_kbd_prev_keys),
                                      acts, 6, curr, sizeof(curr));
         memcpy(s_kbd_prev_keys, curr, sizeof(s_kbd_prev_keys));
-        for (int i = 0; i < n; i++) {
-            enqueue_hid_action(acts[i], HID_SRC_KEYBOARD, true, false);
+        if (kbd_open) {
+            for (int i = 0; i < nc; i++) {
+                if (s_hid_queue != NULL) {
+                    hid_event_t ev = {
+                        .action = HID_ACTION_TEXT_CHAR,
+                        .source = HID_SRC_KEYBOARD,
+                        .pressed = true,
+                        .is_repeat = false,
+                        .text_char = chars[i],
+                        .timestamp_ms = now_ms(),
+                    };
+                    (void)xQueueSend(s_hid_queue, &ev, 0);
+                }
+            }
+            for (int i = 0; i < n; i++) {
+                if (acts[i] == HID_ACTION_UP || acts[i] == HID_ACTION_DOWN ||
+                    acts[i] == HID_ACTION_LEFT || acts[i] == HID_ACTION_RIGHT) {
+                    enqueue_hid_action(acts[i], HID_SRC_KEYBOARD, true, false);
+                }
+            }
+        } else {
+            for (int i = 0; i < n; i++) {
+                enqueue_hid_action(acts[i], HID_SRC_KEYBOARD, true, false);
+            }
         }
     } else if (type == BLE_HID_TYPE_MOUSE) {
         hid_mouse_state_t ms;

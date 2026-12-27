@@ -30,6 +30,20 @@ static bool s_ptr_pressed = false;
 static bool s_ptr_rbutton = false;
 static int32_t s_wheel_acc = 0;
 
+#define PC_CHAR_QUEUE_LEN 32
+static char s_char_q[PC_CHAR_QUEUE_LEN];
+static int s_char_head = 0;
+static int s_char_tail = 0;
+
+static void push_char(char ch)
+{
+    int next = (s_char_head + 1) % PC_CHAR_QUEUE_LEN;
+    if (next != s_char_tail) {
+        s_char_q[s_char_head] = ch;
+        s_char_head = next;
+    }
+}
+
 static uint16_t s_lv_buf[PC_DISPLAY_PIXEL_COUNT];
 static uint16_t s_present_buf[PC_DISPLAY_PIXEL_COUNT];
 static bitmapinfo_rgb565_t s_bmi;
@@ -305,6 +319,13 @@ static LRESULT CALLBACK pc_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
         case WM_MOUSEWHEEL: {
             int delta = GET_WHEEL_DELTA_WPARAM(wParam);
             s_wheel_acc += delta / WHEEL_DELTA;
+            return 0;
+        }
+        case WM_CHAR: {
+            WPARAM ch = wParam;
+            if ((ch >= 0x20U && ch <= 0x7EU) || ch == 0x08U || ch == 0x0DU || ch == 0x1BU) {
+                push_char((char)ch);
+            }
             return 0;
         }
         case WM_CAPTURECHANGED:
@@ -658,4 +679,19 @@ bool pc_display_get_client_size(int *out_w, int *out_h)
         *out_h = cli.bottom - cli.top;
     }
     return true;
+}
+
+bool pc_display_pop_char(char *out_ch)
+{
+    if (out_ch == NULL || s_char_tail == s_char_head) {
+        return false;
+    }
+    *out_ch = s_char_q[s_char_tail];
+    s_char_tail = (s_char_tail + 1) % PC_CHAR_QUEUE_LEN;
+    return true;
+}
+
+void pc_display_clear_chars(void)
+{
+    s_char_tail = s_char_head;
 }

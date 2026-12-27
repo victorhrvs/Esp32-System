@@ -115,3 +115,48 @@ TEST_CASE("system_config gerencia lista HID pareados com limite e fronteiras", "
 
     TEST_ASSERT_TRUE(system_config_clear_paired_hids());
 }
+
+TEST_CASE("system_config gerencia redes Wi-Fi com limite de 4, upsert e fronteiras", "[storage_service]")
+{
+    TEST_ASSERT_TRUE(system_config_clear_wifi_networks());
+
+    system_wifi_network_t list[SYSTEM_CONFIG_MAX_WIFI_NETWORKS];
+    TEST_ASSERT_EQUAL_INT(0, system_config_load_wifi_networks(list, SYSTEM_CONFIG_MAX_WIFI_NETWORKS));
+    TEST_ASSERT_EQUAL_INT(0, system_config_load_wifi_networks(NULL, 4));
+    TEST_ASSERT_EQUAL_INT(0, system_config_load_wifi_networks(list, 0));
+
+    /* Fronteiras invalidas */
+    TEST_ASSERT_FALSE(system_config_upsert_wifi_network(NULL, "12345678"));
+    TEST_ASSERT_FALSE(system_config_upsert_wifi_network("", "12345678"));
+    TEST_ASSERT_FALSE(system_config_upsert_wifi_network("123456789012345678901234567890123", "12345678")); /* 33 */
+    TEST_ASSERT_FALSE(system_config_upsert_wifi_network(
+        "Rede",
+        "1234567890123456789012345678901234567890123456789012345678901234")); /* 64 */
+    TEST_ASSERT_FALSE(system_config_remove_wifi_network(NULL));
+    TEST_ASSERT_FALSE(system_config_remove_wifi_network(""));
+
+    /* Preenche 4 redes (incluindo aberta com NULL) */
+    TEST_ASSERT_TRUE(system_config_upsert_wifi_network("Net1", "pass1"));
+    TEST_ASSERT_TRUE(system_config_upsert_wifi_network("Net2", "pass2"));
+    TEST_ASSERT_TRUE(system_config_upsert_wifi_network("Net3", NULL));
+    TEST_ASSERT_TRUE(system_config_upsert_wifi_network("Net4", "pass4"));
+    TEST_ASSERT_EQUAL_INT(4, system_config_load_wifi_networks(list, 4));
+    TEST_ASSERT_EQUAL_STRING("", list[2].password);
+
+    /* Upsert de SSID existente atualiza senha sem aumentar contagem */
+    TEST_ASSERT_TRUE(system_config_upsert_wifi_network("Net2", "nova_senha"));
+    TEST_ASSERT_EQUAL_INT(4, system_config_load_wifi_networks(list, 4));
+    TEST_ASSERT_EQUAL_STRING("nova_senha", list[1].password);
+
+    /* 5a rede remove a mais antiga (Net1) */
+    TEST_ASSERT_TRUE(system_config_upsert_wifi_network("Net5", "pass5"));
+    TEST_ASSERT_EQUAL_INT(4, system_config_load_wifi_networks(list, 4));
+    TEST_ASSERT_EQUAL_STRING("Net2", list[0].ssid);
+    TEST_ASSERT_EQUAL_STRING("Net5", list[3].ssid);
+
+    TEST_ASSERT_TRUE(system_config_remove_wifi_network("Net3"));
+    TEST_ASSERT_FALSE(system_config_remove_wifi_network("Inexistente"));
+    TEST_ASSERT_EQUAL_INT(3, system_config_load_wifi_networks(list, 4));
+
+    TEST_ASSERT_TRUE(system_config_clear_wifi_networks());
+}

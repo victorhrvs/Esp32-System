@@ -1,0 +1,112 @@
+# Catálogo Completo de APIs Compartilhadas do Sistema
+
+> [!IMPORTANT]
+> Mantenha este arquivo sincronizado com os headers públicos em `components/core/include/`, `components/services/*/include/` e `components/drivers/system_hal/include/`. Sempre que uma assinatura, struct, enum ou constante mudar no código, atualize a seção correspondente aqui e o resumo em [SKILL.md](../SKILL.md).
+
+---
+
+## 1. Camada Core / UI
+
+### 1.1 `shell_ui` — [shell_ui.h](../../../../components/core/include/shell_ui.h)
+* **Constantes:** `SHELL_SWIPE_CANCEL_DIST = 12`, `SHELL_SWIPE_MIN_DX = 36`.
+* **Enums/Structs:** `shell_swipe_dir_t` (`NONE`, `LEFT`, `RIGHT`), `shell_gesture_lock_t`, `shell_swipe_tracker_t`, `shell_subscreen_t` (`NONE`, `SETTINGS`, `WIFI_CONFIG`, `BLE_SCAN`, `APP_SETTINGS`, `OTA`, `WIFI_LOGS`), `shell_ui_config_t`.
+* **Funções públicas:**
+  * Ciclo de vida e navegação: `shell_ui_init()`, `shell_ui_refresh_launcher()`, `shell_ui_on_rotation_changed()`, `shell_ui_deinit()`, `shell_ui_open_app()`, `shell_ui_exit_app()`, `shell_ui_goto_col()`, `shell_ui_navigate_swipe()`, `shell_ui_push_subscreen()`, `shell_ui_pop_subscreen()`, `shell_ui_handle_home_button()`, `shell_ui_get_current_col()`, `shell_ui_get_total_cols()`, `shell_ui_get_subscreen_depth()`, `shell_ui_get_top_subscreen()`, `shell_ui_wants_keep_screen_on()`.
+  * Swipe puro (host-testável): `shell_evaluate_swipe()`, `shell_swipe_tracker_reset()`, `shell_swipe_tracker_begin()`, `shell_swipe_tracker_move()`, `shell_swipe_tracker_end()`.
+  * HID / Mouse / Passkey / Foco: `shell_ui_handle_hid_event()`, `shell_ui_handle_mouse_report()`, `shell_ui_set_mouse_visible()`, `shell_ui_is_mouse_visible()`, `shell_ui_get_mouse_pos()`, `shell_ui_show_passkey_popup()`, `shell_ui_hide_passkey_popup()`, `shell_ui_is_passkey_popup_visible()`, `shell_ui_is_focus_visible()`, `shell_ui_is_focused_clickable()`, `shell_ui_is_slider_editing()`, `shell_ui_get_focus_index()`, `shell_ui_get_focus_count()`.
+  * **Teclado virtual único:** `shell_ui_show_keyboard(const ui_keyboard_opts_t *opts, ui_keyboard_cb_t cb, void *user_data)`, `shell_ui_close_keyboard()`, `shell_ui_is_keyboard_open()`, `shell_ui_handle_text_input(char ch)`.
+* **Notas:** Chamar apenas na thread LVGL (ou sob `lvgl_port_lock()`). Quando em modo vertical (`< 240 px`), `shell_ui_show_keyboard()` rotaciona temporariamente para paisagem (`320×172`) para `TEXT`/`PASSWORD` e restaura ao fechar **sem** recriar a tela subjacente.
+
+### 1.2 `ui_keyboard` — [ui_keyboard.h](../../../../components/core/include/ui_keyboard.h)
+* **Enums/Structs:**
+  * `ui_keyboard_mode_t`: `UI_KBD_MODE_TEXT`, `UI_KBD_MODE_PASSWORD`, `UI_KBD_MODE_NUMBER`, `UI_KBD_MODE_HEX_MAC`.
+  * `ui_keyboard_opts_t`: `title`, `initial_text`, `placeholder`, `mode`, `max_len` (`0` → `64`), `allow_empty`.
+  * `ui_keyboard_cb_t`: `void (*)(bool confirmed, const char *text, void *user_data)`.
+* **Funções puras (host-testáveis):** `ui_keyboard_needs_landscape()`, `ui_keyboard_char_allowed()`, `ui_keyboard_sanitize_text()`.
+* **Funções visuais (usadas via `shell_ui`):** `ui_keyboard_open()`, `ui_keyboard_close()`, `ui_keyboard_is_open()`, `ui_keyboard_handle_hid_event()`, `ui_keyboard_on_touch_activity()`, `ui_keyboard_get_text()`, `ui_keyboard_is_password_visible()`, `ui_keyboard_toggle_password_visibility()`.
+* **Notas:** Alocado em `lv_layer_top()` ao abrir e destruído ao fechar (**0 B RAM em repouso**). `HEX_MAC` converte `a–f` para maiúsculas automaticamente.
+
+### 1.3 `ui_flex_list` — [ui_flex_list.h](../../../../components/core/include/ui_flex_list.h)
+* **Funções públicas:** `ui_flex_list_create(lv_obj_t *parent)`, `ui_flex_list_add_button(lv_obj_t *list, const char *symbol_icon, const char *txt)`, `ui_flex_list_is_item(lv_obj_t *obj)`.
+* **Notas:** Substitui `lv_list_*`. Itens criados com `ui_flex_list_add_button()` participam da navegação HID (inclusive quando `LV_OBJ_FLAG_CLICKABLE` é removido para itens somente-leitura).
+
+### 1.4 `app_manager` — [app_manager.h](../../../../components/core/include/app_manager.h)
+* **Constantes:** `APP_MAX_COUNT = 12`, `APP_MAX_TRIGGERS = 8`, `APP_MAX_PAGES = 6`.
+* **Enums/Structs:**
+  * `app_orientation_t`: `APP_ORIENTATION_SYSTEM`, `APP_ORIENTATION_PORTRAIT_0`, `APP_ORIENTATION_PORTRAIT_180`, `APP_ORIENTATION_LANDSCAPE`.
+  * `app_multitouch_state_t`: `count`, `x[2]`, `y[2]`, `sim_wheel`, `sim_rbutton`.
+  * `app_runtime_api_t`: `request_exit_to_launcher`, `notify_activity`, `goto_page`, `open_app_settings`, `set_display_orientation`, `get_multitouch`.
+  * `app_desc_t`: metadados (`id`, `name`, `subtitle`, `icon_symbol`, `accent_color_hex`, `page_count`, `capture_touch_gestures`) e callbacks (`on_start`, `on_stop`, `on_create_page`, `on_destroy_page`, `on_open_settings`, `on_close_settings`, `on_orientation_changed`, `wants_keep_screen_on`, `on_periodic_tick`, `on_hid_event`).
+  * `app_trigger_t`, `app_manager_hooks_t`.
+* **Funções públicas:** `app_manager_init()`, `app_manager_reset()`, `app_manager_register()`, `app_manager_get_count()`, `app_manager_get_at()`, `app_manager_find_by_id()`, `app_manager_launch()`, `app_manager_stop_active()`, `app_manager_get_active()`, `app_manager_wants_keep_screen_on()`, `app_manager_tick()`, `app_manager_dispatch_hid()`, `app_manager_register_trigger()`, `app_manager_poll_triggers()`.
+* **Notas:** Garante **apenas 1 app ativo** por vez (`on_stop()` do anterior roda antes do `on_start()` do novo). Gatilhos disparam apenas na borda de subida.
+
+### 1.5 `hid_input` — [hid_input.h](../../../../components/core/include/hid_input.h)
+* **Constantes:** `HID_STICK_DEADZONE = 350`, `HID_STICK_HYSTERESIS = 220`, `HID_STICK_DELAY_MS = 380`, `HID_STICK_REPEAT_MS = 130`, `HID_FOCUS_ROW_TOLERANCE_PX = 10`.
+* **Enums/Structs:** `hid_source_t` (`TOUCH`, `KEYBOARD`, `MOUSE`, `GAMEPAD`), `hid_action_t` (`NONE`, `UP`, `DOWN`, `LEFT`, `RIGHT`, `ENTER`, `BACK`, `PAGE_PREV`, `PAGE_NEXT`, `HOME`, `ACTION_A`, `ACTION_B`, `TEXT_CHAR`), `hid_event_t` (inclui `text_char`), `hid_mouse_state_t`, `hid_back_outcome_t`, `hid_back_context_t`, `hid_stick_nav_t`, `hid_focus_item_t`, `hid_focus_move_kind_t`, `hid_focus_move_t`.
+* **Funções puras (host-testáveis):** `hid_resolve_back_action()`, `hid_focus_sort_items()`, `hid_focus_step()`, `hid_stick_nav_reset()`, `hid_stick_nav_step()`, `hid_kbd_parse_report()`, `hid_kbd_parse_chars()`, `hid_mouse_parse_report()`, `hid_gamepad_parse_report()`.
+
+### 1.6 `screen_power` — [screen_power.h](../../../../components/core/include/screen_power.h)
+* **Constante:** `SCREEN_POWER_DEFAULT_TIMEOUT_MS = 30000U`.
+* **Função pura:** `screen_power_evaluate(uint32_t now_ms, uint32_t last_activity_ms, uint32_t timeout_ms, bool keep_screen_on, bool is_currently_on)`.
+
+---
+
+## 2. Camada de Serviços Sob Demanda
+
+### 2.1 `ble_service` — [ble_service.h](../../../../components/services/bluetooth/include/ble_service.h)
+* **Constantes:** `BLE_SERVICE_MAX_NAME_LEN = 32`, `BLE_SERVICE_MAX_DEVICES = 24`, `BLE_HID_MAX_CONNECTIONS = 2`.
+* **Enums/Structs:** `ble_hid_type_t`, `ble_service_device_t`, `ble_service_callbacks_t`, `ble_phone_callbacks_t`, `ble_obd_config_t`, `ble_hid_mouse_state_t`, `ble_peer_addr_t`, `ble_hid_mouse_config_t`, `ble_service_ops_t`.
+* **Refcount e controle:** `ble_service_acquire()`, `ble_service_release()`, `ble_service_get_refcount()`, `ble_service_is_active()`, `ble_service_tick()`.
+* **Scan / conexão:** `ble_service_register_callbacks()`, `ble_service_set_scan_callbacks()`, `ble_service_start_scan()`, `ble_service_stop_scan()`, `ble_service_connect_mac()`, `ble_service_disconnect()`, `ble_service_is_scanning()`, `ble_service_is_connected()`, `ble_service_get_discovered_devices()`, `ble_service_get_last_connected_mac()`.
+* **HID Host (HOGP):** `ble_service_connect_hid()`, `ble_service_disconnect_hid()`, `ble_service_get_connected_hid_count()`, `ble_service_is_mouse_connected()`, `ble_service_is_mac_connected()`, `ble_service_get_paired_hids()`, `ble_service_forget_paired_hid()`, `ble_service_set_auto_reconnect()`, `ble_service_get_auto_reconnect()`, `ble_service_boot_auto_reconnect()`.
+* **Servidor GATT `0xFF50` (Android):** `ble_service_register_phone_callbacks()`, `ble_service_set_phone_server_enabled()`, `ble_service_is_phone_server_enabled()`, `ble_service_is_phone_connected()`, `ble_service_notify_phone_obd()`, `ble_service_trigger_phone_app_wake()`.
+* **Cliente GATT OBD2:** `ble_service_obd_start()`, `ble_service_obd_stop()`, `ble_service_obd_is_active()`, `ble_service_obd_is_connected()`, `ble_service_obd_is_ready()`, `ble_service_obd_write()`, `ble_service_pause_scan_for_wifi()`, `ble_service_resume_scan_after_wifi()`.
+* **Modo exclusivo HID Peripheral Mouse (Trackpad):** `ble_service_hid_mouse_start()`, `ble_service_hid_mouse_stop()`, `ble_service_hid_mouse_is_active()`, `ble_service_hid_mouse_get_state()`, `ble_service_hid_mouse_send()`, `ble_service_hid_mouse_pair_new()`, `ble_service_hid_mouse_forget_peers()`, `ble_service_is_advertising()`.
+* **Helpers puros e teste/mock:** `ble_service_calc_reconnect_delay_ms()`, `ble_service_format_wake_payload()`, `ble_service_build_wake_svc_data()`, `ble_service_parse_time_payload()`, `ble_service_format_static_random_addr()`, `ble_service_set_ops()`, `ble_service_reset_for_test()`, `ble_service_inject_mock_hid_report()`, `ble_service_mock_set_hid_connected()`, `ble_service_mock_phone_connect()`, `ble_service_mock_inject_phone_gps()`, `ble_service_mock_inject_phone_time()`, `ble_service_mock_set_hid_mouse_state()`, `ble_service_set_hid_mouse_send_hook()`.
+
+### 2.2 `wifi_service` — [wifi_service.h](../../../../components/services/wifi/include/wifi_service.h)
+* **Constantes:** `WIFI_SERVICE_MAX_SCAN_RESULTS = 16`.
+* **Structs:** `wifi_scan_ap_t` (`ssid[33]`, `rssi`, `is_open`), `wifi_service_ops_t` (inclui `scan_aps`), `wifi_time_sync_cb_t`.
+* **Refcount:** `wifi_service_acquire()`, `wifi_service_release()`, `wifi_service_get_refcount()`, `wifi_service_is_active()`.
+* **STA / Scan / Teste:** `wifi_service_connect()`, `wifi_service_connect_known_networks()` (tenta primeiro NVS, depois fallback `system_config.h` sem duplicar SSIDs), `wifi_service_test_connect()` (testa e sempre desconecta), `wifi_service_scan()` (no PC retorna 2 redes mock: `Casa_5G` e `Cafe_Livre`), `wifi_service_disconnect()`, `wifi_service_is_connected()`.
+* **SoftAP & MAC:** `wifi_service_start_softap()`, `wifi_service_stop_softap()`, `wifi_service_is_softap_active()`, `wifi_service_get_mac()`.
+* **Sincronização de relógio (BLE + SNTP):** `wifi_service_register_time_sync_cb()`, `wifi_service_unregister_time_sync_cb()`, `wifi_service_notify_ble_time_synced()`, `wifi_service_is_ble_time_synced()`, `wifi_service_is_time_synced()`, `wifi_service_start_sntp_fallback()`, `wifi_service_stop_sntp_fallback()`.
+* **Hooks de teste:** `wifi_service_set_ops()`, `wifi_service_reset_for_test()`.
+* **Notas:** Scan e STA são bloqueados quando o SoftAP está ativo.
+
+### 2.3 `phone_sync` — [phone_sync.h](../../../../components/services/phone_sync/include/phone_sync.h)
+* **Constantes:** `PHONE_GPS_MIN_DT_MS = 200`, `PHONE_GPS_MAX_GAP_MS = 15000`, `PHONE_GPS_TIMEOUT_MS = 12000`, `PHONE_GPS_MAX_VALID_KMH = 300.0f`.
+* **Enums/Structs:** `phone_gps_status_t` (`DISCONNECTED`, `CONNECTED_NO_FIX`, `VALID`), `phone_sync_telemetry_provider_t`, `phone_sync_observer_t`.
+* **Funções públicas:** `phone_sync_register_observer()`, `phone_sync_acquire()`, `phone_sync_release()`, `phone_sync_get_refcount()`, `phone_sync_is_active()`, `phone_sync_boot_init()`, `phone_sync_set_boot_enabled()`, `phone_sync_get_boot_enabled()`, `phone_sync_is_connected()`, `phone_sync_on_connection_changed()`, `phone_sync_on_time_sync()`, `phone_sync_on_gps_payload()`, `phone_sync_get_gps_status()`, `phone_sync_get_gps_status_now()`, `phone_sync_get_speed()`, `phone_sync_get_speed_now()`, `phone_sync_get_coords()`, `phone_sync_register_telemetry_provider()`, `phone_sync_notify_obd()`, `phone_sync_trigger_wake()`, `phone_sync_reset_for_test()`.
+
+### 2.4 `storage_service` — [storage_service.h](../../../../components/services/storage_service/include/storage_service.h)
+* **Structs:** `storage_service_ops_t`.
+* **Funções públicas:** `storage_service_set_ops()`, `storage_service_sdcard_init()`, `storage_service_sdcard_format()`, `storage_service_sdcard_is_mounted()`, `storage_service_sdcard_get_size()`, `storage_service_sdcard_get_free_bytes()`, `storage_service_sdcard_get_mount_point()`, `storage_service_sdcard_lock(uint32_t timeout_ms)`, `storage_service_sdcard_unlock()`.
+* **Notas:** `storage_service_sdcard_lock()` usa mutex recursivo; obrigatório ao acessar `/sdcard` entre tasks (`obd_logger`, upload, UI).
+
+### 2.5 `system_config_storage` — [system_config_storage.h](../../../../components/services/storage_service/include/system_config_storage.h)
+* **Constantes:** `SYSTEM_CONFIG_MAX_PAIRED_HIDS = 4`, `SYSTEM_CONFIG_HID_NAME_LEN = 32`, `SYSTEM_CONFIG_MAX_WIFI_NETWORKS = 4`, `SYSTEM_CONFIG_WIFI_SSID_LEN = 33`, `SYSTEM_CONFIG_WIFI_PASS_LEN = 65`.
+* **Structs:** `system_paired_hid_t`, `system_wifi_network_t`.
+* **Funções públicas:**
+  * Validação pura: `system_config_is_valid_rotation()`, `system_config_clamp_brightness()`.
+  * Rotação/brilho/flags: `system_config_load/save_rotation()`, `system_config_load/save_brightness()`, `system_config_load/save_hid_auto_reconnect()`, `system_config_load/save_phone_sync_boot()`.
+  * HIDs pareados (até 4, FIFO na evição): `system_config_load_paired_hids()`, `system_config_upsert_paired_hid()`, `system_config_remove_paired_hid()`, `system_config_clear_paired_hids()`.
+  * Redes Wi-Fi (até 4, FIFO na evição, senha máx. 63 chars, `NULL`/`""` = aberta): `system_config_load_wifi_networks()`, `system_config_upsert_wifi_network()`, `system_config_remove_wifi_network()`, `system_config_clear_wifi_networks()`.
+* **Loader local:** [system_config_loader.h](../../../../components/services/storage_service/include/system_config_loader.h) (inclui `system_config.h` se existir ou `system_config.h.example`).
+
+### 2.6 `ota_service` — [ota_service.h](../../../../components/services/ota_service/include/ota_service.h)
+* **Constantes:** `OTA_EXPECTED_PROJECT_NAME = "esp32s3_system"`, `OTA_SOFTAP_IP = "192.168.4.1"`, `OTA_PIN_LEN = 6`, `OTA_WPA2_PASS_LEN = 8`, `OTA_MAX_PIN_ATTEMPTS = 5`, `OTA_INACTIVITY_TIMEOUT_MS = 300000U`, `OTA_MIN_BATTERY_VOLTAGE_V = 3.5f`, `OTA_REBOOT_DELAY_MS = 2000U`, `OTA_IMG_HEADER_MIN_LEN = 288U`, `OTA_LOG_RING_DEFAULT_SIZE = 16384U`.
+* **Enums/Structs:** `ota_state_t`, `ota_image_check_result_t`, `ota_session_creds_t`, `ota_status_t`, `ota_service_ops_t`, `ota_log_ring_t`.
+* **Funções puras e ring buffer:** `ota_service_generate_credentials()`, `ota_service_pin_equals_const_time()`, `ota_service_validate_image_header()`, `ota_service_check_battery_ok()`, `ota_service_is_session_expired()`, `ota_log_ring_init()`, `ota_log_ring_deinit()`, `ota_log_ring_write()`, `ota_log_ring_read()`.
+* **Ciclo de vida e HTTP/upload:** `ota_service_set_ops()`, `ota_service_start_ota()`, `ota_service_stop_ota()`, `ota_service_start_log_session()`, `ota_service_stop_log_session()`, `ota_service_boot_prepare_log_capture()`, `ota_service_boot_start_pending_log_server()`, `ota_service_tick()`, `ota_service_get_status()`, `ota_service_is_busy()`, `ota_service_is_log_active()`, `ota_service_verify_pin_attempt()`, `ota_service_handle_upload_begin()`, `ota_service_handle_upload_chunk()`, `ota_service_handle_upload_finish()`, `ota_service_handle_upload_abort()`.
+* **Notas:** Encerramento do `httpd` após 5 falhas de PIN é adiado para `ota_service_tick()` para evitar deadlock na task do servidor HTTP.
+
+---
+
+## 3. Camada HAL
+
+### 3.1 `system_hal` — [system_hal.h](../../../../components/drivers/system_hal/include/system_hal.h)
+* **Structs:** `system_hal_info_t` (`chip_name`, `cpu_freq_mhz`, `chip_temp_c`, `has_temp`, `ram_free/total_bytes`, `psram_free/total_bytes`, `flash_free/total_bytes`, `sd_mounted`, `sd_free/total_bytes`, `battery_voltage_v`, `has_battery`), `system_hal_provider_fn_t`.
+* **Funções públicas:** `system_hal_init()`, `system_hal_set_provider()`, `system_hal_get_info()`, `system_hal_deinit()`.
+* **Notas:** No hardware Waveshare, a leitura de bateria (`ADC2_CH1`) deve ocorrer com Wi-Fi desligado.

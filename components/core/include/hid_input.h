@@ -36,6 +36,7 @@ typedef enum {
     HID_ACTION_HOME,
     HID_ACTION_ACTION_A, /* East (Right: B / Circle) */
     HID_ACTION_ACTION_B, /* North (Top: Y / Triangle) */
+    HID_ACTION_TEXT_CHAR,
 } hid_action_t;
 
 typedef struct {
@@ -45,6 +46,7 @@ typedef struct {
     bool is_repeat;
     int16_t axis_x;
     int16_t axis_y;
+    char text_char;
     uint32_t timestamp_ms;
 } hid_event_t;
 
@@ -132,6 +134,13 @@ int hid_kbd_parse_report(const uint8_t *data,
                          int max_actions,
                          uint8_t *out_keys,
                          size_t out_keys_cap);
+
+int hid_kbd_parse_chars(const uint8_t *data,
+                        size_t len,
+                        const uint8_t *prev_keys,
+                        size_t prev_len,
+                        char *out_chars,
+                        int max_chars);
 
 bool hid_mouse_parse_report(const uint8_t *data, size_t len, hid_mouse_state_t *out_state);
 
