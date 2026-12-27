@@ -70,6 +70,7 @@ shell_swipe_dir_t shell_swipe_tracker_end(shell_swipe_tracker_t *tr,
 
 void shell_ui_init(const shell_ui_config_t *cfg);
 void shell_ui_refresh_launcher(void);
+void shell_ui_on_rotation_changed(void);
 void shell_ui_deinit(void);
 
 bool shell_ui_open_app(const char *app_id);

@@ -22,6 +22,7 @@ static char s_cache_pass[48] = {0};
 static char s_cache_pin[32] = {0};
 static char s_cache_status[64] = {0};
 static char s_cache_btn[32] = {0};
+static bool s_narrow = false;
 
 static void set_lbl(lv_obj_t *lbl, char *cache, size_t sz, const char *txt)
 {
@@ -66,7 +67,8 @@ static void update_ui(lv_timer_t *t)
         snprintf(buf, sizeof(buf), "Senha: %s", st.creds.password);
         set_lbl(s_lbl_pass, s_cache_pass, sizeof(s_cache_pass), buf);
 
-        snprintf(buf, sizeof(buf), "PIN: %s   (http://%s)",
+        snprintf(buf, sizeof(buf),
+                 s_narrow ? "PIN: %s\nhttp://%s" : "PIN: %s   (http://%s)",
                  st.creds.pin, st.creds.ip[0] != '\0' ? st.creds.ip : OTA_SOFTAP_IP);
         set_lbl(s_lbl_pin, s_cache_pin, sizeof(s_cache_pin), buf);
 
@@ -107,11 +109,22 @@ void wifi_log_screen_init(lv_obj_t *parent)
     }
     wifi_log_screen_deinit();
 
+    lv_display_t *disp = lv_display_get_default();
+    int32_t dw = (disp != NULL) ? lv_display_get_horizontal_resolution(disp) : 320;
+    int32_t dh = (disp != NULL) ? lv_display_get_vertical_resolution(disp) : 172;
+    if (dw <= 0) dw = 320;
+    if (dh <= 0) dh = 172;
+    int32_t body_h = dh - 30;
+    s_narrow = (dw < 240);
+    int32_t card_w = s_narrow ? (dw - 12) : 304;
+    int32_t card_h = s_narrow ? (body_h - 20) : 128;
+    int32_t lbl_w = card_w - 16;
+
     s_cache_ssid[0] = s_cache_pass[0] = s_cache_pin[0] = '\0';
     s_cache_status[0] = s_cache_btn[0] = '\0';
 
     lv_obj_t *card = lv_obj_create(parent);
-    lv_obj_set_size(card, 304, 128);
+    lv_obj_set_size(card, card_w, card_h);
     lv_obj_align(card, LV_ALIGN_CENTER, 0, 0);
     lv_obj_set_style_bg_color(card, lv_color_make(22, 22, 30), 0);
     lv_obj_set_style_border_color(card, lv_color_make(45, 47, 60), 0);
@@ -121,32 +134,44 @@ void wifi_log_screen_init(lv_obj_t *parent)
     lv_obj_set_scrollable(card, false);
     lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(card, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_row(card, 5, 0);
+    lv_obj_set_style_pad_row(card, s_narrow ? 10 : 5, 0);
 
     s_lbl_ssid = lv_label_create(card);
+    lv_obj_set_width(s_lbl_ssid, lbl_w);
+    lv_obj_set_style_text_align(s_lbl_ssid, LV_TEXT_ALIGN_CENTER, 0);
+    lv_label_set_long_mode(s_lbl_ssid, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_style_text_font(s_lbl_ssid, &lv_font_montserrat_12, 0);
     lv_obj_set_style_text_color(s_lbl_ssid, lv_color_make(240, 240, 240), 0);
 
     s_lbl_pass = lv_label_create(card);
+    lv_obj_set_width(s_lbl_pass, lbl_w);
+    lv_obj_set_style_text_align(s_lbl_pass, LV_TEXT_ALIGN_CENTER, 0);
+    lv_label_set_long_mode(s_lbl_pass, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_style_text_font(s_lbl_pass, &lv_font_montserrat_12, 0);
     lv_obj_set_style_text_color(s_lbl_pass, lv_color_make(180, 190, 220), 0);
 
     s_lbl_pin = lv_label_create(card);
+    lv_obj_set_width(s_lbl_pin, lbl_w);
+    lv_obj_set_style_text_align(s_lbl_pin, LV_TEXT_ALIGN_CENTER, 0);
+    lv_label_set_long_mode(s_lbl_pin, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_style_text_font(s_lbl_pin, &lv_font_montserrat_12, 0);
     lv_obj_set_style_text_color(s_lbl_pin, lv_color_make(0, 168, 89), 0);
 
     s_lbl_status = lv_label_create(card);
+    lv_obj_set_width(s_lbl_status, lbl_w);
+    lv_obj_set_style_text_align(s_lbl_status, LV_TEXT_ALIGN_CENTER, 0);
+    lv_label_set_long_mode(s_lbl_status, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_style_text_font(s_lbl_status, &lv_font_montserrat_10, 0);
     lv_obj_set_style_text_color(s_lbl_status, lv_color_make(255, 200, 0), 0);
 
     s_btn_action = lv_button_create(card);
-    lv_obj_set_size(s_btn_action, 190, 30);
+    lv_obj_set_size(s_btn_action, s_narrow ? (dw - 32) : 190, 30);
     lv_obj_set_style_bg_color(s_btn_action, lv_color_make(190, 30, 30), 0);
     lv_obj_set_style_radius(s_btn_action, 6, 0);
     lv_obj_add_event_cb(s_btn_action, action_btn_cb, LV_EVENT_CLICKED, NULL);
 
     s_lbl_btn = lv_label_create(s_btn_action);
-    lv_obj_set_style_text_font(s_lbl_btn, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_font(s_lbl_btn, s_narrow ? &lv_font_montserrat_10 : &lv_font_montserrat_12, 0);
     lv_obj_center(s_lbl_btn);
 
     if (!ota_service_is_log_active()) {

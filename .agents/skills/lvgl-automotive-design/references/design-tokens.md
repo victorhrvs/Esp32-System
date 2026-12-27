@@ -40,6 +40,16 @@
 - Dynamic Island: `72 × 24 px`, `Y = 2`, `LV_RADIUS_CIRCLE`, borda `1 px`
 - Barra TPS (tela de eficiência): `TPS_BAR_X = 248`, `TPS_BAR_Y = 34`, `14 × 110 px`, faixa `0..60%`
 
+### Medidas de Referência (`172×320` — Vertical)
+
+- Barra de título utilitária: `172 × 30 px`, botão `<` `32 × 22 px`, título alinhado em `X = 38`, largura `128 px` (`DOTS`)
+- Lista flexível: `164 × 262 px` (System Info) ou `164 × 262 px` (Settings/OBD2 sub-telas com status embaixo), fonte `montserrat_10`, `pad_hor = 6`, switch `34 × 18 px`
+- Card do Launcher (2×2): `74 × 112 px`, `badge 44 × 44 px`, `pad_column = 8`, `pad_row = 10` (até 4 cards/página)
+- `lv_msgbox` modal: largura `160 px`
+- OBD2 Dashboard (2×2): células `82 × 138 px` em `(2, 32)`, `(88, 32)`, `(2, 176)`, `(88, 176)`, barra `14 × 98 px`
+- OBD2 Eficiência: cabeçalho em 2 linhas (`Y = 4..40`), gráfico `172 × 182 px` (`Y = 44`), barra horizontal TPS `152 × 14 px` (`Y = 258`) com colchetes verdes superior/inferior
+- OBD2 Velocímetro: hero `montserrat_48` com `transform_scale = 384` (`1.5×`) + `"km/h"` e 4 círculos em linha (`cx = 21, 64, 107, 150`, anel `26 × 26`, ponto `16 × 16`, `Y = 242`)
+
 ## 3. Interpolação Linear RGB
 
 ```c

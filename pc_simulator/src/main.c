@@ -11,6 +11,7 @@
 #include "pc_mem_tracker.h"
 #include "pc_mocks.h"
 #include "shell_ui.h"
+#include "launcher_screen.h"
 #include "hid_input.h"
 #include "app_manager.h"
 #include "app_example.h"
@@ -136,10 +137,14 @@ static void trk_send_hook(uint8_t buttons, int8_t dx, int8_t dy, int8_t wheel)
 
 static void pc_cb_set_orientation(app_orientation_t orient)
 {
-    if (orient == APP_ORIENTATION_PORTRAIT_0 || orient == APP_ORIENTATION_PORTRAIT_180) {
-        (void)pc_display_set_logical_size(172, 320);
+    if (orient == APP_ORIENTATION_PORTRAIT_0) {
+        (void)pc_display_set_rotation_deg(0U);
+    } else if (orient == APP_ORIENTATION_PORTRAIT_180) {
+        (void)pc_display_set_rotation_deg(180U);
+    } else if (orient == APP_ORIENTATION_LANDSCAPE) {
+        (void)pc_display_set_rotation_deg(90U);
     } else {
-        (void)pc_display_set_logical_size(320, 172);
+        (void)pc_display_set_rotation_deg(pc_mocks_get_rotation());
     }
 }
 
@@ -725,6 +730,257 @@ static bool assert_snap_case(int w, int h, WPARAM edge, int expected)
     return true;
 }
 
+static int save_shot(const char *dir, const char *name)
+{
+    run_frames(4);
+    lv_refr_now(NULL);
+    run_frames(2);
+    char path[512];
+    snprintf(path, sizeof(path), "%s\\%s", dir, name);
+    if (!pc_display_save_bmp(path)) {
+        fprintf(stderr, "FAIL: could not save screenshot '%s'\n", path);
+        return 1;
+    }
+    printf("[SHOT] %s\n", path);
+    fflush(stdout);
+    return 0;
+}
+
+static int run_capture_portrait(const char *dir)
+{
+    CreateDirectoryA(dir, NULL);
+    pc_mocks_set_rotation(0U);
+    run_frames(4);
+    int lw = 0, lh = 0;
+    (void)pc_display_get_logical_size(&lw, &lh);
+    if (lw != 172 || lh != 320) {
+        fprintf(stderr, "FAIL: capture-portrait expected 172x320 got %dx%d\n", lw, lh);
+        return 1;
+    }
+
+    int rc = 0;
+    /* 1. Launcher */
+    shell_ui_handle_home_button();
+    rc |= save_shot(dir, "01_launcher.bmp");
+
+    /* 2. System Info (with green GPS icon) */
+    phone_sync_on_connection_changed(true);
+    phone_sync_on_gps_payload("-23.5505,-46.6333,72.5,5.0", lv_tick_get());
+    shell_ui_goto_col(shell_ui_get_total_cols() - 1);
+    run_frames(2);
+    system_info_screen_refresh_now();
+    rc |= save_shot(dir, "02_system_info.bmp");
+
+    /* 3. Settings */
+    shell_ui_push_subscreen(SHELL_SUBSCREEN_SETTINGS);
+    rc |= save_shot(dir, "03_settings.bmp");
+
+    /* 4. BLE Scan */
+    shell_ui_push_subscreen(SHELL_SUBSCREEN_BLE_SCAN);
+    rc |= save_shot(dir, "04_ble_scan.bmp");
+    shell_ui_pop_subscreen();
+
+    /* 5. OTA */
+    shell_ui_push_subscreen(SHELL_SUBSCREEN_OTA);
+    rc |= save_shot(dir, "05_ota.bmp");
+    shell_ui_pop_subscreen();
+
+    /* 6. Wi-Fi Logs */
+    shell_ui_push_subscreen(SHELL_SUBSCREEN_WIFI_LOGS);
+    rc |= save_shot(dir, "06_wifi_logs.bmp");
+    shell_ui_pop_subscreen();
+    ota_service_stop_log_session();
+
+    /* 7. Passkey Popup */
+    shell_ui_handle_home_button();
+    uint8_t dummy_mac[6] = {0xAA, 0xBB, 0xCC, 0xDD, 0xE1, 0x41};
+    shell_ui_show_passkey_popup(482910U, dummy_mac);
+    rc |= save_shot(dir, "07_passkey.bmp");
+    shell_ui_hide_passkey_popup();
+
+    /* 8-11. app_example */
+    if (!shell_ui_open_app("app_example")) return 1;
+    app_manager_tick(1000);
+    app_manager_tick(1000);
+    shell_ui_goto_col(0);
+    rc |= save_shot(dir, "08_exit_app.bmp");
+    shell_ui_goto_col(1);
+    rc |= save_shot(dir, "09_example_p1.bmp");
+    shell_ui_goto_col(2);
+    rc |= save_shot(dir, "10_example_p2.bmp");
+    shell_ui_push_subscreen(SHELL_SUBSCREEN_APP_SETTINGS);
+    rc |= save_shot(dir, "11_example_cfg.bmp");
+    shell_ui_handle_home_button();
+
+    /* 12-15. app_obd2 (sim mode with live data, trail & trip markers) */
+    if (!shell_ui_open_app("app_obd2")) return 1;
+    app_obd2_set_sim_mode(true);
+    phone_sync_on_connection_changed(true);
+    phone_sync_on_gps_payload("-23.5505,-46.6333,72.5,5.0", lv_tick_get());
+    for (int i = 0; i < 48; i++) {
+        app_manager_tick(250);
+    }
+    shell_ui_goto_col(1);
+    rc |= save_shot(dir, "12_obd_dash.bmp");
+    phone_sync_on_gps_payload("-23.5505,-46.6333,78.0,4.0", lv_tick_get());
+    shell_ui_goto_col(2);
+    rc |= save_shot(dir, "13_obd_efficiency.bmp");
+    phone_sync_on_gps_payload("-23.5505,-46.6333,104.0,4.0", lv_tick_get());
+    shell_ui_goto_col(3);
+    rc |= save_shot(dir, "14_obd_speed.bmp");
+    shell_ui_push_subscreen(SHELL_SUBSCREEN_APP_SETTINGS);
+    rc |= save_shot(dir, "15_obd_cfg.bmp");
+    app_obd2_set_sim_mode(false);
+    shell_ui_handle_home_button();
+    phone_sync_on_connection_changed(false);
+
+    /* 16-18. app_trackpad */
+    trackpad_storage_reset_for_test();
+    if (!shell_ui_open_app("app_trackpad")) return 1;
+    rc |= save_shot(dir, "16_trackpad_pad.bmp");
+    shell_ui_handle_home_button();
+
+    trackpad_config_t tcfg;
+    (void)trackpad_storage_load_config(&tcfg);
+    tcfg.pin_bars = true;
+    (void)trackpad_storage_save_config(&tcfg);
+    if (!shell_ui_open_app("app_trackpad")) return 1;
+    rc |= save_shot(dir, "17_trackpad_pinned.bmp");
+    shell_ui_push_subscreen(SHELL_SUBSCREEN_APP_SETTINGS);
+    rc |= save_shot(dir, "18_trackpad_cfg.bmp");
+    shell_ui_handle_home_button();
+    trackpad_storage_reset_for_test();
+
+    pc_mocks_set_rotation(90U);
+    run_frames(3);
+    if (rc == 0) {
+        printf("CAPTURE_PORTRAIT_OK\n");
+        fflush(stdout);
+    }
+    return rc;
+}
+
+static int run_portrait_e2e_test(lv_display_t *disp)
+{
+    int lw = 0, lh = 0;
+    pc_mocks_set_rotation(0U);
+    run_frames(4);
+    (void)pc_display_get_logical_size(&lw, &lh);
+    if (lw != 172 || lh != 320 || lv_display_get_rotation(disp) != LV_DISPLAY_ROTATION_0) {
+        fprintf(stderr, "FAIL: portrait 0 deg expected 172x320 rot0 got %dx%d rot=%d\n",
+                lw, lh, (int)lv_display_get_rotation(disp));
+        return 1;
+    }
+    if (launcher_screen_get_cards_per_page() != 4) {
+        fprintf(stderr, "FAIL: portrait launcher expected 4 cards/page got %d\n",
+                launcher_screen_get_cards_per_page());
+        return 1;
+    }
+
+    /* Swipe Launcher -> System Info -> Settings -> BLE Scan -> OTA -> Wi-Fi Logs */
+    shell_ui_handle_home_button();
+    run_frames(2);
+    shell_ui_navigate_swipe(SHELL_SWIPE_LEFT);
+    run_frames(3);
+    if (shell_ui_get_current_col() != shell_ui_get_total_cols() - 1) {
+        fprintf(stderr, "FAIL: portrait swipe to System Info failed (col=%d)\n", shell_ui_get_current_col());
+        return 1;
+    }
+    shell_ui_push_subscreen(SHELL_SUBSCREEN_SETTINGS);
+    run_frames(2);
+    shell_ui_push_subscreen(SHELL_SUBSCREEN_BLE_SCAN);
+    run_frames(2);
+    shell_ui_pop_subscreen();
+    shell_ui_push_subscreen(SHELL_SUBSCREEN_OTA);
+    run_frames(2);
+    shell_ui_pop_subscreen();
+    shell_ui_push_subscreen(SHELL_SUBSCREEN_WIFI_LOGS);
+    run_frames(2);
+    shell_ui_pop_subscreen();
+    ota_service_stop_log_session();
+    shell_ui_handle_home_button();
+    run_frames(2);
+
+    /* BLE mouse cursor clamp in portrait (171, 319) */
+    shell_ui_set_mouse_visible(true);
+    shell_ui_handle_mouse_report(500, 500, 0, 0);
+    int32_t mx = -1, my = -1;
+    shell_ui_get_mouse_pos(&mx, &my);
+    if (mx != 171 || my != 319) {
+        fprintf(stderr, "FAIL: portrait mouse clamp expected (171,319) got (%d,%d)\n", (int)mx, (int)my);
+        shell_ui_set_mouse_visible(false);
+        return 1;
+    }
+    shell_ui_set_mouse_visible(false);
+
+    /* app_example in portrait */
+    if (!shell_ui_open_app("app_example")) return 1;
+    run_frames(2);
+    shell_ui_goto_col(2);
+    run_frames(2);
+    shell_ui_push_subscreen(SHELL_SUBSCREEN_APP_SETTINGS);
+    run_frames(2);
+    shell_ui_handle_home_button();
+    run_frames(2);
+
+    /* app_obd2 in portrait */
+    if (!shell_ui_open_app("app_obd2")) return 1;
+    run_frames(2);
+    app_obd2_set_sim_mode(true);
+    shell_ui_goto_col(1); run_frames(2);
+    shell_ui_goto_col(2); run_frames(2);
+    shell_ui_goto_col(3); run_frames(2);
+    shell_ui_push_subscreen(SHELL_SUBSCREEN_APP_SETTINGS); run_frames(2);
+    app_obd2_set_sim_mode(false);
+    shell_ui_handle_home_button();
+    run_frames(3);
+
+    /* app_trackpad with SYSTEM (stays 172x320) -> LANDSCAPE override (320x172) -> exit restores 172x320 */
+    trackpad_storage_reset_for_test();
+    if (!shell_ui_open_app("app_trackpad")) return 1;
+    run_frames(3);
+    (void)pc_display_get_logical_size(&lw, &lh);
+    if (lw != 172 || lh != 320) {
+        fprintf(stderr, "FAIL: app_trackpad SYSTEM under portrait must stay 172x320 got %dx%d\n", lw, lh);
+        return 1;
+    }
+    shell_ui_push_subscreen(SHELL_SUBSCREEN_APP_SETTINGS);
+    run_frames(2);
+    /* Cycle: SYSTEM -> PORTRAIT_0 -> PORTRAIT_180 -> LANDSCAPE */
+    send_hid_key(HID_ACTION_DOWN);
+    send_hid_key(HID_ACTION_DOWN);
+    send_hid_key(HID_ACTION_ENTER); run_frames(3); /* PORTRAIT_0 */
+    send_hid_key(HID_ACTION_DOWN);
+    send_hid_key(HID_ACTION_DOWN);
+    send_hid_key(HID_ACTION_ENTER); run_frames(3); /* PORTRAIT_180 */
+    send_hid_key(HID_ACTION_DOWN);
+    send_hid_key(HID_ACTION_DOWN);
+    send_hid_key(HID_ACTION_ENTER); run_frames(3); /* LANDSCAPE */
+    (void)pc_display_get_logical_size(&lw, &lh);
+    if (lw != 320 || lh != 172) {
+        fprintf(stderr, "FAIL: app_trackpad LANDSCAPE override expected 320x172 got %dx%d\n", lw, lh);
+        return 1;
+    }
+    shell_ui_handle_home_button();
+    run_frames(4);
+    (void)pc_display_get_logical_size(&lw, &lh);
+    if (lw != 172 || lh != 320) {
+        fprintf(stderr, "FAIL: exiting app_trackpad must restore system portrait 172x320 got %dx%d\n", lw, lh);
+        return 1;
+    }
+    trackpad_storage_reset_for_test();
+
+    /* Restore landscape 90 deg */
+    pc_mocks_set_rotation(90U);
+    run_frames(4);
+    (void)pc_display_get_logical_size(&lw, &lh);
+    if (lw != 320 || lh != 172) {
+        fprintf(stderr, "FAIL: restoring 90 deg expected 320x172 got %dx%d\n", lw, lh);
+        return 1;
+    }
+    return 0;
+}
+
 static int run_smoke_test(lv_display_t *disp, int initial_zoom)
 {
     /* 0. Pixel-perfect window sizing & integer snap boundaries */
@@ -801,17 +1057,38 @@ static int run_smoke_test(lv_display_t *disp, int initial_zoom)
         return 1;
     }
 
-    /* Rotation toggle (180 deg and back to 0 deg) */
-    (void)pc_mocks_toggle_rotation();
-    run_frames(2);
-    if (lv_display_get_rotation(disp) != LV_DISPLAY_ROTATION_180) {
-        fprintf(stderr, "FAIL: rotation toggle should set LV_DISPLAY_ROTATION_180\n");
+    /* 4-way rotation toggle cycle: 90 -> 180 -> 270 -> 0 -> 90 */
+    int lw = 0, lh = 0;
+    uint16_t r = pc_mocks_toggle_rotation();
+    run_frames(3);
+    (void)pc_display_get_logical_size(&lw, &lh);
+    if (r != 180U || lw != 172 || lh != 320 || lv_display_get_rotation(disp) != LV_DISPLAY_ROTATION_180) {
+        fprintf(stderr, "FAIL: rot 180 expected 172x320 rot180 got %u %dx%d rot=%d\n",
+                (unsigned)r, lw, lh, (int)lv_display_get_rotation(disp));
         return 1;
     }
-    (void)pc_mocks_toggle_rotation();
-    run_frames(2);
-    if (lv_display_get_rotation(disp) != LV_DISPLAY_ROTATION_0) {
-        fprintf(stderr, "FAIL: second rotation toggle should restore LV_DISPLAY_ROTATION_0\n");
+    r = pc_mocks_toggle_rotation();
+    run_frames(3);
+    (void)pc_display_get_logical_size(&lw, &lh);
+    if (r != 270U || lw != 320 || lh != 172 || lv_display_get_rotation(disp) != LV_DISPLAY_ROTATION_180) {
+        fprintf(stderr, "FAIL: rot 270 expected 320x172 rot180 got %u %dx%d rot=%d\n",
+                (unsigned)r, lw, lh, (int)lv_display_get_rotation(disp));
+        return 1;
+    }
+    r = pc_mocks_toggle_rotation();
+    run_frames(3);
+    (void)pc_display_get_logical_size(&lw, &lh);
+    if (r != 0U || lw != 172 || lh != 320 || lv_display_get_rotation(disp) != LV_DISPLAY_ROTATION_0) {
+        fprintf(stderr, "FAIL: rot 0 expected 172x320 rot0 got %u %dx%d rot=%d\n",
+                (unsigned)r, lw, lh, (int)lv_display_get_rotation(disp));
+        return 1;
+    }
+    r = pc_mocks_toggle_rotation();
+    run_frames(3);
+    (void)pc_display_get_logical_size(&lw, &lh);
+    if (r != 90U || lw != 320 || lh != 172 || lv_display_get_rotation(disp) != LV_DISPLAY_ROTATION_0) {
+        fprintf(stderr, "FAIL: rot 90 expected 320x172 rot0 got %u %dx%d rot=%d\n",
+                (unsigned)r, lw, lh, (int)lv_display_get_rotation(disp));
         return 1;
     }
     /* Memory tracker unit & boundary checks (<=16KB internal, >16KB PSRAM, realloc migration, soft limit) */
@@ -1293,6 +1570,10 @@ static int run_smoke_test(lv_display_t *disp, int initial_zoom)
         return 1;
     }
 
+    if (run_portrait_e2e_test(disp) != 0) {
+        return 1;
+    }
+
     pc_mem_stats_t mem_after;
     pc_mem_get_stats(&mem_after, false, false);
     if (mem_after.internal_used_bytes != mem_base.internal_used_bytes ||
@@ -1349,10 +1630,13 @@ int main(int argc, char **argv)
 {
     int zoom = 3;
     bool smoke_test = false;
+    const char *capture_dir = NULL;
 
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--smoke-test") == 0) {
             smoke_test = true;
+        } else if (strncmp(argv[i], "--capture-portrait=", 19) == 0) {
+            capture_dir = argv[i] + 19;
         } else if (strncmp(argv[i], "--zoom=", 7) == 0) {
             int parsed = atoi(argv[i] + 7);
             if (parsed >= 1 && parsed <= 6) {
@@ -1386,6 +1670,12 @@ int main(int argc, char **argv)
     (void)app_manager_register(app_trackpad_get_desc());
     shell_ui_refresh_launcher();
     pc_mocks_init(disp);
+
+    if (capture_dir != NULL) {
+        int rc = run_capture_portrait(capture_dir);
+        pc_display_deinit();
+        return rc;
+    }
 
     if (smoke_test) {
         int rc = run_smoke_test(disp, zoom);

@@ -171,10 +171,15 @@ void obd_dash_screen_create(lv_obj_t *parent, obd_nav_cb_t on_goto_page, obd_act
         s_styles_inited = true;
     }
 
+    lv_display_t *disp = lv_display_get_default();
+    int32_t dw = (disp != NULL) ? lv_display_get_horizontal_resolution(disp) : 320;
+    if (dw <= 0) dw = 320;
+    bool narrow = (dw < 240);
+
     /* Dynamic Island de velocidade no topo (item HID 0) */
     s_speed_pill = lv_button_create(parent);
-    lv_obj_set_size(s_speed_pill, 72, 24);
-    lv_obj_align(s_speed_pill, LV_ALIGN_TOP_MID, 0, 2);
+    lv_obj_set_size(s_speed_pill, narrow ? 84 : 72, 24);
+    lv_obj_align(s_speed_pill, LV_ALIGN_TOP_MID, 0, narrow ? 4 : 2);
     lv_obj_set_style_radius(s_speed_pill, LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_bg_color(s_speed_pill, lv_color_make(0, 0, 0), 0);
     lv_obj_set_style_bg_opa(s_speed_pill, LV_OPA_COVER, 0);
@@ -198,15 +203,30 @@ void obd_dash_screen_create(lv_obj_t *parent, obd_nav_cb_t on_goto_page, obd_act
         "Arrefecimento",
         "Ar Admissao",
     };
+    static const char *k_names_narrow[4] = {
+        "Consumo",
+        "Voltagem",
+        "Arrefec.",
+        "Admissao",
+    };
+    static const int32_t k_ncol_x[4] = { 2, 88, 2, 88 };
+    static const int32_t k_ncol_y[4] = { 32, 32, 176, 176 };
+
+    int32_t cell_w = narrow ? 82 : 76;
+    int32_t cell_h = narrow ? 138 : 140;
+    int32_t bar_x = narrow ? 34 : 31;
+    int32_t bar_y = narrow ? 15 : 14;
+    int32_t bar_h = narrow ? 98 : 108;
 
     for (int i = 0; i < 4; i++) {
-        int col_center_x = 40 + (i * 80);
+        int32_t cx_pos = narrow ? k_ncol_x[i] : (40 + (i * 80) - 38);
+        int32_t cy_pos = narrow ? k_ncol_y[i] : 28;
         dash_col_t *c = &s_cols[i];
 
         /* Wrapper transparente clicavel para touch + foco HID (itens 1..4) */
         c->hit_btn = lv_button_create(parent);
-        lv_obj_set_size(c->hit_btn, 76, 140);
-        lv_obj_set_pos(c->hit_btn, col_center_x - 38, 28);
+        lv_obj_set_size(c->hit_btn, cell_w, cell_h);
+        lv_obj_set_pos(c->hit_btn, cx_pos, cy_pos);
         lv_obj_set_style_bg_opa(c->hit_btn, LV_OPA_TRANSP, 0);
         lv_obj_set_style_border_width(c->hit_btn, 0, 0);
         lv_obj_set_style_shadow_width(c->hit_btn, 0, 0);
@@ -215,10 +235,10 @@ void obd_dash_screen_create(lv_obj_t *parent, obd_nav_cb_t on_goto_page, obd_act
         lv_obj_set_scrollable(c->hit_btn, false);
         lv_obj_add_event_cb(c->hit_btn, col_click_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
 
-        /* Barra vertical 14x110 px */
+        /* Barra vertical 14px */
         c->bar = lv_bar_create(c->hit_btn);
-        lv_obj_set_size(c->bar, 14, 108);
-        lv_obj_set_pos(c->bar, 31, 14);
+        lv_obj_set_size(c->bar, 14, bar_h);
+        lv_obj_set_pos(c->bar, bar_x, bar_y);
         lv_bar_set_range(c->bar, 0, 100);
         lv_bar_set_value(c->bar, 0, LV_ANIM_OFF);
         lv_obj_add_style(c->bar, &s_bar_bg_style, LV_PART_MAIN);
@@ -238,16 +258,16 @@ void obd_dash_screen_create(lv_obj_t *parent, obd_nav_cb_t on_goto_page, obd_act
             lv_obj_set_style_border_width(tick, 0, 0);
             lv_obj_set_style_radius(tick, 0, 0);
             lv_obj_set_style_pad_all(tick, 0, 0);
-            int ty = 14 + ((108 - 2) * (10 - t)) / 10;
-            lv_obj_set_pos(tick, 31 + 14 + 4, ty);
+            int ty = bar_y + ((bar_h - 2) * (10 - t)) / 10;
+            lv_obj_set_pos(tick, bar_x + 14 + 4, ty);
         }
 
         /* Label vertical rotacionado */
         c->lbl_name = lv_label_create(c->hit_btn);
-        lv_label_set_text(c->lbl_name, k_names[i]);
+        lv_label_set_text(c->lbl_name, narrow ? k_names_narrow[i] : k_names[i]);
         lv_obj_set_style_text_font(c->lbl_name, &lv_font_montserrat_10, 0);
         lv_obj_set_style_text_color(c->lbl_name, lv_color_make(89, 89, 89), 0);
-        lv_obj_set_pos(c->lbl_name, 16, 118);
+        lv_obj_set_pos(c->lbl_name, narrow ? 18 : 16, narrow ? 110 : 118);
         lv_obj_set_style_transform_pivot_x(c->lbl_name, 0, 0);
         lv_obj_set_style_transform_pivot_y(c->lbl_name, 0, 0);
         lv_obj_set_style_transform_angle(c->lbl_name, 2700, 0);
@@ -255,7 +275,7 @@ void obd_dash_screen_create(lv_obj_t *parent, obd_nav_cb_t on_goto_page, obd_act
         /* Aviso vermelho no topo */
         c->lbl_warn = lv_label_create(c->hit_btn);
         lv_label_set_text(c->lbl_warn, "");
-        lv_obj_set_width(c->lbl_warn, 74);
+        lv_obj_set_width(c->lbl_warn, cell_w - 2);
         lv_obj_set_style_text_align(c->lbl_warn, LV_TEXT_ALIGN_CENTER, 0);
         lv_obj_set_style_text_font(c->lbl_warn, &lv_font_montserrat_10, 0);
         lv_obj_set_style_text_color(c->lbl_warn, lv_color_make(255, 50, 50), 0);
@@ -264,7 +284,7 @@ void obd_dash_screen_create(lv_obj_t *parent, obd_nav_cb_t on_goto_page, obd_act
         /* Valor abaixo da barra */
         c->lbl_val = lv_label_create(c->hit_btn);
         lv_label_set_text(c->lbl_val, "--");
-        lv_obj_set_width(c->lbl_val, 74);
+        lv_obj_set_width(c->lbl_val, cell_w - 2);
         lv_obj_set_style_text_align(c->lbl_val, LV_TEXT_ALIGN_CENTER, 0);
         lv_obj_set_style_text_font(c->lbl_val, &lv_font_montserrat_12, 0);
         lv_obj_set_style_text_color(c->lbl_val, lv_color_make(220, 220, 220), 0);

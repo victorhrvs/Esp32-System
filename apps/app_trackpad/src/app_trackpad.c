@@ -36,9 +36,15 @@ static bool trackpad_on_start(const app_runtime_api_t *api)
     (void)trackpad_storage_load_config(&s_ctx->cfg);
     (void)trackpad_storage_get_ble_addr(s_ctx->ble_addr);
 
+    lv_display_t *disp = lv_display_get_default();
+    int32_t init_w = (disp != NULL) ? lv_display_get_horizontal_resolution(disp) : 320;
+    int32_t init_h = (disp != NULL) ? lv_display_get_vertical_resolution(disp) : 172;
+    if (init_w <= 0) init_w = 320;
+    if (init_h <= 0) init_h = 172;
+
     trackpad_engine_cfg_t ecfg = {
-        .disp_w = 320,
-        .disp_h = 172,
+        .disp_w = init_w,
+        .disp_h = init_h,
         .pin_bars = s_ctx->cfg.pin_bars,
         .cursor_sens_x10 = s_ctx->cfg.cursor_sens_x10,
         .natural_scroll = s_ctx->cfg.natural_scroll,

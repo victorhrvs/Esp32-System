@@ -20,7 +20,7 @@ typedef struct {
 
 bool system_config_is_valid_rotation(uint16_t rotation)
 {
-    return (rotation == 90U || rotation == 270U);
+    return (rotation == 0U || rotation == 90U || rotation == 180U || rotation == 270U);
 }
 
 uint8_t system_config_clamp_brightness(int brightness)

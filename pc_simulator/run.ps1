@@ -1,7 +1,8 @@
 param(
     [int]$Zoom = 1,
     [switch]$SmokeTest,
-    [switch]$Rebuild
+    [switch]$Rebuild,
+    [string]$CapturePortrait = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -51,6 +52,9 @@ if ($LASTEXITCODE -ne 0) {
 $argsList = @("--zoom=$Zoom")
 if ($SmokeTest) {
     $argsList += "--smoke-test"
+}
+if ($CapturePortrait -ne "") {
+    $argsList += "--capture-portrait=$CapturePortrait"
 }
 
 & $exePath @argsList

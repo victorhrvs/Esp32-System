@@ -98,6 +98,9 @@ app_orientation_t trackpad_storage_sanitize_orientation(int orient)
     if (orient == (int)APP_ORIENTATION_PORTRAIT_180) {
         return APP_ORIENTATION_PORTRAIT_180;
     }
+    if (orient == (int)APP_ORIENTATION_LANDSCAPE) {
+        return APP_ORIENTATION_LANDSCAPE;
+    }
     return APP_ORIENTATION_SYSTEM;
 }
 

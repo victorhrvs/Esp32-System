@@ -9,7 +9,8 @@ static const char *orient_label(app_orientation_t o)
     switch (o) {
         case APP_ORIENTATION_PORTRAIT_0:   return "Vert 0";
         case APP_ORIENTATION_PORTRAIT_180: return "Vert 180";
-        default:                           return "Horiz";
+        case APP_ORIENTATION_LANDSCAPE:    return "Horiz";
+        default:                           return "Sistema";
     }
 }
 
@@ -60,6 +61,8 @@ static void on_orient_click(lv_event_t *e)
         next = APP_ORIENTATION_PORTRAIT_0;
     } else if (ctx->cfg.orientation == APP_ORIENTATION_PORTRAIT_0) {
         next = APP_ORIENTATION_PORTRAIT_180;
+    } else if (ctx->cfg.orientation == APP_ORIENTATION_PORTRAIT_180) {
+        next = APP_ORIENTATION_LANDSCAPE;
     } else {
         next = APP_ORIENTATION_SYSTEM;
     }

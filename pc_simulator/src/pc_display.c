@@ -1,6 +1,7 @@
 #include "pc_display.h"
 
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 #include <windowsx.h>
 
@@ -513,6 +514,109 @@ bool pc_display_get_logical_size(int *out_w, int *out_h)
     if (out_h != NULL) {
         *out_h = s_cur_ver_res;
     }
+    return true;
+}
+
+bool pc_display_set_rotation_deg(uint16_t deg)
+{
+    if (deg != 0U && deg != 90U && deg != 180U && deg != 270U) {
+        return false;
+    }
+    int hor = (deg == 0U || deg == 180U) ? PC_DISPLAY_VER_RES : PC_DISPLAY_HOR_RES;
+    int ver = (deg == 0U || deg == 180U) ? PC_DISPLAY_HOR_RES : PC_DISPLAY_VER_RES;
+    lv_display_rotation_t lv_rot = (deg == 180U || deg == 270U)
+                                       ? LV_DISPLAY_ROTATION_180
+                                       : LV_DISPLAY_ROTATION_0;
+
+    if (s_disp != NULL) {
+        lv_display_set_rotation(s_disp, LV_DISPLAY_ROTATION_0);
+    }
+    if (!pc_display_set_logical_size(hor, ver)) {
+        return false;
+    }
+    if (s_disp != NULL) {
+        lv_display_set_rotation(s_disp, lv_rot);
+        lv_obj_t *scr = lv_screen_active();
+        if (scr != NULL) {
+            lv_obj_invalidate(scr);
+        }
+    }
+    if (s_hwnd != NULL && IsWindow(s_hwnd)) {
+        wchar_t title[64];
+        swprintf(title, 64, L"ESP32-S3 Modular System (%dx%d - %u deg)", hor, ver, (unsigned)deg);
+        SetWindowTextW(s_hwnd, title);
+    }
+    return true;
+}
+
+bool pc_display_save_bmp(const char *filepath)
+{
+    if (filepath == NULL || s_cur_hor_res <= 0 || s_cur_ver_res <= 0) {
+        return false;
+    }
+    FILE *fp = fopen(filepath, "wb");
+    if (fp == NULL) {
+        return false;
+    }
+
+    int w = s_cur_hor_res;
+    int h = s_cur_ver_res;
+    int row_bytes = w * 3;
+    int pad_bytes = (4 - (row_bytes % 4)) % 4;
+    int stride = row_bytes + pad_bytes;
+    uint32_t img_size = (uint32_t)(stride * h);
+    uint32_t file_size = 54U + img_size;
+
+    uint8_t header[54];
+    memset(header, 0, sizeof(header));
+    header[0] = 'B';
+    header[1] = 'M';
+    header[2] = (uint8_t)(file_size & 0xFFU);
+    header[3] = (uint8_t)((file_size >> 8) & 0xFFU);
+    header[4] = (uint8_t)((file_size >> 16) & 0xFFU);
+    header[5] = (uint8_t)((file_size >> 24) & 0xFFU);
+    header[10] = 54;
+    header[14] = 40;
+    header[18] = (uint8_t)(w & 0xFF);
+    header[19] = (uint8_t)((w >> 8) & 0xFF);
+    header[20] = (uint8_t)((w >> 16) & 0xFF);
+    header[21] = (uint8_t)((w >> 24) & 0xFF);
+    header[22] = (uint8_t)(h & 0xFF);
+    header[23] = (uint8_t)((h >> 8) & 0xFF);
+    header[24] = (uint8_t)((h >> 16) & 0xFF);
+    header[25] = (uint8_t)((h >> 24) & 0xFF);
+    header[26] = 1;
+    header[28] = 24;
+    header[34] = (uint8_t)(img_size & 0xFFU);
+    header[35] = (uint8_t)((img_size >> 8) & 0xFFU);
+    header[36] = (uint8_t)((img_size >> 16) & 0xFFU);
+    header[37] = (uint8_t)((img_size >> 24) & 0xFFU);
+
+    if (fwrite(header, 1, sizeof(header), fp) != sizeof(header)) {
+        fclose(fp);
+        return false;
+    }
+
+    uint8_t row[PC_DISPLAY_HOR_RES * 3 + 4];
+    for (int y = h - 1; y >= 0; y--) {
+        memset(row, 0, (size_t)stride);
+        const uint16_t *src = &s_present_buf[y * w];
+        for (int x = 0; x < w; x++) {
+            uint16_t px = src[x];
+            uint8_t r5 = (uint8_t)((px >> 11) & 0x1FU);
+            uint8_t g6 = (uint8_t)((px >> 5) & 0x3FU);
+            uint8_t b5 = (uint8_t)(px & 0x1FU);
+            row[x * 3 + 0] = (uint8_t)((b5 << 3) | (b5 >> 2));
+            row[x * 3 + 1] = (uint8_t)((g6 << 2) | (g6 >> 4));
+            row[x * 3 + 2] = (uint8_t)((r5 << 3) | (r5 >> 2));
+        }
+        if (fwrite(row, 1, (size_t)stride, fp) != (size_t)stride) {
+            fclose(fp);
+            return false;
+        }
+    }
+
+    fclose(fp);
     return true;
 }
 

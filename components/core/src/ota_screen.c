@@ -33,6 +33,7 @@ static char s_cache_pin[32] = {0};
 static char s_cache_timer[48] = {0};
 static char s_cache_status[80] = {0};
 static char s_cache_prog[48] = {0};
+static bool s_narrow = false;
 
 static void set_lbl(lv_obj_t *lbl, char *cache, size_t sz, const char *txt)
 {
@@ -91,7 +92,8 @@ static void update_ui(lv_timer_t *t)
         set_lbl(s_lbl_pin, s_cache_pin, sizeof(s_cache_pin), buf);
 
         uint32_t sec = st.remaining_ms / 1000U;
-        snprintf(buf, sizeof(buf), "http://%s   |   Expira em %02u:%02u",
+        snprintf(buf, sizeof(buf),
+                 s_narrow ? "http://%s\nExpira em %02u:%02u" : "http://%s   |   Expira em %02u:%02u",
                  st.creds.ip[0] != '\0' ? st.creds.ip : OTA_SOFTAP_IP,
                  (unsigned)(sec / 60U), (unsigned)(sec % 60U));
         set_lbl(s_lbl_timer, s_cache_timer, sizeof(s_cache_timer), buf);
@@ -148,12 +150,23 @@ void ota_screen_init(lv_obj_t *parent)
     }
     ota_screen_deinit();
 
+    lv_display_t *disp = lv_display_get_default();
+    int32_t dw = (disp != NULL) ? lv_display_get_horizontal_resolution(disp) : 320;
+    int32_t dh = (disp != NULL) ? lv_display_get_vertical_resolution(disp) : 172;
+    if (dw <= 0) dw = 320;
+    if (dh <= 0) dh = 172;
+    int32_t body_h = dh - 30;
+    s_narrow = (dw < 240);
+    int32_t card_w = s_narrow ? (dw - 12) : 304;
+    int32_t card_h = s_narrow ? (body_h - 20) : 128;
+    int32_t lbl_w = card_w - 16;
+
     s_cache_ssid[0] = s_cache_pass[0] = s_cache_pin[0] = '\0';
     s_cache_timer[0] = s_cache_status[0] = s_cache_prog[0] = '\0';
 
     /* Card READY (credenciais SoftAP + PIN) */
     s_card_ready = lv_obj_create(parent);
-    lv_obj_set_size(s_card_ready, 304, 128);
+    lv_obj_set_size(s_card_ready, card_w, card_h);
     lv_obj_align(s_card_ready, LV_ALIGN_CENTER, 0, 0);
     lv_obj_set_style_bg_color(s_card_ready, lv_color_make(22, 22, 30), 0);
     lv_obj_set_style_border_color(s_card_ready, lv_color_make(45, 47, 60), 0);
@@ -163,32 +176,48 @@ void ota_screen_init(lv_obj_t *parent)
     lv_obj_set_scrollable(s_card_ready, false);
     lv_obj_set_flex_flow(s_card_ready, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(s_card_ready, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_row(s_card_ready, 5, 0);
+    lv_obj_set_style_pad_row(s_card_ready, s_narrow ? 10 : 5, 0);
 
     s_lbl_ssid = lv_label_create(s_card_ready);
+    lv_obj_set_width(s_lbl_ssid, lbl_w);
+    lv_obj_set_style_text_align(s_lbl_ssid, LV_TEXT_ALIGN_CENTER, 0);
+    lv_label_set_long_mode(s_lbl_ssid, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_style_text_font(s_lbl_ssid, &lv_font_montserrat_12, 0);
     lv_obj_set_style_text_color(s_lbl_ssid, lv_color_make(240, 240, 240), 0);
 
     s_lbl_pass = lv_label_create(s_card_ready);
+    lv_obj_set_width(s_lbl_pass, lbl_w);
+    lv_obj_set_style_text_align(s_lbl_pass, LV_TEXT_ALIGN_CENTER, 0);
+    lv_label_set_long_mode(s_lbl_pass, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_style_text_font(s_lbl_pass, &lv_font_montserrat_12, 0);
     lv_obj_set_style_text_color(s_lbl_pass, lv_color_make(180, 190, 220), 0);
 
     s_lbl_pin = lv_label_create(s_card_ready);
+    lv_obj_set_width(s_lbl_pin, lbl_w);
+    lv_obj_set_style_text_align(s_lbl_pin, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_text_font(s_lbl_pin, &lv_font_montserrat_16, 0);
     lv_obj_set_style_text_color(s_lbl_pin, lv_color_make(0, 168, 89), 0);
 
     s_lbl_url = lv_label_create(s_card_ready);
-    lv_label_set_text(s_lbl_url, "Abra o navegador ou use .\\tools\\ota.ps1");
+    lv_label_set_text(s_lbl_url,
+                      s_narrow ? "Abra o navegador ou use\n.\\tools\\ota.ps1"
+                               : "Abra o navegador ou use .\\tools\\ota.ps1");
+    lv_obj_set_width(s_lbl_url, lbl_w);
+    lv_obj_set_style_text_align(s_lbl_url, LV_TEXT_ALIGN_CENTER, 0);
+    lv_label_set_long_mode(s_lbl_url, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_style_text_font(s_lbl_url, &lv_font_montserrat_10, 0);
     lv_obj_set_style_text_color(s_lbl_url, lv_color_make(150, 160, 185), 0);
 
     s_lbl_timer = lv_label_create(s_card_ready);
+    lv_obj_set_width(s_lbl_timer, lbl_w);
+    lv_obj_set_style_text_align(s_lbl_timer, LV_TEXT_ALIGN_CENTER, 0);
+    lv_label_set_long_mode(s_lbl_timer, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_style_text_font(s_lbl_timer, &lv_font_montserrat_10, 0);
     lv_obj_set_style_text_color(s_lbl_timer, lv_color_make(255, 200, 0), 0);
 
     /* Card STATUS (uploading / success / error / locked / expired) */
     s_card_status = lv_obj_create(parent);
-    lv_obj_set_size(s_card_status, 304, 128);
+    lv_obj_set_size(s_card_status, card_w, card_h);
     lv_obj_align(s_card_status, LV_ALIGN_CENTER, 0, 0);
     lv_obj_set_style_bg_color(s_card_status, lv_color_make(22, 22, 30), 0);
     lv_obj_set_style_border_color(s_card_status, lv_color_make(45, 47, 60), 0);
@@ -202,12 +231,13 @@ void ota_screen_init(lv_obj_t *parent)
     lv_obj_set_hidden(s_card_status, true);
 
     s_lbl_status = lv_label_create(s_card_status);
-    lv_obj_set_style_text_font(s_lbl_status, &lv_font_montserrat_14, 0);
-    lv_obj_set_width(s_lbl_status, 276);
+    lv_obj_set_style_text_font(s_lbl_status, s_narrow ? &lv_font_montserrat_12 : &lv_font_montserrat_14, 0);
+    lv_obj_set_width(s_lbl_status, s_narrow ? (card_w - 20) : 276);
+    lv_label_set_long_mode(s_lbl_status, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_style_text_align(s_lbl_status, LV_TEXT_ALIGN_CENTER, 0);
 
     s_bar = lv_bar_create(s_card_status);
-    lv_obj_set_size(s_bar, 250, 14);
+    lv_obj_set_size(s_bar, s_narrow ? (dw - 36) : 250, 14);
     lv_bar_set_range(s_bar, 0, 100);
     lv_bar_set_value(s_bar, 0, LV_ANIM_OFF);
     lv_obj_set_style_bg_color(s_bar, lv_color_make(35, 35, 48), LV_PART_MAIN);
@@ -218,7 +248,7 @@ void ota_screen_init(lv_obj_t *parent)
     lv_obj_set_style_text_color(s_lbl_prog, lv_color_make(180, 190, 220), 0);
 
     s_btn_restart = lv_button_create(s_card_status);
-    lv_obj_set_size(s_btn_restart, 170, 32);
+    lv_obj_set_size(s_btn_restart, s_narrow ? (dw - 32) : 170, 32);
     lv_obj_set_style_bg_color(s_btn_restart, lv_color_make(0, 86, 165), 0);
     lv_obj_set_style_radius(s_btn_restart, 6, 0);
     lv_obj_add_event_cb(s_btn_restart, restart_btn_cb, LV_EVENT_CLICKED, NULL);

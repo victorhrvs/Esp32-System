@@ -17,7 +17,8 @@ extern "C" {
 typedef enum {
     APP_ORIENTATION_SYSTEM       = 0,
     APP_ORIENTATION_PORTRAIT_0   = 1,
-    APP_ORIENTATION_PORTRAIT_180 = 2
+    APP_ORIENTATION_PORTRAIT_180 = 2,
+    APP_ORIENTATION_LANDSCAPE    = 3
 } app_orientation_t;
 
 typedef struct {

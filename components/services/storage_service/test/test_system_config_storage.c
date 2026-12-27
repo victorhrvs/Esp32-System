@@ -1,13 +1,16 @@
 #include "unity.h"
 #include "system_config_storage.h"
 
-TEST_CASE("system_config valida rotacao apenas 90 ou 270", "[storage_service]")
+TEST_CASE("system_config valida rotacao 0, 90, 180 ou 270", "[storage_service]")
 {
+    TEST_ASSERT_TRUE(system_config_is_valid_rotation(0));
     TEST_ASSERT_TRUE(system_config_is_valid_rotation(90));
+    TEST_ASSERT_TRUE(system_config_is_valid_rotation(180));
     TEST_ASSERT_TRUE(system_config_is_valid_rotation(270));
-    TEST_ASSERT_FALSE(system_config_is_valid_rotation(0));
-    TEST_ASSERT_FALSE(system_config_is_valid_rotation(180));
-    TEST_ASSERT_FALSE(system_config_save_rotation(180));
+    TEST_ASSERT_FALSE(system_config_is_valid_rotation(45));
+    TEST_ASSERT_FALSE(system_config_is_valid_rotation(135));
+    TEST_ASSERT_FALSE(system_config_is_valid_rotation(360));
+    TEST_ASSERT_FALSE(system_config_save_rotation(45));
 }
 
 TEST_CASE("system_config faz clamp de brilho entre 1 e 100", "[storage_service]")
@@ -20,6 +23,10 @@ TEST_CASE("system_config faz clamp de brilho entre 1 e 100", "[storage_service]"
 
 TEST_CASE("system_config persiste rotacao e brilho", "[storage_service]")
 {
+    TEST_ASSERT_TRUE(system_config_save_rotation(0));
+    TEST_ASSERT_EQUAL_UINT16(0, system_config_load_rotation(90));
+    TEST_ASSERT_TRUE(system_config_save_rotation(180));
+    TEST_ASSERT_EQUAL_UINT16(180, system_config_load_rotation(90));
     TEST_ASSERT_TRUE(system_config_save_rotation(270));
     TEST_ASSERT_EQUAL_UINT16(270, system_config_load_rotation(90));
     TEST_ASSERT_TRUE(system_config_save_rotation(90));

@@ -146,37 +146,42 @@ static void ex_create_page(uint8_t page_index, lv_obj_t *parent)
         return;
     }
 
+    lv_display_t *disp = lv_display_get_default();
+    int32_t dw = (disp != NULL) ? lv_display_get_horizontal_resolution(disp) : 320;
+    if (dw <= 0) dw = 320;
+    bool narrow = (dw < 240);
+
     if (page_index == 0) {
         lv_obj_t *badge = lv_label_create(parent);
         lv_label_set_text(badge, "EXEMPLO  |  PAG 1/2");
         lv_obj_set_style_text_font(badge, &lv_font_montserrat_10, 0);
         lv_obj_set_style_text_color(badge, lv_color_make(120, 140, 160), 0);
-        lv_obj_align(badge, LV_ALIGN_TOP_MID, 0, 8);
+        lv_obj_align(badge, LV_ALIGN_TOP_MID, 0, narrow ? 14 : 8);
 
         s_ctx->lbl_counter = lv_label_create(parent);
         lv_label_set_text_fmt(s_ctx->lbl_counter, "%lu", (unsigned long)s_ctx->counter);
         lv_obj_set_style_text_font(s_ctx->lbl_counter, &lv_font_montserrat_48, 0);
         lv_obj_set_style_text_color(s_ctx->lbl_counter, lv_color_make(0, 198, 110), 0);
-        lv_obj_align(s_ctx->lbl_counter, LV_ALIGN_CENTER, 0, -6);
+        lv_obj_align(s_ctx->lbl_counter, LV_ALIGN_CENTER, 0, narrow ? -26 : -6);
 
         s_ctx->lbl_step = lv_label_create(parent);
         lv_obj_set_style_text_font(s_ctx->lbl_step, &lv_font_montserrat_12, 0);
         lv_obj_set_style_text_color(s_ctx->lbl_step, lv_color_make(180, 190, 210), 0);
-        lv_obj_align(s_ctx->lbl_step, LV_ALIGN_CENTER, 0, 28);
+        lv_obj_align(s_ctx->lbl_step, LV_ALIGN_CENTER, 0, narrow ? 16 : 28);
 
         lv_obj_t *btn_row = lv_obj_create(parent);
-        lv_obj_set_size(btn_row, 220, 34);
-        lv_obj_align(btn_row, LV_ALIGN_BOTTOM_MID, 0, -10);
+        lv_obj_set_size(btn_row, narrow ? (dw - 16) : 220, 34);
+        lv_obj_align(btn_row, LV_ALIGN_BOTTOM_MID, 0, narrow ? -24 : -10);
         lv_obj_set_style_bg_opa(btn_row, LV_OPA_TRANSP, 0);
         lv_obj_set_style_border_width(btn_row, 0, 0);
         lv_obj_set_style_pad_all(btn_row, 0, 0);
-        lv_obj_set_style_pad_column(btn_row, 12, 0);
+        lv_obj_set_style_pad_column(btn_row, narrow ? 8 : 12, 0);
         lv_obj_set_flex_flow(btn_row, LV_FLEX_FLOW_ROW);
         lv_obj_set_flex_align(btn_row, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
         lv_obj_set_scrollable(btn_row, false);
 
         lv_obj_t *btn_rst = lv_button_create(btn_row);
-        lv_obj_set_size(btn_rst, 92, 28);
+        lv_obj_set_size(btn_rst, narrow ? 70 : 92, 28);
         lv_obj_set_style_bg_color(btn_rst, lv_color_make(55, 58, 72), 0);
         lv_obj_set_style_radius(btn_rst, 8, 0);
         lv_obj_add_event_cb(btn_rst, reset_btn_cb, LV_EVENT_CLICKED, NULL);
@@ -186,7 +191,7 @@ static void ex_create_page(uint8_t page_index, lv_obj_t *parent)
         lv_obj_center(lbl_rst);
 
         lv_obj_t *btn_inc = lv_button_create(btn_row);
-        lv_obj_set_size(btn_inc, 92, 28);
+        lv_obj_set_size(btn_inc, narrow ? 70 : 92, 28);
         lv_obj_set_style_bg_color(btn_inc, lv_color_make(0, 128, 72), 0);
         lv_obj_set_style_radius(btn_inc, 8, 0);
         lv_obj_add_event_cb(btn_inc, inc_btn_cb, LV_EVENT_CLICKED, NULL);
@@ -197,26 +202,32 @@ static void ex_create_page(uint8_t page_index, lv_obj_t *parent)
 
         refresh_labels();
     } else if (page_index == 1) {
+        int32_t panel_w = narrow ? (dw - 16) : 280;
         lv_obj_t *badge = lv_label_create(parent);
         lv_label_set_text(badge, "STATUS  |  PAG 2/2");
         lv_obj_set_style_text_font(badge, &lv_font_montserrat_10, 0);
         lv_obj_set_style_text_color(badge, lv_color_make(120, 140, 160), 0);
-        lv_obj_align(badge, LV_ALIGN_TOP_MID, 0, 10);
+        lv_obj_align(badge, LV_ALIGN_TOP_MID, 0, narrow ? 14 : 10);
 
         lv_obj_t *panel = lv_obj_create(parent);
-        lv_obj_set_size(panel, 280, 108);
+        lv_obj_set_size(panel, panel_w, narrow ? 180 : 108);
         lv_obj_align(panel, LV_ALIGN_CENTER, 0, 6);
         lv_obj_set_style_bg_color(panel, lv_color_make(22, 22, 30), 0);
         lv_obj_set_style_border_color(panel, lv_color_make(45, 47, 60), 0);
         lv_obj_set_style_border_width(panel, 1, 0);
         lv_obj_set_style_radius(panel, 10, 0);
+        lv_obj_set_style_pad_hor(panel, 8, 0);
+        lv_obj_set_style_pad_ver(panel, 8, 0);
         lv_obj_set_flex_flow(panel, LV_FLEX_FLOW_COLUMN);
         lv_obj_set_flex_align(panel, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-        lv_obj_set_style_pad_row(panel, 10, 0);
+        lv_obj_set_style_pad_row(panel, narrow ? 14 : 10, 0);
         lv_obj_set_scrollable(panel, false);
 
         s_ctx->lbl_keep_state = lv_label_create(panel);
-        lv_obj_set_style_text_font(s_ctx->lbl_keep_state, &lv_font_montserrat_14, 0);
+        lv_obj_set_width(s_ctx->lbl_keep_state, panel_w - 16);
+        lv_obj_set_style_text_align(s_ctx->lbl_keep_state, LV_TEXT_ALIGN_CENTER, 0);
+        lv_label_set_long_mode(s_ctx->lbl_keep_state, LV_LABEL_LONG_MODE_WRAP);
+        lv_obj_set_style_text_font(s_ctx->lbl_keep_state, narrow ? &lv_font_montserrat_12 : &lv_font_montserrat_14, 0);
         lv_obj_set_style_text_color(s_ctx->lbl_keep_state, lv_color_make(240, 240, 240), 0);
 
         lv_obj_t *sw = lv_switch_create(panel);
@@ -226,7 +237,12 @@ static void ex_create_page(uint8_t page_index, lv_obj_t *parent)
         lv_obj_add_event_cb(sw, keep_sw_cb, LV_EVENT_VALUE_CHANGED, NULL);
 
         lv_obj_t *hint = lv_label_create(panel);
-        lv_label_set_text(hint, "Deslize <- para System Info / Config.");
+        lv_label_set_text(hint,
+                          narrow ? "Deslize <- para\nSystem Info / Config."
+                                 : "Deslize <- para System Info / Config.");
+        lv_obj_set_width(hint, panel_w - 16);
+        lv_obj_set_style_text_align(hint, LV_TEXT_ALIGN_CENTER, 0);
+        lv_label_set_long_mode(hint, LV_LABEL_LONG_MODE_WRAP);
         lv_obj_set_style_text_font(hint, &lv_font_montserrat_10, 0);
         lv_obj_set_style_text_color(hint, lv_color_make(160, 170, 190), 0);
 
@@ -256,28 +272,38 @@ static void ex_open_settings(lv_obj_t *parent)
     if (s_ctx == NULL || parent == NULL) {
         return;
     }
+    lv_display_t *disp = lv_display_get_default();
+    int32_t dw = (disp != NULL) ? lv_display_get_horizontal_resolution(disp) : 320;
+    if (dw <= 0) dw = 320;
+    bool narrow = (dw < 240);
+    int32_t wrap_w = narrow ? (dw - 16) : 296;
+
     lv_obj_t *wrap = lv_obj_create(parent);
-    lv_obj_set_size(wrap, 296, 122);
+    lv_obj_set_size(wrap, wrap_w, narrow ? 220 : 122);
     lv_obj_center(wrap);
     lv_obj_set_style_bg_color(wrap, lv_color_make(22, 22, 30), 0);
     lv_obj_set_style_border_color(wrap, lv_color_make(45, 47, 60), 0);
     lv_obj_set_style_border_width(wrap, 1, 0);
     lv_obj_set_style_radius(wrap, 8, 0);
+    lv_obj_set_style_pad_hor(wrap, 8, 0);
+    lv_obj_set_style_pad_ver(wrap, 8, 0);
     lv_obj_set_flex_flow(wrap, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(wrap, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_row(wrap, 10, 0);
+    lv_obj_set_style_pad_row(wrap, narrow ? 16 : 10, 0);
     lv_obj_set_scrollable(wrap, false);
 
     s_ctx->lbl_cfg_step = lv_label_create(wrap);
-    lv_obj_set_style_text_font(s_ctx->lbl_cfg_step, &lv_font_montserrat_14, 0);
+    lv_obj_set_width(s_ctx->lbl_cfg_step, wrap_w - 16);
+    lv_obj_set_style_text_align(s_ctx->lbl_cfg_step, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_text_font(s_ctx->lbl_cfg_step, narrow ? &lv_font_montserrat_12 : &lv_font_montserrat_14, 0);
     lv_obj_set_style_text_color(s_ctx->lbl_cfg_step, lv_color_make(240, 240, 240), 0);
 
     lv_obj_t *row = lv_obj_create(wrap);
-    lv_obj_set_size(row, 260, 34);
+    lv_obj_set_size(row, narrow ? (dw - 28) : 260, 34);
     lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(row, 0, 0);
     lv_obj_set_style_pad_all(row, 0, 0);
-    lv_obj_set_style_pad_column(row, 10, 0);
+    lv_obj_set_style_pad_column(row, narrow ? 6 : 10, 0);
     lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(row, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_scrollable(row, false);
@@ -285,7 +311,7 @@ static void ex_open_settings(lv_obj_t *parent)
     const uint32_t steps[3] = {1, 5, 10};
     for (int i = 0; i < 3; i++) {
         lv_obj_t *b = lv_button_create(row);
-        lv_obj_set_size(b, 68, 28);
+        lv_obj_set_size(b, narrow ? 42 : 68, 28);
         lv_obj_set_style_bg_color(b, lv_color_make(0, 86, 165), 0);
         lv_obj_add_event_cb(b, step_btn_cb, LV_EVENT_CLICKED, (void *)(intptr_t)steps[i]);
         lv_obj_t *l = lv_label_create(b);
@@ -295,7 +321,7 @@ static void ex_open_settings(lv_obj_t *parent)
     }
 
     lv_obj_t *rst = lv_button_create(wrap);
-    lv_obj_set_size(rst, 160, 28);
+    lv_obj_set_size(rst, narrow ? (dw - 36) : 160, 28);
     lv_obj_set_style_bg_color(rst, lv_color_make(160, 40, 40), 0);
     lv_obj_add_event_cb(rst, reset_btn_cb, LV_EVENT_CLICKED, NULL);
     lv_obj_t *rl = lv_label_create(rst);

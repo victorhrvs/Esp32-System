@@ -14,6 +14,7 @@ static lv_obj_t *s_status_lbl = NULL;
 static lv_obj_t *s_voff_lbl = NULL;
 static lv_obj_t *s_mac_lbl = NULL;
 static obd_action_cb_t s_on_changed = NULL;
+static bool s_narrow = false;
 
 static void set_status(const char *msg)
 {
@@ -37,7 +38,8 @@ static void refresh_mac_lbl(void)
         uint8_t mac[6];
         obd_storage_load_mac(mac);
         char buf[40];
-        snprintf(buf, sizeof(buf), "MAC: %02X:%02X:%02X:%02X:%02X:%02X",
+        snprintf(buf, sizeof(buf),
+                 s_narrow ? "MAC OBD2\n%02X:%02X:%02X:%02X:%02X:%02X" : "MAC: %02X:%02X:%02X:%02X:%02X:%02X",
                  mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
         lv_label_set_text(s_mac_lbl, buf);
     }
@@ -131,20 +133,28 @@ static void test_wake_cb(lv_event_t *e)
     set_status(phone_sync_trigger_wake() ? "Wake Android enviado" : "Falha wake Android");
 }
 
-static lv_obj_t *make_row(lv_obj_t *list)
+static lv_obj_t *make_row(lv_obj_t *list, bool narrow, int32_t h)
 {
     lv_obj_t *row = lv_obj_create(list);
-    lv_obj_set_size(row, lv_pct(100), 34);
+    lv_obj_set_size(row, lv_pct(100), h);
     lv_obj_set_style_bg_color(row, lv_color_make(35, 35, 48), 0);
     lv_obj_set_style_border_color(row, lv_color_make(60, 60, 80), 0);
     lv_obj_set_style_border_width(row, 1, 0);
     lv_obj_set_style_radius(row, 6, 0);
-    lv_obj_set_style_pad_hor(row, 8, 0);
-    lv_obj_set_style_pad_ver(row, 2, 0);
+    lv_obj_set_style_pad_hor(row, narrow ? 6 : 8, 0);
+    lv_obj_set_style_pad_ver(row, narrow ? 4 : 2, 0);
     lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(row, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_scrollable(row, false);
     return row;
+}
+
+static void style_obd_btn(lv_obj_t *btn, bool narrow)
+{
+    if (narrow) {
+        lv_obj_set_style_pad_hor(btn, 6, 0);
+        lv_obj_set_style_text_font(btn, &lv_font_montserrat_10, 0);
+    }
 }
 
 void obd_settings_screen_create(lv_obj_t *parent, obd_action_cb_t on_state_changed)
@@ -153,8 +163,17 @@ void obd_settings_screen_create(lv_obj_t *parent, obd_action_cb_t on_state_chang
     obd_settings_screen_destroy();
     s_on_changed = on_state_changed;
 
+    lv_display_t *disp = lv_display_get_default();
+    int32_t dw = (disp != NULL) ? lv_display_get_horizontal_resolution(disp) : 320;
+    int32_t dh = (disp != NULL) ? lv_display_get_vertical_resolution(disp) : 172;
+    if (dw <= 0) dw = 320;
+    if (dh <= 0) dh = 172;
+    int32_t body_h = dh - 30;
+    s_narrow = (dw < 240);
+    bool narrow = s_narrow;
+
     lv_obj_t *list = ui_flex_list_create(parent);
-    lv_obj_set_size(list, 304, 114);
+    lv_obj_set_size(list, narrow ? (dw - 8) : 304, narrow ? (body_h - 28) : 114);
     lv_obj_align(list, LV_ALIGN_TOP_MID, 0, 4);
     lv_obj_set_style_bg_color(list, lv_color_make(22, 22, 30), 0);
     lv_obj_set_style_border_color(list, lv_color_make(45, 47, 60), 0);
@@ -163,37 +182,43 @@ void obd_settings_screen_create(lv_obj_t *parent, obd_action_cb_t on_state_chang
     lv_obj_set_style_pad_all(list, 4, 0);
 
     /* 1. Modo Simulacao */
-    lv_obj_t *r_sim = make_row(list);
+    lv_obj_t *r_sim = make_row(list, narrow, narrow ? 30 : 34);
     lv_obj_t *lbl_sim = lv_label_create(r_sim);
-    lv_label_set_text(lbl_sim, "Modo Simulacao");
-    lv_obj_set_style_text_font(lbl_sim, &lv_font_montserrat_12, 0);
+    lv_label_set_text(lbl_sim, narrow ? "Simulacao" : "Modo Simulacao");
+    lv_obj_set_style_text_font(lbl_sim, narrow ? &lv_font_montserrat_10 : &lv_font_montserrat_12, 0);
     lv_obj_set_style_text_color(lbl_sim, lv_color_make(235, 238, 245), 0);
     lv_obj_t *sw_sim = lv_switch_create(r_sim);
-    lv_obj_set_size(sw_sim, 38, 20);
+    lv_obj_set_size(sw_sim, narrow ? 34 : 38, narrow ? 18 : 20);
     if (obd_reader_is_sim_mode()) {
         lv_obj_add_state(sw_sim, LV_STATE_CHECKED);
     }
     lv_obj_add_event_cb(sw_sim, sim_sw_cb, LV_EVENT_VALUE_CHANGED, NULL);
 
     /* 2. Offset Tensao ATRV */
-    lv_obj_t *r_voff = make_row(list);
+    lv_obj_t *r_voff = make_row(list, narrow, narrow ? 50 : 34);
+    if (narrow) {
+        lv_obj_set_flex_flow(r_voff, LV_FLEX_FLOW_COLUMN);
+        lv_obj_set_flex_align(r_voff, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        lv_obj_set_style_pad_row(r_voff, 4, 0);
+    }
     s_voff_lbl = lv_label_create(r_voff);
-    lv_obj_set_style_text_font(s_voff_lbl, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_font(s_voff_lbl, narrow ? &lv_font_montserrat_10 : &lv_font_montserrat_12, 0);
     lv_obj_set_style_text_color(s_voff_lbl, lv_color_make(235, 238, 245), 0);
     refresh_voff_lbl();
 
     lv_obj_t *grp = lv_obj_create(r_voff);
-    lv_obj_set_size(grp, 96, 26);
+    lv_obj_set_size(grp, narrow ? LV_PCT(100) : 96, narrow ? 22 : 26);
     lv_obj_set_style_bg_opa(grp, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(grp, 0, 0);
     lv_obj_set_style_pad_all(grp, 0, 0);
     lv_obj_set_flex_flow(grp, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(grp, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_flex_align(grp, narrow ? LV_FLEX_ALIGN_SPACE_EVENLY : LV_FLEX_ALIGN_END,
+                          LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_column(grp, 6, 0);
     lv_obj_set_scrollable(grp, false);
 
     lv_obj_t *b_minus = lv_button_create(grp);
-    lv_obj_set_size(b_minus, 40, 22);
+    lv_obj_set_size(b_minus, narrow ? 56 : 40, narrow ? 20 : 22);
     lv_obj_add_event_cb(b_minus, voff_adj_cb, LV_EVENT_CLICKED, (void *)(intptr_t)-1);
     lv_obj_t *lm = lv_label_create(b_minus);
     lv_label_set_text(lm, "-0.1");
@@ -201,7 +226,7 @@ void obd_settings_screen_create(lv_obj_t *parent, obd_action_cb_t on_state_chang
     lv_obj_center(lm);
 
     lv_obj_t *b_plus = lv_button_create(grp);
-    lv_obj_set_size(b_plus, 40, 22);
+    lv_obj_set_size(b_plus, narrow ? 56 : 40, narrow ? 20 : 22);
     lv_obj_add_event_cb(b_plus, voff_adj_cb, LV_EVENT_CLICKED, (void *)(intptr_t)1);
     lv_obj_t *lp = lv_label_create(b_plus);
     lv_label_set_text(lp, "+0.1");
@@ -209,42 +234,67 @@ void obd_settings_screen_create(lv_obj_t *parent, obd_action_cb_t on_state_chang
     lv_obj_center(lp);
 
     /* 3. MAC OBD2 */
-    lv_obj_t *row_mac = ui_flex_list_add_button(list, NULL, "");
-    lv_obj_set_clickable(row_mac, false);
+    lv_obj_t *row_mac = narrow ? make_row(list, true, 36) : ui_flex_list_add_button(list, NULL, "");
+    if (!narrow) {
+        lv_obj_set_clickable(row_mac, false);
+    } else {
+        lv_obj_set_flex_align(row_mac, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    }
     s_mac_lbl = lv_label_create(row_mac);
+    if (narrow) {
+        lv_obj_set_width(s_mac_lbl, LV_PCT(100));
+        lv_obj_set_style_text_align(s_mac_lbl, LV_TEXT_ALIGN_CENTER, 0);
+    }
     lv_obj_set_style_text_font(s_mac_lbl, &lv_font_montserrat_10, 0);
     lv_obj_set_style_text_color(s_mac_lbl, lv_color_make(180, 190, 220), 0);
     refresh_mac_lbl();
 
-    lv_obj_t *b_adopt = ui_flex_list_add_button(list, LV_SYMBOL_BLUETOOTH, "Usar ultimo MAC BLE");
+    lv_obj_t *b_adopt = ui_flex_list_add_button(list, LV_SYMBOL_BLUETOOTH,
+                                                narrow ? "Usar ultimo MAC" : "Usar ultimo MAC BLE");
+    style_obd_btn(b_adopt, narrow);
     lv_obj_add_event_cb(b_adopt, mac_adopt_cb, LV_EVENT_CLICKED, NULL);
 
-    lv_obj_t *b_rst_mac = ui_flex_list_add_button(list, LV_SYMBOL_REFRESH, "Restaurar MAC padrao");
+    lv_obj_t *b_rst_mac = ui_flex_list_add_button(list, LV_SYMBOL_REFRESH,
+                                                  narrow ? "MAC padrao" : "Restaurar MAC padrao");
+    style_obd_btn(b_rst_mac, narrow);
     lv_obj_add_event_cb(b_rst_mac, mac_reset_cb, LV_EVENT_CLICKED, NULL);
 
     lv_obj_t *b_trip = ui_flex_list_add_button(list, LV_SYMBOL_TRASH, "Zerar Viagem");
+    style_obd_btn(b_trip, narrow);
     lv_obj_add_event_cb(b_trip, reset_trip_cb, LV_EVENT_CLICKED, NULL);
 
-    lv_obj_t *b_prio = ui_flex_list_add_button(list, LV_SYMBOL_CLOSE, "Limpar Prioridade");
+    lv_obj_t *b_prio = ui_flex_list_add_button(list, LV_SYMBOL_CLOSE,
+                                               narrow ? "Limpar Priorid." : "Limpar Prioridade");
+    style_obd_btn(b_prio, narrow);
     lv_obj_add_event_cb(b_prio, clear_prio_cb, LV_EVENT_CLICKED, NULL);
 
     lv_obj_t *b_sd = ui_flex_list_add_button(list, LV_SYMBOL_SD_CARD, "Listar Logs SD");
+    style_obd_btn(b_sd, narrow);
     lv_obj_add_event_cb(b_sd, list_sd_cb, LV_EVENT_CLICKED, NULL);
 
-    lv_obj_t *b_up = ui_flex_list_add_button(list, LV_SYMBOL_UPLOAD, "Forcar Upload Drive");
+    lv_obj_t *b_up = ui_flex_list_add_button(list, LV_SYMBOL_UPLOAD,
+                                             narrow ? "Upload Drive" : "Forcar Upload Drive");
+    style_obd_btn(b_up, narrow);
     lv_obj_add_event_cb(b_up, upload_cb, LV_EVENT_CLICKED, NULL);
 
-    lv_obj_t *b_ts = ui_flex_list_add_button(list, LV_SYMBOL_WIFI, "Testar Apps Script");
+    lv_obj_t *b_ts = ui_flex_list_add_button(list, LV_SYMBOL_WIFI,
+                                             narrow ? "Testar Script" : "Testar Apps Script");
+    style_obd_btn(b_ts, narrow);
     lv_obj_add_event_cb(b_ts, test_script_cb, LV_EVENT_CLICKED, NULL);
 
-    lv_obj_t *b_wk = ui_flex_list_add_button(list, LV_SYMBOL_BELL, "Testar Despertar Android");
+    lv_obj_t *b_wk = ui_flex_list_add_button(list, LV_SYMBOL_BELL,
+                                             narrow ? "Despertar Andr." : "Testar Despertar Android");
+    style_obd_btn(b_wk, narrow);
     lv_obj_add_event_cb(b_wk, test_wake_cb, LV_EVENT_CLICKED, NULL);
 
     s_status_lbl = lv_label_create(parent);
     lv_label_set_text(s_status_lbl, "");
-    lv_obj_set_style_text_font(s_status_lbl, &lv_font_montserrat_12, 0);
+    lv_obj_set_width(s_status_lbl, dw - 12);
+    lv_obj_set_style_text_align(s_status_lbl, LV_TEXT_ALIGN_CENTER, 0);
+    lv_label_set_long_mode(s_status_lbl, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_style_text_font(s_status_lbl, narrow ? &lv_font_montserrat_10 : &lv_font_montserrat_12, 0);
     lv_obj_set_style_text_color(s_status_lbl, lv_color_make(180, 190, 220), 0);
-    lv_obj_align(s_status_lbl, LV_ALIGN_BOTTOM_MID, 0, -6);
+    lv_obj_align(s_status_lbl, LV_ALIGN_BOTTOM_MID, 0, -4);
 }
 
 void obd_settings_screen_destroy(void)

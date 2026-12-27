@@ -314,6 +314,26 @@ static void on_user_activity(void)
     }
 }
 
+static void apply_display_rotation_deg(uint16_t deg)
+{
+    if (s_disp == NULL || s_panel_handle == NULL) {
+        return;
+    }
+    if (deg == 0U) {
+        (void)esp_lcd_panel_set_gap(s_panel_handle, BSP_LCD_GAP_Y, BSP_LCD_GAP_X);
+        lv_display_set_rotation(s_disp, LV_DISPLAY_ROTATION_270);
+    } else if (deg == 180U) {
+        (void)esp_lcd_panel_set_gap(s_panel_handle, BSP_LCD_GAP_Y, BSP_LCD_GAP_X);
+        lv_display_set_rotation(s_disp, LV_DISPLAY_ROTATION_90);
+    } else if (deg == 270U) {
+        (void)esp_lcd_panel_set_gap(s_panel_handle, BSP_LCD_GAP_X, BSP_LCD_GAP_Y);
+        lv_display_set_rotation(s_disp, LV_DISPLAY_ROTATION_180);
+    } else {
+        (void)esp_lcd_panel_set_gap(s_panel_handle, BSP_LCD_GAP_X, BSP_LCD_GAP_Y);
+        lv_display_set_rotation(s_disp, LV_DISPLAY_ROTATION_0);
+    }
+}
+
 static uint16_t cb_get_rotation(void)
 {
     return s_current_rotation;
@@ -321,40 +341,25 @@ static uint16_t cb_get_rotation(void)
 
 static uint16_t cb_toggle_rotation(void)
 {
-    uint16_t next = (s_current_rotation == 90U) ? 270U : 90U;
+    uint16_t next = (uint16_t)((s_current_rotation + 90U) % 360U);
     s_current_rotation = next;
     (void)system_config_save_rotation(next);
-
-    if (s_disp != NULL) {
-        /* Em LVGL 9, apenas lv_display_set_rotation() ajusta display + touch corretamente */
-        lv_display_rotation_t rel = (next == s_boot_rotation)
-                                        ? LV_DISPLAY_ROTATION_0
-                                        : LV_DISPLAY_ROTATION_180;
-        lv_display_set_rotation(s_disp, rel);
-    }
+    apply_display_rotation_deg(next);
     on_user_activity();
     return s_current_rotation;
 }
 
 static void cb_set_orientation(app_orientation_t orient)
 {
-    if (s_disp == NULL || s_panel_handle == NULL) {
-        return;
-    }
-    lv_display_rotation_t rel = LV_DISPLAY_ROTATION_0;
     if (orient == APP_ORIENTATION_PORTRAIT_0) {
-        (void)esp_lcd_panel_set_gap(s_panel_handle, BSP_LCD_GAP_Y, BSP_LCD_GAP_X);
-        rel = (s_boot_rotation == 90U) ? LV_DISPLAY_ROTATION_270 : LV_DISPLAY_ROTATION_90;
+        apply_display_rotation_deg(0U);
     } else if (orient == APP_ORIENTATION_PORTRAIT_180) {
-        (void)esp_lcd_panel_set_gap(s_panel_handle, BSP_LCD_GAP_Y, BSP_LCD_GAP_X);
-        rel = (s_boot_rotation == 90U) ? LV_DISPLAY_ROTATION_90 : LV_DISPLAY_ROTATION_270;
+        apply_display_rotation_deg(180U);
+    } else if (orient == APP_ORIENTATION_LANDSCAPE) {
+        apply_display_rotation_deg(90U);
     } else {
-        (void)esp_lcd_panel_set_gap(s_panel_handle, BSP_LCD_GAP_X, BSP_LCD_GAP_Y);
-        rel = (s_current_rotation == s_boot_rotation)
-                  ? LV_DISPLAY_ROTATION_0
-                  : LV_DISPLAY_ROTATION_180;
+        apply_display_rotation_deg(s_current_rotation);
     }
-    lv_display_set_rotation(s_disp, rel);
     on_user_activity();
 }
 
@@ -484,8 +489,8 @@ void app_main(void)
     /* Se houve OTA com -Monitor, arma captura de logs do boot (one-shot, apaga NVS ja) */
     bool has_post_ota_log = ota_service_boot_prepare_log_capture();
 
-    s_boot_rotation = system_config_load_rotation(90U);
-    s_current_rotation = s_boot_rotation;
+    s_boot_rotation = 90U;
+    s_current_rotation = system_config_load_rotation(90U);
     s_brightness = system_config_load_brightness(60U);
 
     bsp_spi_init();
@@ -551,6 +556,7 @@ void app_main(void)
     ble_service_register_callbacks(&ble_cbs);
 
     if (lvgl_port_lock(1000)) {
+        apply_display_rotation_deg(s_current_rotation);
         shell_ui_config_t ui_cfg = {
             .get_rotation = cb_get_rotation,
             .on_toggle_rotation = cb_toggle_rotation,

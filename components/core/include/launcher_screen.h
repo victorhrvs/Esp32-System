@@ -12,6 +12,7 @@ extern "C" {
 
 typedef void (*launcher_open_app_cb_t)(const char *app_id);
 
+int launcher_screen_get_cards_per_page(void);
 int launcher_screen_get_page_count(void);
 void launcher_screen_create_page(lv_obj_t *parent,
                                  int page_index,

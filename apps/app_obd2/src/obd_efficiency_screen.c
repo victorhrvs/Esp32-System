@@ -36,6 +36,7 @@ static bool s_styles_inited = false;
 static eff_snapshot_t s_snap;
 static bool s_has_snap = false;
 static obd_nav_cb_t s_nav_cb = NULL;
+static bool s_narrow = false;
 
 static char s_c_cons[24] = "";
 static char s_c_delta[16] = "";
@@ -71,6 +72,11 @@ static int32_t map_tps_y(float pct, int32_t top, int32_t h)
     return top + h - (int32_t)lroundf(clampf_l(pct / TPS_BAR_DISPLAY_MAX, 0.0f, 1.0f) * (float)h);
 }
 
+static int32_t map_tps_x(float pct, int32_t left, int32_t w)
+{
+    return left + (int32_t)lroundf(clampf_l(pct / TPS_BAR_DISPLAY_MAX, 0.0f, 1.0f) * (float)w);
+}
+
 static void set_lbl(lv_obj_t *lbl, char *cache, size_t sz, const char *txt)
 {
     if (lbl == NULL || txt == NULL) return;
@@ -103,10 +109,10 @@ static void chart_draw_cb(lv_event_t *e)
 
     lv_area_t coords;
     lv_obj_get_coords(obj, &coords);
-    const int32_t px1 = coords.x1 + 26;
-    const int32_t px2 = coords.x1 + 224;
+    const int32_t px1 = s_narrow ? (coords.x1 + 24) : (coords.x1 + 26);
+    const int32_t px2 = s_narrow ? (coords.x2 - 8) : (coords.x1 + 224);
     const int32_t py1 = coords.y1 + 6;
-    const int32_t py2 = coords.y1 + 116;
+    const int32_t py2 = s_narrow ? (coords.y2 - 20) : (coords.y1 + 116);
     const eff_axis_bounds_t *b = &s_snap.bounds;
 
     /* Grade discreta */
@@ -131,7 +137,7 @@ static void chart_draw_cb(lv_event_t *e)
         snprintf(s_x_ticks[xi], sizeof(s_x_ticks[xi]), "%.0f", xv);
         tl.text = s_x_ticks[xi];
         tl.align = LV_TEXT_ALIGN_CENTER;
-        lv_area_t la = { gx - 12, py2 + 2, gx + 12, py2 + 14 };
+        lv_area_t la = { gx - 12, py2 + 3, gx + 12, py2 + 15 };
         lv_draw_label(layer, &tl, &la);
         xi++;
     }
@@ -145,7 +151,7 @@ static void chart_draw_cb(lv_event_t *e)
         snprintf(s_y_ticks[yi], sizeof(s_y_ticks[yi]), "%.0f", yv);
         tl.text = s_y_ticks[yi];
         tl.align = LV_TEXT_ALIGN_RIGHT;
-        lv_area_t la = { coords.x1 + 6, gy - 6, px1 - 3, gy + 6 };
+        lv_area_t la = { coords.x1 + 2, gy - 6, px1 - 4, gy + 6 };
         lv_draw_label(layer, &tl, &la);
         yi++;
     }
@@ -234,7 +240,18 @@ static void chart_draw_cb(lv_event_t *e)
         dl.font = &lv_font_montserrat_10;
         dl.color = lv_color_make(lr, lg, lb);
         dl.text = s_chart_delta_str;
-        lv_area_t da = { x0 + 6, y0 - 6, x0 + 40, y0 + 6 };
+        lv_area_t da;
+        if (x0 + 36 > px2) {
+            dl.align = LV_TEXT_ALIGN_RIGHT;
+            da.x1 = x0 - 36;
+            da.x2 = x0 - 6;
+        } else {
+            dl.align = LV_TEXT_ALIGN_LEFT;
+            da.x1 = x0 + 6;
+            da.x2 = x0 + 40;
+        }
+        da.y1 = y0 - 6;
+        da.y2 = y0 + 6;
         lv_draw_label(layer, &dl, &da);
     } else if (!s_has_snap || (!s_snap.live_valid && !s_snap.trip_valid)) {
         tl.text = "Aguardando OBD...";
@@ -253,6 +270,45 @@ static void tps_overlay_draw_cb(lv_event_t *e)
 
     lv_area_t coords;
     lv_obj_get_coords(obj, &coords);
+
+    if (s_narrow) {
+        int32_t bx1 = coords.x1 + 4;
+        int32_t bw = (coords.x2 - coords.x1) - 8;
+        int32_t by1 = coords.y1 + 8;
+        int32_t by2 = by1 + 14;
+
+        if (s_snap.trip_valid) {
+            int32_t x_avg = map_tps_x(s_snap.trip_avg_throttle_pct, bx1, bw);
+            lv_draw_line_dsc_t ad;
+            lv_draw_line_dsc_init(&ad);
+            ad.color = lv_color_make(220, 220, 220);
+            ad.width = 2;
+            ad.p1.x = x_avg; ad.p1.y = by1 + 1; ad.p2.x = x_avg; ad.p2.y = by2 - 1;
+            lv_draw_line(layer, &ad);
+        }
+
+        int32_t xl = map_tps_x(s_snap.ideal_throttle_min_pct, bx1, bw);
+        int32_t xr = map_tps_x(s_snap.ideal_throttle_max_pct, bx1, bw);
+        if (xr - xl < 14) {
+            int32_t m = (xl + xr) / 2;
+            xl = m - 7; xr = m + 7;
+        }
+
+        lv_draw_line_dsc_t br;
+        lv_draw_line_dsc_init(&br);
+        br.color = lv_color_make(0, 168, 89);
+        br.width = 2;
+        /* Colchete superior */
+        br.p1.x = xl; br.p1.y = by1 - 2; br.p2.x = xl; br.p2.y = by1 - 6; lv_draw_line(layer, &br);
+        br.p1.x = xl; br.p1.y = by1 - 6; br.p2.x = xr; br.p2.y = by1 - 6; lv_draw_line(layer, &br);
+        br.p1.x = xr; br.p1.y = by1 - 6; br.p2.x = xr; br.p2.y = by1 - 2; lv_draw_line(layer, &br);
+        /* Colchete inferior */
+        br.p1.x = xl; br.p1.y = by2 + 2; br.p2.x = xl; br.p2.y = by2 + 6; lv_draw_line(layer, &br);
+        br.p1.x = xl; br.p1.y = by2 + 6; br.p2.x = xr; br.p2.y = by2 + 6; lv_draw_line(layer, &br);
+        br.p1.x = xr; br.p1.y = by2 + 6; br.p2.x = xr; br.p2.y = by2 + 2; lv_draw_line(layer, &br);
+        return;
+    }
+
     int32_t bx1 = coords.x1 + 8;
     int32_t bx2 = bx1 + TPS_BAR_W;
     int32_t by1 = coords.y1 + 4;
@@ -312,11 +368,16 @@ void obd_efficiency_screen_create(lv_obj_t *parent, obd_nav_cb_t on_goto_page)
         s_styles_inited = true;
     }
 
+    lv_display_t *disp = lv_display_get_default();
+    int32_t dw = (disp != NULL) ? lv_display_get_horizontal_resolution(disp) : 320;
+    if (dw <= 0) dw = 320;
+    s_narrow = (dw < 240);
+
     s_lbl_cons = lv_label_create(parent);
     lv_label_set_text(s_lbl_cons, "-- km/L");
     lv_obj_set_style_text_font(s_lbl_cons, &lv_font_montserrat_14, 0);
     lv_obj_set_style_text_color(s_lbl_cons, lv_color_make(89, 89, 89), 0);
-    lv_obj_set_pos(s_lbl_cons, 4, 5);
+    lv_obj_set_pos(s_lbl_cons, 4, s_narrow ? 4 : 5);
 
     s_pill_delta = lv_obj_create(parent);
     lv_obj_set_size(s_pill_delta, LV_SIZE_CONTENT, 16);
@@ -338,11 +399,19 @@ void obd_efficiency_screen_create(lv_obj_t *parent, obd_nav_cb_t on_goto_page)
     lv_label_set_text(s_lbl_10s, "10s");
     lv_obj_set_style_text_font(s_lbl_10s, &lv_font_montserrat_10, 0);
     lv_obj_set_style_text_color(s_lbl_10s, lv_color_make(120, 125, 138), 0);
-    lv_obj_align_to(s_lbl_10s, s_lbl_cons, LV_ALIGN_OUT_RIGHT_MID, 4, 0);
+    if (s_narrow) {
+        lv_obj_set_pos(s_lbl_10s, 4, 26);
+    } else {
+        lv_obj_align_to(s_lbl_10s, s_lbl_cons, LV_ALIGN_OUT_RIGHT_MID, 4, 0);
+    }
 
     s_speed_pill = lv_button_create(parent);
-    lv_obj_set_size(s_speed_pill, 60, 22);
-    lv_obj_align(s_speed_pill, LV_ALIGN_TOP_MID, 0, 2);
+    lv_obj_set_size(s_speed_pill, s_narrow ? 64 : 60, s_narrow ? 20 : 22);
+    if (s_narrow) {
+        lv_obj_align(s_speed_pill, LV_ALIGN_TOP_RIGHT, -4, 3);
+    } else {
+        lv_obj_align(s_speed_pill, LV_ALIGN_TOP_MID, 0, 2);
+    }
     lv_obj_set_style_radius(s_speed_pill, LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_bg_color(s_speed_pill, lv_color_make(0, 0, 0), 0);
     lv_obj_set_style_border_color(s_speed_pill, lv_color_make(75, 75, 82), 0);
@@ -353,19 +422,24 @@ void obd_efficiency_screen_create(lv_obj_t *parent, obd_nav_cb_t on_goto_page)
 
     s_lbl_speed = lv_label_create(s_speed_pill);
     lv_label_set_text(s_lbl_speed, "--");
-    lv_obj_set_style_text_font(s_lbl_speed, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_font(s_lbl_speed, s_narrow ? &lv_font_montserrat_10 : &lv_font_montserrat_12, 0);
     lv_obj_set_style_text_color(s_lbl_speed, lv_color_make(255, 255, 255), 0);
     lv_obj_center(s_lbl_speed);
 
     s_lbl_trip = lv_label_create(parent);
     lv_label_set_text(s_lbl_trip, "VIAG --");
-    lv_obj_set_style_text_font(s_lbl_trip, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_font(s_lbl_trip, s_narrow ? &lv_font_montserrat_10 : &lv_font_montserrat_12, 0);
     lv_obj_set_style_text_color(s_lbl_trip, lv_color_make(180, 190, 220), 0);
-    lv_obj_align(s_lbl_trip, LV_ALIGN_TOP_RIGHT, -6, 6);
+    lv_obj_align(s_lbl_trip, LV_ALIGN_TOP_RIGHT, s_narrow ? -4 : -6, s_narrow ? 26 : 6);
 
     s_chart_btn = lv_button_create(parent);
-    lv_obj_set_pos(s_chart_btn, 0, 28);
-    lv_obj_set_size(s_chart_btn, 230, 144);
+    if (s_narrow) {
+        lv_obj_set_pos(s_chart_btn, 0, 44);
+        lv_obj_set_size(s_chart_btn, dw, 182);
+    } else {
+        lv_obj_set_pos(s_chart_btn, 0, 28);
+        lv_obj_set_size(s_chart_btn, 230, 144);
+    }
     lv_obj_set_style_bg_opa(s_chart_btn, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(s_chart_btn, 0, 0);
     lv_obj_set_style_shadow_width(s_chart_btn, 0, 0);
@@ -378,22 +452,36 @@ void obd_efficiency_screen_create(lv_obj_t *parent, obd_nav_cb_t on_goto_page)
     lv_label_set_text(lbl_tps_name, "Borboleta");
     lv_obj_set_style_text_font(lbl_tps_name, &lv_font_montserrat_10, 0);
     lv_obj_set_style_text_color(lbl_tps_name, lv_color_make(89, 89, 89), 0);
-    lv_obj_set_pos(lbl_tps_name, 232, 114);
-    lv_obj_set_style_transform_pivot_x(lbl_tps_name, 0, 0);
-    lv_obj_set_style_transform_pivot_y(lbl_tps_name, 0, 0);
-    lv_obj_set_style_transform_angle(lbl_tps_name, 2700, 0);
+    if (s_narrow) {
+        lv_obj_set_pos(lbl_tps_name, 8, 234);
+    } else {
+        lv_obj_set_pos(lbl_tps_name, 232, 114);
+        lv_obj_set_style_transform_pivot_x(lbl_tps_name, 0, 0);
+        lv_obj_set_style_transform_pivot_y(lbl_tps_name, 0, 0);
+        lv_obj_set_style_transform_angle(lbl_tps_name, 2700, 0);
+    }
 
     s_bar_tps = lv_bar_create(parent);
-    lv_obj_set_size(s_bar_tps, TPS_BAR_W, TPS_BAR_H);
-    lv_obj_set_pos(s_bar_tps, TPS_BAR_X, TPS_BAR_Y);
+    if (s_narrow) {
+        lv_obj_set_size(s_bar_tps, dw - 20, 14);
+        lv_obj_set_pos(s_bar_tps, 10, 258);
+    } else {
+        lv_obj_set_size(s_bar_tps, TPS_BAR_W, TPS_BAR_H);
+        lv_obj_set_pos(s_bar_tps, TPS_BAR_X, TPS_BAR_Y);
+    }
     lv_bar_set_range(s_bar_tps, 0, (int32_t)(TPS_BAR_DISPLAY_MAX * 10.0f));
     lv_obj_add_style(s_bar_tps, &s_style_bar_bg, LV_PART_MAIN);
     lv_obj_add_style(s_bar_tps, &s_style_bar_indic, LV_PART_INDICATOR);
     lv_obj_set_clickable(s_bar_tps, false);
 
     s_tps_ovl = lv_obj_create(parent);
-    lv_obj_set_pos(s_tps_ovl, TPS_OVL_X, TPS_OVL_Y);
-    lv_obj_set_size(s_tps_ovl, TPS_OVL_W, TPS_OVL_H);
+    if (s_narrow) {
+        lv_obj_set_pos(s_tps_ovl, 6, 250);
+        lv_obj_set_size(s_tps_ovl, dw - 12, 30);
+    } else {
+        lv_obj_set_pos(s_tps_ovl, TPS_OVL_X, TPS_OVL_Y);
+        lv_obj_set_size(s_tps_ovl, TPS_OVL_W, TPS_OVL_H);
+    }
     lv_obj_set_style_bg_opa(s_tps_ovl, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(s_tps_ovl, 0, 0);
     lv_obj_set_style_pad_all(s_tps_ovl, 0, 0);
@@ -405,15 +493,19 @@ void obd_efficiency_screen_create(lv_obj_t *parent, obd_nav_cb_t on_goto_page)
     lv_label_set_text(s_lbl_ideal, "IDEAL --");
     lv_obj_set_style_text_font(s_lbl_ideal, &lv_font_montserrat_10, 0);
     lv_obj_set_style_text_color(s_lbl_ideal, lv_color_make(0, 168, 89), 0);
-    lv_obj_set_pos(s_lbl_ideal, TPS_BAR_X + TPS_BAR_W + 9, TPS_BAR_Y + 60);
+    if (s_narrow) {
+        lv_obj_align(s_lbl_ideal, LV_ALIGN_TOP_RIGHT, -8, 234);
+    } else {
+        lv_obj_set_pos(s_lbl_ideal, TPS_BAR_X + TPS_BAR_W + 9, TPS_BAR_Y + 60);
+    }
 
     s_lbl_tps_val = lv_label_create(parent);
     lv_label_set_text(s_lbl_tps_val, "--");
-    lv_obj_set_width(s_lbl_tps_val, 52);
+    lv_obj_set_width(s_lbl_tps_val, s_narrow ? (dw - 20) : 52);
     lv_obj_set_style_text_align(s_lbl_tps_val, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_style_text_font(s_lbl_tps_val, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_font(s_lbl_tps_val, s_narrow ? &lv_font_montserrat_14 : &lv_font_montserrat_12, 0);
     lv_obj_set_style_text_color(s_lbl_tps_val, lv_color_make(220, 220, 220), 0);
-    lv_obj_align_to(s_lbl_tps_val, s_bar_tps, LV_ALIGN_OUT_BOTTOM_MID, 0, 4);
+    lv_obj_align_to(s_lbl_tps_val, s_bar_tps, LV_ALIGN_OUT_BOTTOM_MID, 0, s_narrow ? 8 : 4);
 
     eff_tracker_t def;
     eff_tracker_init(&def);
@@ -474,13 +566,22 @@ void obd_efficiency_screen_update(const eff_snapshot_t *snapshot, float speed_km
         lv_obj_set_style_bg_color(s_pill_delta, lv_color_make(r, g, b), 0);
         set_lbl(s_lbl_delta, s_c_delta, sizeof(s_c_delta), buf);
         lv_obj_set_hidden(s_pill_delta, false);
-        lv_obj_align_to(s_pill_delta, s_lbl_cons, LV_ALIGN_OUT_RIGHT_MID, 4, 0);
-        lv_obj_align_to(s_lbl_10s, s_pill_delta, LV_ALIGN_OUT_RIGHT_MID, 4, 0);
+        if (s_narrow) {
+            lv_obj_set_pos(s_pill_delta, 4, 24);
+            lv_obj_align_to(s_lbl_10s, s_pill_delta, LV_ALIGN_OUT_RIGHT_MID, 4, 0);
+        } else {
+            lv_obj_align_to(s_pill_delta, s_lbl_cons, LV_ALIGN_OUT_RIGHT_MID, 4, 0);
+            lv_obj_align_to(s_lbl_10s, s_pill_delta, LV_ALIGN_OUT_RIGHT_MID, 4, 0);
+        }
     } else {
         lv_obj_set_style_text_color(s_lbl_cons, lv_color_make(89, 89, 89), 0);
         set_lbl(s_lbl_cons, s_c_cons, sizeof(s_c_cons), "-- km/L");
         lv_obj_set_hidden(s_pill_delta, true);
-        lv_obj_align_to(s_lbl_10s, s_lbl_cons, LV_ALIGN_OUT_RIGHT_MID, 4, 0);
+        if (s_narrow) {
+            lv_obj_set_pos(s_lbl_10s, 4, 26);
+        } else {
+            lv_obj_align_to(s_lbl_10s, s_lbl_cons, LV_ALIGN_OUT_RIGHT_MID, 4, 0);
+        }
     }
 
     if (s_snap.trip_valid) {

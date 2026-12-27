@@ -146,14 +146,22 @@ static uint8_t s_mouse_buttons = 0U;
 
 /* Popup modal de passkey BLE (6 digitos) */
 static lv_obj_t *s_passkey_popup = NULL;
+static uint32_t s_passkey_last_val = 0U;
+static uint8_t s_passkey_last_mac[6] = {0};
+static bool s_passkey_has_mac = false;
+
+static bool s_relayout_pending = false;
 
 #define MAX_FOCUS_ITEMS 64
 
 static void rebuild_strip(void);
+static void rebuild_strip_at_col(int desired_col);
 static void render_top_subscreen(void);
 static void ensure_focus_styles(void);
 static void clear_focus_obj(void);
 static void set_focus_visible(bool visible);
+static void relayout_all_for_rotation(void);
+static void async_relayout_cb(void *arg);
 
 static bool is_obj_or_ancestor_slider(lv_obj_t *obj)
 {
@@ -230,6 +238,16 @@ static void on_settings_open_ota(void)
     shell_ui_push_subscreen(SHELL_SUBSCREEN_OTA);
 }
 
+static uint16_t on_settings_toggle_rotation(void)
+{
+    uint16_t next = 90U;
+    if (s_cfg.on_toggle_rotation != NULL) {
+        next = s_cfg.on_toggle_rotation();
+    }
+    shell_ui_on_rotation_changed();
+    return next;
+}
+
 static void on_settings_open_wifi_logs(void)
 {
     shell_ui_push_subscreen(SHELL_SUBSCREEN_WIFI_LOGS);
@@ -247,10 +265,11 @@ static void build_exit_warning_page(lv_obj_t *parent, const app_desc_t *app)
 {
     int32_t dw = get_disp_w();
     int32_t dh = get_disp_h();
-    int32_t card_w = (dw > 40) ? (dw - 52) : dw;
+    bool narrow = (dw < 240);
+    int32_t card_w = narrow ? (dw - 16) : ((dw > 40) ? (dw - 52) : dw);
     if (card_w > 268) card_w = 268;
-    int32_t card_h = (dh > 44) ? (dh - 44) : dh;
-    if (card_h > 136) card_h = 136;
+    int32_t card_h = narrow ? 200 : ((dh > 44) ? (dh - 44) : dh);
+    if (!narrow && card_h > 136) card_h = 136;
 
     lv_obj_set_style_bg_color(parent, lv_color_make(24, 16, 18), 0);
     lv_obj_set_style_bg_opa(parent, LV_OPA_COVER, 0);
@@ -266,9 +285,11 @@ static void build_exit_warning_page(lv_obj_t *parent, const app_desc_t *app)
     lv_obj_set_style_border_width(card, 2, 0);
     lv_obj_set_style_radius(card, 12, 0);
     lv_obj_set_style_shadow_width(card, 0, 0);
+    lv_obj_set_style_pad_hor(card, narrow ? 8 : 12, 0);
+    lv_obj_set_style_pad_ver(card, 8, 0);
     lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(card, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_row(card, 8, 0);
+    lv_obj_set_style_pad_row(card, narrow ? 10 : 8, 0);
     lv_obj_add_event_cb(card, exit_warning_click_cb, LV_EVENT_CLICKED, NULL);
 
     lv_obj_t *icon = lv_label_create(card);
@@ -278,16 +299,25 @@ static void build_exit_warning_page(lv_obj_t *parent, const app_desc_t *app)
 
     lv_obj_t *title = lv_label_create(card);
     lv_label_set_text_fmt(title, "Sair de %s?", app != NULL ? app->name : "App");
-    lv_obj_set_style_text_font(title, &lv_font_montserrat_16, 0);
+    lv_obj_set_width(title, card_w - 16);
+    lv_obj_set_style_text_align(title, LV_TEXT_ALIGN_CENTER, 0);
+    lv_label_set_long_mode(title, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_style_text_font(title, narrow ? &lv_font_montserrat_14 : &lv_font_montserrat_16, 0);
     lv_obj_set_style_text_color(title, lv_color_make(255, 255, 255), 0);
 
     lv_obj_t *desc = lv_label_create(card);
     lv_label_set_text(desc, "Toque aqui para voltar ao Launcher");
+    lv_obj_set_width(desc, card_w - 16);
+    lv_obj_set_style_text_align(desc, LV_TEXT_ALIGN_CENTER, 0);
+    lv_label_set_long_mode(desc, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_style_text_font(desc, &lv_font_montserrat_12, 0);
     lv_obj_set_style_text_color(desc, lv_color_make(235, 210, 210), 0);
 
     lv_obj_t *hint = lv_label_create(card);
     lv_label_set_text(hint, "Deslize <- para retornar sem pausar");
+    lv_obj_set_width(hint, card_w - 16);
+    lv_obj_set_style_text_align(hint, LV_TEXT_ALIGN_CENTER, 0);
+    lv_label_set_long_mode(hint, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_style_text_font(hint, &lv_font_montserrat_10, 0);
     lv_obj_set_style_text_color(hint, lv_color_make(190, 170, 175), 0);
 }
@@ -386,7 +416,14 @@ static void render_top_subscreen(void)
     lv_obj_t *title = lv_label_create(bar);
     lv_obj_set_style_text_font(title, narrow ? &lv_font_montserrat_12 : &lv_font_montserrat_14, 0);
     lv_obj_set_style_text_color(title, lv_color_make(255, 255, 255), 0);
-    lv_obj_align(title, LV_ALIGN_CENTER, narrow ? 14 : 24, 0);
+    if (narrow) {
+        lv_obj_set_width(title, dw - 44);
+        lv_label_set_long_mode(title, LV_LABEL_LONG_MODE_DOTS);
+        lv_obj_set_style_text_align(title, LV_TEXT_ALIGN_LEFT, 0);
+        lv_obj_align(title, LV_ALIGN_LEFT_MID, 38, 0);
+    } else {
+        lv_obj_align(title, LV_ALIGN_CENTER, 24, 0);
+    }
 
     lv_obj_t *body = lv_obj_create(s_sub_overlay);
     lv_obj_set_size(body, dw, dh - 30);
@@ -400,7 +437,7 @@ static void render_top_subscreen(void)
         lv_label_set_text(title, "Configuracoes");
         settings_screen_callbacks_t scbs = {
             .get_rotation = s_cfg.get_rotation,
-            .on_toggle_rotation = s_cfg.on_toggle_rotation,
+            .on_toggle_rotation = on_settings_toggle_rotation,
             .on_open_ble_scan = on_settings_open_ble,
             .on_open_ota = on_settings_open_ota,
             .on_open_wifi_logs = on_settings_open_wifi_logs,
@@ -428,6 +465,12 @@ static void render_top_subscreen(void)
 static void destroy_current_strip(void)
 {
     clear_focus_obj();
+    const app_desc_t *active = app_manager_get_active();
+    if (active != NULL && active->on_destroy_page != NULL) {
+        for (uint8_t i = 0; i < active->page_count; i++) {
+            active->on_destroy_page(i);
+        }
+    }
     launcher_screen_deinit();
     system_info_screen_deinit();
     if (s_tileview != NULL) {
@@ -438,6 +481,11 @@ static void destroy_current_strip(void)
 }
 
 static void rebuild_strip(void)
+{
+    rebuild_strip_at_col(-1);
+}
+
+static void rebuild_strip_at_col(int desired_col)
 {
     if (s_root == NULL) {
         return;
@@ -483,8 +531,10 @@ static void rebuild_strip(void)
         s_tiles[k] = lv_tileview_add_tile(s_tileview, (uint8_t)k, 0, LV_DIR_NONE);
         system_info_screen_init(s_tiles[k], &sys_cbs);
 
-        s_current_col = 0;
-        lv_obj_set_tile_id(s_tileview, 0, 0, LV_ANIM_OFF);
+        int col = (desired_col < 0) ? 0 : desired_col;
+        if (col >= s_total_cols) col = s_total_cols - 1;
+        s_current_col = col;
+        lv_obj_set_tile_id(s_tileview, (uint32_t)col, 0, LV_ANIM_OFF);
     } else {
         /* Active App: [0: Exit App warning] <-> [1..N: App Pages] <-> [N+1: System Info] */
         int n = active->page_count;
@@ -511,10 +561,63 @@ static void rebuild_strip(void)
         s_tiles[n + 1] = lv_tileview_add_tile(s_tileview, (uint8_t)(n + 1), 0, LV_DIR_NONE);
         system_info_screen_init(s_tiles[n + 1], &sys_cbs);
 
-        /* Abre sempre na página 1 do app (Col 1) */
-        s_current_col = 1;
-        lv_obj_set_tile_id(s_tileview, 1, 0, LV_ANIM_OFF);
+        /* Abre sempre na página 1 do app (Col 1) ou preserva desired_col */
+        int col = (desired_col < 0) ? 1 : desired_col;
+        if (col >= s_total_cols) col = s_total_cols - 1;
+        s_current_col = col;
+        lv_obj_set_tile_id(s_tileview, (uint32_t)col, 0, LV_ANIM_OFF);
     }
+}
+
+static void relayout_all_for_rotation(void)
+{
+    if (s_root == NULL) {
+        return;
+    }
+    int32_t dw = get_disp_w();
+    int32_t dh = get_disp_h();
+
+    bool was_on_sys_info = (s_current_col == (s_total_cols - 1));
+    int prev_col = s_current_col;
+    rebuild_strip_at_col(was_on_sys_info ? 999 : prev_col);
+
+    const app_desc_t *active = app_manager_get_active();
+    if (active != NULL && active->on_orientation_changed != NULL) {
+        active->on_orientation_changed(dw, dh);
+    }
+
+    if (s_sub_depth > 0) {
+        clear_sub_overlay();
+        render_top_subscreen();
+    }
+
+    if (s_mouse_x >= dw) s_mouse_x = dw - 1;
+    if (s_mouse_y >= dh) s_mouse_y = dh - 1;
+    if (s_mouse_x < 0) s_mouse_x = 0;
+    if (s_mouse_y < 0) s_mouse_y = 0;
+    if (s_mouse_cursor != NULL) {
+        lv_obj_set_pos(s_mouse_cursor, s_mouse_x, s_mouse_y);
+    }
+
+    if (s_passkey_popup != NULL) {
+        uint32_t pk = s_passkey_last_val;
+        uint8_t mac_copy[6];
+        bool has_mac = s_passkey_has_mac;
+        if (has_mac) {
+            memcpy(mac_copy, s_passkey_last_mac, 6);
+        }
+        shell_ui_show_passkey_popup(pk, has_mac ? mac_copy : NULL);
+    }
+}
+
+static void async_relayout_cb(void *arg)
+{
+    (void)arg;
+    if (!s_relayout_pending) {
+        return;
+    }
+    s_relayout_pending = false;
+    relayout_all_for_rotation();
 }
 
 static bool is_indev_still_registered(lv_indev_t *target)
@@ -718,6 +821,7 @@ static void hook_app_started(const app_desc_t *app)
         s_sub_depth--;
     }
     rebuild_strip();
+    s_relayout_pending = false;
 }
 
 static void hook_app_stopped(const app_desc_t *app)
@@ -761,28 +865,8 @@ static void hook_set_orientation(app_orientation_t orient)
     if (s_cfg.on_set_orientation != NULL) {
         s_cfg.on_set_orientation(orient);
     }
-    int32_t dw = get_disp_w();
-    int32_t dh = get_disp_h();
-
     if (s_tileview != NULL) {
-        lv_obj_set_size(s_tileview, dw, dh);
-        lv_obj_align(s_tileview, LV_ALIGN_CENTER, 0, 0);
-        for (int i = 0; i < s_total_cols; i++) {
-            if (s_tiles[i] != NULL) {
-                lv_obj_set_size(s_tiles[i], dw, dh);
-            }
-        }
-        lv_obj_set_tile_id(s_tileview, (uint32_t)s_current_col, 0, LV_ANIM_OFF);
-    }
-
-    const app_desc_t *active = app_manager_get_active();
-    if (active != NULL && active->on_orientation_changed != NULL) {
-        active->on_orientation_changed(dw, dh);
-    }
-
-    if (s_sub_depth > 0) {
-        clear_sub_overlay();
-        render_top_subscreen();
+        shell_ui_on_rotation_changed();
     }
 }
 
@@ -841,8 +925,18 @@ void shell_ui_refresh_launcher(void)
     }
 }
 
+void shell_ui_on_rotation_changed(void)
+{
+    if (s_root == NULL || s_relayout_pending) {
+        return;
+    }
+    s_relayout_pending = true;
+    (void)lv_async_call(async_relayout_cb, NULL);
+}
+
 void shell_ui_deinit(void)
 {
+    s_relayout_pending = false;
     shell_ui_hide_passkey_popup();
     shell_ui_set_mouse_visible(false);
     clear_focus_obj();
@@ -1474,12 +1568,14 @@ void shell_ui_handle_mouse_report(int16_t dx, int16_t dy, int8_t wheel, uint8_t 
     if (s_cfg.on_user_activity != NULL) {
         s_cfg.on_user_activity();
     }
+    int32_t max_x = get_disp_w() - 1;
+    int32_t max_y = get_disp_h() - 1;
     s_mouse_x += dx;
     s_mouse_y += dy;
     if (s_mouse_x < 0) s_mouse_x = 0;
-    if (s_mouse_x > 319) s_mouse_x = 319;
+    if (s_mouse_x > max_x) s_mouse_x = max_x;
     if (s_mouse_y < 0) s_mouse_y = 0;
-    if (s_mouse_y > 171) s_mouse_y = 171;
+    if (s_mouse_y > max_y) s_mouse_y = max_y;
     s_mouse_buttons = buttons;
 
     if (s_mouse_cursor != NULL) {
@@ -1502,21 +1598,39 @@ static void passkey_cancel_cb(lv_event_t *e)
 
 void shell_ui_show_passkey_popup(uint32_t passkey, const uint8_t mac[6])
 {
+    s_passkey_last_val = passkey;
+    if (mac != NULL) {
+        memcpy(s_passkey_last_mac, mac, 6);
+        s_passkey_has_mac = true;
+    } else {
+        s_passkey_has_mac = false;
+    }
+
     shell_ui_hide_passkey_popup();
+    int32_t dw = get_disp_w();
+    bool narrow = (dw < 240);
+    int32_t popup_w = narrow ? (dw - 12) : 260;
+    int32_t popup_h = narrow ? 168 : 126;
+
     s_passkey_popup = lv_obj_create(lv_layer_top());
-    lv_obj_set_size(s_passkey_popup, 260, 126);
+    lv_obj_set_size(s_passkey_popup, popup_w, popup_h);
     lv_obj_center(s_passkey_popup);
     lv_obj_set_style_bg_color(s_passkey_popup, lv_color_make(24, 28, 40), 0);
     lv_obj_set_style_border_color(s_passkey_popup, lv_color_make(0, 140, 255), 0);
     lv_obj_set_style_border_width(s_passkey_popup, 2, 0);
     lv_obj_set_style_radius(s_passkey_popup, 10, 0);
+    lv_obj_set_style_pad_hor(s_passkey_popup, 8, 0);
+    lv_obj_set_style_pad_ver(s_passkey_popup, 8, 0);
     lv_obj_set_flex_flow(s_passkey_popup, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(s_passkey_popup, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_row(s_passkey_popup, 4, 0);
+    lv_obj_set_style_pad_row(s_passkey_popup, narrow ? 8 : 4, 0);
     lv_obj_set_scrollable(s_passkey_popup, false);
 
     lv_obj_t *t = lv_label_create(s_passkey_popup);
     lv_label_set_text(t, "Parear Bluetooth");
+    lv_obj_set_width(t, popup_w - 16);
+    lv_obj_set_style_text_align(t, LV_TEXT_ALIGN_CENTER, 0);
+    lv_label_set_long_mode(t, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_style_text_font(t, &lv_font_montserrat_14, 0);
     lv_obj_set_style_text_color(t, lv_color_make(255, 255, 255), 0);
 
@@ -1526,11 +1640,17 @@ void shell_ui_show_passkey_popup(uint32_t passkey, const uint8_t mac[6])
     lv_obj_set_style_text_color(code, lv_color_make(255, 200, 0), 0);
 
     lv_obj_t *hint = lv_label_create(s_passkey_popup);
-    if (mac != NULL) {
-        lv_label_set_text_fmt(hint, "Digite no disp. (%02X:%02X) + Enter", mac[4], mac[5]);
+    if (s_passkey_has_mac) {
+        lv_label_set_text_fmt(hint,
+                              narrow ? "Digite (%02X:%02X) + Enter"
+                                     : "Digite no disp. (%02X:%02X) + Enter",
+                              s_passkey_last_mac[4], s_passkey_last_mac[5]);
     } else {
         lv_label_set_text(hint, "Digite no teclado + Enter");
     }
+    lv_obj_set_width(hint, popup_w - 16);
+    lv_obj_set_style_text_align(hint, LV_TEXT_ALIGN_CENTER, 0);
+    lv_label_set_long_mode(hint, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_style_text_font(hint, &lv_font_montserrat_10, 0);
     lv_obj_set_style_text_color(hint, lv_color_make(190, 200, 220), 0);
 
@@ -1598,6 +1718,7 @@ int shell_ui_get_focus_count(void)
 #else
 void shell_ui_init(const shell_ui_config_t *cfg) { (void)cfg; }
 void shell_ui_refresh_launcher(void) {}
+void shell_ui_on_rotation_changed(void) {}
 void shell_ui_deinit(void) {}
 bool shell_ui_open_app(const char *app_id) { return app_manager_launch(app_id); }
 void shell_ui_exit_app(void) { (void)app_manager_stop_active(); }

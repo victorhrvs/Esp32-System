@@ -16,6 +16,7 @@ static lv_obj_t *s_vals[SUMMARY_COUNT] = {0};
 static char s_speed_cache[16] = "";
 static char s_val_cache[SUMMARY_COUNT][24];
 static obd_nav_cb_t s_nav_cb = NULL;
+static bool s_narrow = false;
 
 static void speed_click_cb(lv_event_t *e)
 {
@@ -30,13 +31,18 @@ void obd_speed_screen_create(lv_obj_t *parent, obd_nav_cb_t on_goto_page)
     obd_speed_screen_destroy();
     s_nav_cb = on_goto_page;
 
+    lv_display_t *disp = lv_display_get_default();
+    int32_t dw = (disp != NULL) ? lv_display_get_horizontal_resolution(disp) : 320;
+    if (dw <= 0) dw = 320;
+    s_narrow = (dw < 240);
+
     lv_obj_set_style_bg_color(parent, lv_color_make(0, 0, 0), 0);
     lv_obj_set_style_bg_opa(parent, LV_OPA_COVER, 0);
     lv_obj_set_scrollable(parent, false);
 
     s_speed_btn = lv_button_create(parent);
-    lv_obj_set_size(s_speed_btn, 220, 96);
-    lv_obj_align(s_speed_btn, LV_ALIGN_TOP_MID, 0, 10);
+    lv_obj_set_size(s_speed_btn, s_narrow ? (dw - 8) : 220, s_narrow ? 160 : 96);
+    lv_obj_align(s_speed_btn, LV_ALIGN_TOP_MID, 0, s_narrow ? 34 : 10);
     lv_obj_set_style_bg_opa(s_speed_btn, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(s_speed_btn, 0, 0);
     lv_obj_set_style_shadow_width(s_speed_btn, 0, 0);
@@ -45,20 +51,33 @@ void obd_speed_screen_create(lv_obj_t *parent, obd_nav_cb_t on_goto_page)
 
     s_lbl_speed = lv_label_create(s_speed_btn);
     lv_label_set_text(s_lbl_speed, "--");
-    lv_obj_set_width(s_lbl_speed, 160);
+    lv_obj_set_width(s_lbl_speed, s_narrow ? 110 : 160);
     lv_obj_set_style_text_align(s_lbl_speed, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_text_color(s_lbl_speed, lv_color_make(205, 205, 205), 0);
     lv_obj_set_style_text_font(s_lbl_speed, &lv_font_montserrat_48, 0);
-    lv_obj_center(s_lbl_speed);
+    lv_obj_align(s_lbl_speed, LV_ALIGN_CENTER, 0, s_narrow ? -12 : 0);
     lv_obj_set_style_transform_pivot_x(s_lbl_speed, LV_PCT(50), 0);
     lv_obj_set_style_transform_pivot_y(s_lbl_speed, LV_PCT(50), 0);
-    lv_obj_set_style_transform_scale(s_lbl_speed, 512, 0);
+    lv_obj_set_style_transform_scale(s_lbl_speed, s_narrow ? 384 : 512, 0);
+
+    if (s_narrow) {
+        lv_obj_t *unit = lv_label_create(s_speed_btn);
+        lv_label_set_text(unit, "km/h");
+        lv_obj_set_style_text_font(unit, &lv_font_montserrat_14, 0);
+        lv_obj_set_style_text_color(unit, lv_color_make(130, 140, 160), 0);
+        lv_obj_align(unit, LV_ALIGN_BOTTOM_MID, 0, -14);
+    }
+
+    static const char *k_sub_labels[SUMMARY_COUNT] = { "km/L", "Bat", "Agua", "Ar" };
+    int32_t ring_sz = s_narrow ? 26 : 30;
+    int32_t dot_sz = s_narrow ? 16 : 20;
+    int32_t ring_y = s_narrow ? 242 : 114;
 
     for (int i = 0; i < SUMMARY_COUNT; i++) {
-        int cx = 40 + (i * 80);
+        int32_t cx = s_narrow ? (21 + (i * 43)) : (40 + (i * 80));
         lv_obj_t *ring = lv_obj_create(parent);
-        lv_obj_set_size(ring, 30, 30);
-        lv_obj_align(ring, LV_ALIGN_TOP_LEFT, cx - 15, 114);
+        lv_obj_set_size(ring, ring_sz, ring_sz);
+        lv_obj_align(ring, LV_ALIGN_TOP_LEFT, cx - (ring_sz / 2), ring_y);
         lv_obj_set_scrollable(ring, false);
         lv_obj_set_clickable(ring, false);
         lv_obj_set_style_radius(ring, LV_RADIUS_CIRCLE, 0);
@@ -69,7 +88,7 @@ void obd_speed_screen_create(lv_obj_t *parent, obd_nav_cb_t on_goto_page)
         s_rings[i] = ring;
 
         lv_obj_t *dot = lv_obj_create(ring);
-        lv_obj_set_size(dot, 20, 20);
+        lv_obj_set_size(dot, dot_sz, dot_sz);
         lv_obj_align(dot, LV_ALIGN_CENTER, 0, 0);
         lv_obj_set_scrollable(dot, false);
         lv_obj_set_clickable(dot, false);
@@ -81,12 +100,22 @@ void obd_speed_screen_create(lv_obj_t *parent, obd_nav_cb_t on_goto_page)
 
         lv_obj_t *val = lv_label_create(parent);
         lv_label_set_text(val, "--");
-        lv_obj_set_width(val, 76);
+        lv_obj_set_width(val, s_narrow ? 42 : 76);
         lv_obj_set_style_text_align(val, LV_TEXT_ALIGN_CENTER, 0);
         lv_obj_set_style_text_color(val, lv_color_make(220, 220, 220), 0);
-        lv_obj_set_style_text_font(val, &lv_font_montserrat_12, 0);
+        lv_obj_set_style_text_font(val, s_narrow ? &lv_font_montserrat_10 : &lv_font_montserrat_12, 0);
         lv_obj_align_to(val, ring, LV_ALIGN_OUT_BOTTOM_MID, 0, 4);
         s_vals[i] = val;
+
+        if (s_narrow) {
+            lv_obj_t *sub = lv_label_create(parent);
+            lv_label_set_text(sub, k_sub_labels[i]);
+            lv_obj_set_width(sub, 42);
+            lv_obj_set_style_text_align(sub, LV_TEXT_ALIGN_CENTER, 0);
+            lv_obj_set_style_text_color(sub, lv_color_make(105, 110, 125), 0);
+            lv_obj_set_style_text_font(sub, &lv_font_montserrat_10, 0);
+            lv_obj_align_to(sub, val, LV_ALIGN_OUT_BOTTOM_MID, 0, 1);
+        }
     }
 }
 
@@ -146,7 +175,7 @@ void obd_speed_screen_update(const obd_data_t *data, bool active_data,
     char buf[24];
 
     obd_color_consumption_rgb(data->fuel_cons, &r, &g, &b);
-    snprintf(buf, sizeof(buf), "%.1fkm/L", data->fuel_cons);
+    snprintf(buf, sizeof(buf), s_narrow ? "%.1f" : "%.1fkm/L", data->fuel_cons);
     set_dot(0, buf, r, g, b);
 
     obd_color_voltage_rgb(data->voltage, &r, &g, &b);

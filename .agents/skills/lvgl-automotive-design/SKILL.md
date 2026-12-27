@@ -72,7 +72,26 @@ Fontes permitidas (`lv_font_montserrat_*`): `10` (legendas/eixos/dicas), `12` (v
 
 ---
 
-## 6. Regras Obrigatórias LVGL 9.6
+## 6. Modo Vertical (`172×320`) e Rotação Global (4 Ângulos)
+
+O sistema suporta rotação global persistida em NVS nos ângulos **`0°`**, **`90°`**, **`180°`** e **`270°`**:
+- **Horizontal (`90°` / `270°`)**: `320×172` px (`narrow = false`), gap JD9853 `(0, 34)`.
+- **Vertical (`0°` / `180°`)**: `172×320` px (`narrow = true`), gap JD9853 `(34, 0)`.
+
+Regras obrigatórias de responsividade:
+1. **Leia sempre a resolução via `lv_display_get_default()`** (`lv_display_get_horizontal_resolution` / `lv_display_get_vertical_resolution`), nunca `lv_obj_get_width(parent)` antes do layout pass (pode retornar `0`). Em sub-telas, a altura útil do corpo é `dh - 30`.
+2. **Launcher em `172×320`**: grade **2×2** com até **4 cards por página** (`74×112 px`, `LV_FLEX_FLOW_ROW_WRAP`), barra superior `172×26` e dots na base.
+3. **System Info e listas em `172×320`**: fonte `montserrat_10`, `pad_hor = 6`, chaves concisas (`RAM`, `SD`, `Sincr. Bluetooth`, `Auto-recon. HID`), switches `34×18 px`, `lv_msgbox` com largura `160 px` e labels longos com `LV_LABEL_LONG_MODE_WRAP` ou `DOTS`.
+4. **OBD2 em `172×320`**:
+   - **Dashboard**: Dynamic Island no topo + grade **2×2** de cápsulas verticais (`82×138 px`, barra `14×98 px`, ticks à direita, nome rotacionado curto e alerta piscante `> 102 °C`).
+   - **Eficiência**: layout empilhado (métricas no topo, gráfico `172×182 px` no meio, barra **horizontal** TPS `152×14 px` na base com colchetes verdes superior/inferior).
+   - **Velocímetro**: hero `montserrat_48` com `transform_scale = 384` (`1.5×`) + `"km/h"` acima de 4 indicadores circulares compactos em 1 linha (`43 px` de passo, anel `26×26`, ponto `16×16`).
+5. **Relayout seguro**: ao alternar rotação dentro de `LV_EVENT_CLICKED` (ex.: `Configurações` ou `Config. Trackpad`), agende o rebuild via `shell_ui_on_rotation_changed()` (`lv_async_call`) para nunca destruir o widget emissor dentro do próprio callback.
+6. **Navegação**: swipe horizontal continua trocando páginas em ambos os modos, preservando o swipe vertical para rolagem de listas.
+
+---
+
+## 7. Regras Obrigatórias LVGL 9.6
 
 1. Use `ui_flex_list_create` / `ui_flex_list_add_button` (nunca `lv_list_*`).
 2. Não use APIs depreciadas `lv_obj_has_flag`/`lv_obj_add_flag`/`lv_obj_remove_flag`; use `lv_obj_is_hidden`, `lv_obj_set_hidden`, `lv_obj_is_clickable`, `lv_obj_is_scrollable`.

@@ -227,6 +227,7 @@ TEST_CASE("trackpad_storage clamp, addr static random e limite de peers", "[app_
     TEST_ASSERT_EQUAL_UINT8(TRACKPAD_SCROLL_SPD_MIN, trackpad_storage_clamp_scroll_speed(-1));
     TEST_ASSERT_EQUAL_UINT8(TRACKPAD_SCROLL_SPD_MAX, trackpad_storage_clamp_scroll_speed(10));
     TEST_ASSERT_EQUAL_INT(APP_ORIENTATION_SYSTEM, trackpad_storage_sanitize_orientation(99));
+    TEST_ASSERT_EQUAL_INT(APP_ORIENTATION_LANDSCAPE, trackpad_storage_sanitize_orientation(APP_ORIENTATION_LANDSCAPE));
 
     uint8_t addr[6] = {0};
     TEST_ASSERT_TRUE(trackpad_storage_get_ble_addr(addr));

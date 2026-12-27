@@ -3,6 +3,7 @@
 
 #include <windows.h>
 #include <stdbool.h>
+#include <stdint.h>
 #include "lvgl.h"
 #include "app_manager.h"
 
@@ -25,6 +26,8 @@ int pc_display_get_zoom(void);
 bool pc_display_set_zoom(int zoom);
 bool pc_display_set_logical_size(int hor_res, int ver_res);
 bool pc_display_get_logical_size(int *out_w, int *out_h);
+bool pc_display_set_rotation_deg(uint16_t deg);
+bool pc_display_save_bmp(const char *filepath);
 bool pc_display_get_multitouch(app_multitouch_state_t *out);
 bool pc_display_get_client_size(int *out_w, int *out_h);
 int pc_display_snap_zoom(int client_w, int client_h, WPARAM sizing_edge);
