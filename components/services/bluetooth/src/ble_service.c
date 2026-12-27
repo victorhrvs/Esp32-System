@@ -32,6 +32,7 @@ static bool s_scanning = false;
 static bool s_connected = false;
 static bool s_auto_reconnect_active = false;
 static volatile bool s_pending_deinit = false;
+static volatile bool s_deiniting = false;
 static uint32_t s_last_reconnect_ms = 0U;
 static ble_service_callbacks_t s_cbs = {0};
 static ble_service_ops_t s_custom_ops = {0};
@@ -774,6 +775,9 @@ static void hidh_event_cb(void *handler_args, esp_event_base_t base, int32_t id,
 static int ble_gap_listener_cb(struct ble_gap_event *event, void *arg)
 {
     (void)arg;
+    if (s_deiniting) {
+        return 0;
+    }
     if (event->type == BLE_GAP_EVENT_PASSKEY_ACTION) {
         struct ble_gap_conn_desc desc;
         uint8_t mac[6] = {0};
@@ -1118,6 +1122,9 @@ static void real_disconnect_hid(const uint8_t mac[6])
 static int ble_gap_event_cb(struct ble_gap_event *event, void *arg)
 {
     (void)arg;
+    if (s_deiniting) {
+        return 0;
+    }
     switch (event->type) {
         case BLE_GAP_EVENT_DISC: {
             if (s_obd_active && !s_obd_paused_for_wifi &&
@@ -1485,9 +1492,22 @@ static bool ensure_stack_active_locked(void)
     return ok;
 }
 
-static void maybe_deinit_stack_locked(void)
+static bool prepare_deinit_locked(void)
 {
     if (!s_active || has_any_stack_hold_locked()) {
+        return false;
+    }
+    s_deiniting = true;
+    s_active = false;
+    s_scanning = false;
+    s_connected = false;
+    s_device_count = 0;
+    return true;
+}
+
+static void finish_deinit_unlocked(bool do_deinit)
+{
+    if (!do_deinit) {
         return;
     }
     if (s_has_custom_ops && s_custom_ops.deinit_stack != NULL) {
@@ -1495,10 +1515,7 @@ static void maybe_deinit_stack_locked(void)
     } else {
         real_deinit_stack();
     }
-    s_active = false;
-    s_scanning = false;
-    s_connected = false;
-    s_device_count = 0;
+    s_deiniting = false;
 }
 
 void ble_service_register_callbacks(const ble_service_callbacks_t *callbacks)
@@ -1536,6 +1553,19 @@ void ble_service_set_ops(const ble_service_ops_t *ops)
 
 void ble_service_reset_for_test(void)
 {
+    bool do_deinit = false;
+    lock_ble();
+    if (s_active) {
+        s_refcount = 0;
+        s_auto_reconnect_active = false;
+        s_phone_server_enabled = false;
+        s_obd_active = false;
+        memset(s_hid_slots, 0, sizeof(s_hid_slots));
+        do_deinit = prepare_deinit_locked();
+    }
+    unlock_ble();
+    finish_deinit_unlocked(do_deinit);
+
     lock_ble();
     s_refcount = 0;
     s_active = false;
@@ -1543,6 +1573,7 @@ void ble_service_reset_for_test(void)
     s_connected = false;
     s_auto_reconnect_active = false;
     s_pending_deinit = false;
+    s_deiniting = false;
     s_last_reconnect_ms = 0U;
     s_device_count = 0;
     memset(s_devices, 0, sizeof(s_devices));
@@ -1570,6 +1601,11 @@ void ble_service_reset_for_test(void)
     s_has_last_connected_mac = false;
     memset(&s_custom_ops, 0, sizeof(s_custom_ops));
     s_has_custom_ops = false;
+#if !defined(HOST_TESTING) && !defined(PC_SIMULATOR)
+    s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
+    s_phone_conn_handle = BLE_HS_CONN_HANDLE_NONE;
+    s_obd_conn_handle = BLE_HS_CONN_HANDLE_NONE;
+#endif
     unlock_ble();
 }
 
@@ -1596,8 +1632,9 @@ void ble_service_release(void)
     }
     s_refcount--;
     int rc = s_refcount;
-    maybe_deinit_stack_locked();
+    bool do_deinit = prepare_deinit_locked();
     unlock_ble();
+    finish_deinit_unlocked(do_deinit);
     ESP_LOGI(TAG, "BLE released (refcount=%d)", rc);
 }
 
@@ -1734,9 +1771,10 @@ bool ble_service_connect_hid(const uint8_t mac[6], uint8_t addr_type, ble_hid_ty
     bool ok = s_has_custom_ops && s_custom_ops.connect_hid != NULL
                   ? s_custom_ops.connect_hid(mac, addr_type, s_hid_slots[slot].hid_type)
                   : real_connect_hid(mac, addr_type, s_hid_slots[slot].hid_type);
+    bool do_deinit = false;
     if (!ok) {
         memset(&s_hid_slots[slot], 0, sizeof(hid_slot_t));
-        maybe_deinit_stack_locked();
+        do_deinit = prepare_deinit_locked();
     } else if (s_has_custom_ops && s_custom_ops.connect_hid != NULL) {
         s_hid_slots[slot].connected = true;
         s_hid_slots[slot].connecting = false;
@@ -1744,6 +1782,7 @@ bool ble_service_connect_hid(const uint8_t mac[6], uint8_t addr_type, ble_hid_ty
         save_paired_hid_entry(mac, addr_type, s_hid_slots[slot].hid_type, s_hid_slots[slot].name);
     }
     unlock_ble();
+    finish_deinit_unlocked(do_deinit);
     notify_hid_state();
     return ok;
 }
@@ -1765,8 +1804,9 @@ void ble_service_disconnect_hid(const uint8_t mac[6])
             memset(&s_hid_slots[idx], 0, sizeof(hid_slot_t));
         }
         s_connected = (count_hid_slots_locked(true) > 0);
-        maybe_deinit_stack_locked();
+        bool do_deinit = prepare_deinit_locked();
         unlock_ble();
+        finish_deinit_unlocked(do_deinit);
         notify_hid_state();
         return;
     }
@@ -1829,8 +1869,9 @@ bool ble_service_forget_paired_hid(const uint8_t mac[6])
         if (system_config_load_paired_hids(list, SYSTEM_CONFIG_MAX_PAIRED_HIDS) == 0) {
             lock_ble();
             s_auto_reconnect_active = false;
-            maybe_deinit_stack_locked();
+            bool do_deinit = prepare_deinit_locked();
             unlock_ble();
+            finish_deinit_unlocked(do_deinit);
         }
         notify_hid_state();
     }
@@ -1843,8 +1884,9 @@ bool ble_service_set_auto_reconnect(bool enabled)
     if (!enabled) {
         lock_ble();
         s_auto_reconnect_active = false;
-        maybe_deinit_stack_locked();
+        bool do_deinit = prepare_deinit_locked();
         unlock_ble();
+        finish_deinit_unlocked(do_deinit);
     }
     return ok;
 }
@@ -1885,12 +1927,14 @@ void ble_service_tick(uint32_t now_ms)
     s_last_tick_ms = now_ms;
 
     if (s_pending_deinit) {
+        bool do_deinit = false;
         lock_ble();
         if (s_pending_deinit) {
             s_pending_deinit = false;
-            maybe_deinit_stack_locked();
+            do_deinit = prepare_deinit_locked();
         }
         unlock_ble();
+        finish_deinit_unlocked(do_deinit);
     }
 
     if (s_wake_active && s_wake_expires_ms != 0U &&
@@ -1976,6 +2020,10 @@ void ble_service_register_phone_callbacks(const ble_phone_callbacks_t *cbs)
 
 bool ble_service_set_phone_server_enabled(bool enabled)
 {
+    bool do_start_adv = false;
+    bool do_refresh_adv = false;
+    bool do_deinit = false;
+
     lock_ble();
     if (enabled == s_phone_server_enabled) {
         unlock_ble();
@@ -1988,15 +2036,23 @@ bool ble_service_set_phone_server_enabled(bool enabled)
             unlock_ble();
             return false;
         }
-        real_start_advertise();
+        do_start_adv = true;
     } else {
         s_phone_server_enabled = false;
         s_wake_active = false;
         s_wake_expires_ms = 0U;
-        real_refresh_advertise();
-        maybe_deinit_stack_locked();
+        do_deinit = prepare_deinit_locked();
+        do_refresh_adv = !do_deinit;
     }
     unlock_ble();
+
+    if (do_start_adv) {
+        real_start_advertise();
+    } else if (do_refresh_adv) {
+        real_refresh_advertise();
+    } else if (do_deinit) {
+        finish_deinit_unlocked(true);
+    }
     return true;
 }
 
@@ -2102,8 +2158,9 @@ void ble_service_obd_stop(void)
     s_obd_cccd_handle = 0;
     s_obd_notif_subscribed = false;
 #endif
-    maybe_deinit_stack_locked();
+    bool do_deinit = prepare_deinit_locked();
     unlock_ble();
+    finish_deinit_unlocked(do_deinit);
 }
 
 bool ble_service_obd_is_active(void)

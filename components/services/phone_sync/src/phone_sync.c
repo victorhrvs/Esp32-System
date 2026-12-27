@@ -158,11 +158,8 @@ static void register_ble_hooks(void)
     ble_service_register_phone_callbacks(&cbs);
 }
 
-static bool activate_locked(void)
+static bool bring_up_ble_unlocked(void)
 {
-    if (s_active) {
-        return true;
-    }
     register_ble_hooks();
     if (!ble_service_acquire()) {
         return false;
@@ -171,45 +168,56 @@ static bool activate_locked(void)
         ble_service_release();
         return false;
     }
-    s_active = true;
     return true;
 }
 
-static void deactivate_if_idle_locked(void)
+static void tear_down_ble_unlocked(void)
 {
-    if (!s_active || s_refcount > 0 || s_boot_hold) {
-        return;
-    }
     (void)ble_service_set_phone_server_enabled(false);
     ble_service_register_phone_callbacks(NULL);
     ble_service_release();
-    s_active = false;
-    s_phone_connected = false;
-    reset_gps_state_locked();
 }
 
 bool phone_sync_acquire(void)
 {
     lock_ps();
-    if (!activate_locked()) {
+    bool need_activate = !s_active;
+    s_refcount++;
+    if (need_activate) {
+        s_active = true;
+    }
+    unlock_ps();
+
+    if (need_activate && !bring_up_ble_unlocked()) {
+        lock_ps();
+        s_refcount--;
+        s_active = false;
         unlock_ps();
         return false;
     }
-    s_refcount++;
-    unlock_ps();
     return true;
 }
 
 void phone_sync_release(void)
 {
+    bool need_deactivate = false;
     lock_ps();
     if (s_refcount <= 0) {
         unlock_ps();
         return;
     }
     s_refcount--;
-    deactivate_if_idle_locked();
+    if (s_active && s_refcount == 0 && !s_boot_hold) {
+        s_active = false;
+        s_phone_connected = false;
+        reset_gps_state_locked();
+        need_deactivate = true;
+    }
     unlock_ps();
+
+    if (need_deactivate) {
+        tear_down_ble_unlocked();
+    }
 }
 
 int phone_sync_get_refcount(void)
@@ -230,25 +238,49 @@ bool phone_sync_boot_init(void)
     }
     lock_ps();
     s_boot_hold = true;
-    bool ok = activate_locked();
-    if (!ok) {
-        s_boot_hold = false;
+    bool need_activate = !s_active;
+    if (need_activate) {
+        s_active = true;
     }
     unlock_ps();
-    return ok;
+
+    if (need_activate && !bring_up_ble_unlocked()) {
+        lock_ps();
+        s_boot_hold = false;
+        s_active = false;
+        unlock_ps();
+        return false;
+    }
+    return true;
 }
 
 bool phone_sync_set_boot_enabled(bool enabled)
 {
     bool saved = system_config_save_phone_sync_boot(enabled);
+    bool need_activate = false;
+    bool need_deactivate = false;
+
     lock_ps();
     s_boot_hold = enabled;
-    if (enabled) {
-        (void)activate_locked();
-    } else {
-        deactivate_if_idle_locked();
+    if (enabled && !s_active) {
+        s_active = true;
+        need_activate = true;
+    } else if (!enabled && s_active && s_refcount == 0) {
+        s_active = false;
+        s_phone_connected = false;
+        reset_gps_state_locked();
+        need_deactivate = true;
     }
     unlock_ps();
+
+    if (need_activate && !bring_up_ble_unlocked()) {
+        lock_ps();
+        s_boot_hold = false;
+        s_active = false;
+        unlock_ps();
+    } else if (need_deactivate) {
+        tear_down_ble_unlocked();
+    }
     return saved;
 }
 
@@ -486,11 +518,9 @@ bool phone_sync_trigger_wake(void)
 
 void phone_sync_reset_for_test(void)
 {
+    bool was_active = false;
     lock_ps();
-    if (s_active) {
-        (void)ble_service_set_phone_server_enabled(false);
-        ble_service_release();
-    }
+    was_active = s_active;
     s_refcount = 0;
     s_boot_hold = false;
     s_active = false;
@@ -498,4 +528,8 @@ void phone_sync_reset_for_test(void)
     s_telemetry_provider = NULL;
     reset_gps_state_locked();
     unlock_ps();
+
+    if (was_active) {
+        tear_down_ble_unlocked();
+    }
 }

@@ -173,7 +173,7 @@ TEST_CASE("ble_service helpers puros OBD2 e wake Android", "[bluetooth]")
     char buf[24];
     TEST_ASSERT_EQUAL_UINT32(6, (uint32_t)ble_service_format_wake_payload(false, 0, buf, sizeof(buf)));
     TEST_ASSERT_EQUAL_STRING("IDLE:0", buf);
-    TEST_ASSERT_EQUAL_UINT32(8, (uint32_t)ble_service_format_wake_payload(true, 42, buf, sizeof(buf)));
+    TEST_ASSERT_EQUAL_UINT32(9, (uint32_t)ble_service_format_wake_payload(true, 42, buf, sizeof(buf)));
     TEST_ASSERT_EQUAL_STRING("CAR_ON:42", buf);
 
     /* Advertising service data [0x50, 0xFF, wake, seq] */
