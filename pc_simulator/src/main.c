@@ -323,7 +323,26 @@ static int run_hid_e2e_test(void)
     lv_indev_delete(touch);
     run_frames(1);
 
-    /* 2. Abre app_example via teclado (Launcher col 0 -> foco no card -> ENTER) */
+    /* 2. Atalho de engrenagem no topo abre Configuracoes; depois abre app_example via teclado */
+    send_hid_key(HID_ACTION_UP);
+    run_frames(1);
+    if (shell_ui_get_focus_index() != 0) {
+        fprintf(stderr, "FAIL: Launcher first focus item (gear pill) expected 0 got %d\n",
+                shell_ui_get_focus_index());
+        return 1;
+    }
+    send_hid_key(HID_ACTION_ENTER);
+    run_frames(2);
+    if (shell_ui_get_top_subscreen() != SHELL_SUBSCREEN_SETTINGS) {
+        fprintf(stderr, "FAIL: ENTER on Launcher gear pill did not open Settings (top=%d)\n",
+                (int)shell_ui_get_top_subscreen());
+        return 1;
+    }
+    send_hid_key(HID_ACTION_BACK);
+    run_frames(2);
+
+    /* DOWN -> gear (X=297), DOWN -> card mais proximo abaixo (Exemplo @ X=262) -> ENTER */
+    send_hid_key(HID_ACTION_DOWN);
     send_hid_key(HID_ACTION_DOWN);
     send_hid_key(HID_ACTION_ENTER);
     run_frames(3);
@@ -500,6 +519,66 @@ static int run_hid_e2e_test(void)
     }
     (void)phone_sync_set_boot_enabled(orig_ps);
 
+    /* Index 7: Formatar Cartao SD -> modal lv_msgbox navegavel via HID (Cancelar/Formatar/BACK) */
+    for (int i = 0; i < 4; i++) {
+        send_hid_key(HID_ACTION_DOWN);
+    }
+    run_frames(1);
+    if (shell_ui_get_focus_index() != 7) {
+        fprintf(stderr, "FAIL: Settings Formatar SD expected index 7 got %d\n",
+                shell_ui_get_focus_index());
+        return 1;
+    }
+    send_hid_key(HID_ACTION_ENTER);
+    run_frames(2);
+    if (shell_ui_get_focus_count() != 2 || shell_ui_get_focus_index() != 0) {
+        fprintf(stderr, "FAIL: Formatar SD modal expected focus 0/2 (Cancelar), got %d/%d\n",
+                shell_ui_get_focus_index(), shell_ui_get_focus_count());
+        return 1;
+    }
+    send_hid_key(HID_ACTION_RIGHT);
+    run_frames(1);
+    if (shell_ui_get_focus_index() != 1) {
+        fprintf(stderr, "FAIL: Formatar SD modal RIGHT expected focus 1 (Formatar), got %d\n",
+                shell_ui_get_focus_index());
+        return 1;
+    }
+    send_hid_key(HID_ACTION_LEFT);
+    run_frames(1);
+    if (shell_ui_get_focus_index() != 0) {
+        fprintf(stderr, "FAIL: Formatar SD modal LEFT expected focus 0 (Cancelar), got %d\n",
+                shell_ui_get_focus_index());
+        return 1;
+    }
+    send_hid_key(HID_ACTION_BACK);
+    run_frames(2);
+    if (shell_ui_get_top_subscreen() != SHELL_SUBSCREEN_SETTINGS ||
+        shell_ui_get_focus_count() <= 2) {
+        fprintf(stderr, "FAIL: BACK did not close Formatar SD modal cleanly (top=%d cnt=%d)\n",
+                (int)shell_ui_get_top_subscreen(), shell_ui_get_focus_count());
+        return 1;
+    }
+    /* Reabre para garantir que s_confirm_box foi limpo no BACK e confirma formatacao mock */
+    send_hid_key(HID_ACTION_UP);
+    run_frames(1);
+    send_hid_key(HID_ACTION_ENTER);
+    run_frames(2);
+    if (shell_ui_get_focus_count() != 2 || shell_ui_get_focus_index() != 0) {
+        fprintf(stderr, "FAIL: Formatar SD modal did not reopen cleanly (idx=%d cnt=%d)\n",
+                shell_ui_get_focus_index(), shell_ui_get_focus_count());
+        return 1;
+    }
+    send_hid_key(HID_ACTION_RIGHT);
+    run_frames(1);
+    send_hid_key(HID_ACTION_ENTER);
+    run_frames(2);
+    if (shell_ui_get_top_subscreen() != SHELL_SUBSCREEN_SETTINGS ||
+        shell_ui_get_focus_count() <= 2) {
+        fprintf(stderr, "FAIL: Confirming Formatar SD modal failed to close cleanly (top=%d cnt=%d)\n",
+                (int)shell_ui_get_top_subscreen(), shell_ui_get_focus_count());
+        return 1;
+    }
+
     send_hid_key(HID_ACTION_BACK);
     run_frames(2);
     if (shell_ui_get_top_subscreen() != SHELL_SUBSCREEN_NONE) {
@@ -634,8 +713,8 @@ static int run_pointer_swipe_over_buttons_test(void)
     shell_ui_handle_home_button();
     run_frames(3);
 
-    /* 1. Swipe left starting ON TOP of Launcher card "Exemplo" (card 0 @ X=58 with 3 apps) */
-    sim_ptr_drag(indev, 58, 89, 5, 89, 6);
+    /* 1. Swipe left starting ON TOP of Launcher card "Exemplo" (card 2 @ X=262) */
+    sim_ptr_drag(indev, 262, 90, 120, 90, 6);
     if (app_example_is_running() || shell_ui_get_current_col() != 1) {
         fprintf(stderr, "FAIL: swipe over Launcher card failed (running=%d col=%d)\n",
                 (int)app_example_is_running(), shell_ui_get_current_col());
@@ -667,9 +746,9 @@ static int run_pointer_swipe_over_buttons_test(void)
         lv_indev_delete(indev);
         return 1;
     }
-    sim_ptr_step(indev, true, 58, 89, 2);
-    sim_ptr_step(indev, true, 61, 90, 1); /* 3 px jitter: still a click */
-    sim_ptr_step(indev, false, 61, 90, 3);
+    sim_ptr_step(indev, true, 262, 90, 2);
+    sim_ptr_step(indev, true, 265, 91, 1); /* 3 px jitter: still a click */
+    sim_ptr_step(indev, false, 265, 91, 3);
     if (!app_example_is_running() || shell_ui_get_current_col() != 1) {
         fprintf(stderr, "FAIL: normal tap on Launcher card did not open app (running=%d col=%d)\n",
                 (int)app_example_is_running(), shell_ui_get_current_col());
@@ -749,6 +828,15 @@ static int save_shot(const char *dir, const char *name)
 static int run_capture_portrait(const char *dir)
 {
     CreateDirectoryA(dir, NULL);
+    int rc = 0;
+
+    /* 0. Horizontal Launcher (with live GPS icon) */
+    phone_sync_on_connection_changed(true);
+    phone_sync_on_gps_payload("-23.5505,-46.6333,72.5,5.0", lv_tick_get());
+    pc_mocks_set_rotation(90U);
+    shell_ui_handle_home_button();
+    rc |= save_shot(dir, "00_launcher_landscape.bmp");
+
     pc_mocks_set_rotation(0U);
     run_frames(4);
     int lw = 0, lh = 0;
@@ -758,13 +846,11 @@ static int run_capture_portrait(const char *dir)
         return 1;
     }
 
-    int rc = 0;
-    /* 1. Launcher */
+    /* 1. Launcher vertical */
     shell_ui_handle_home_button();
     rc |= save_shot(dir, "01_launcher.bmp");
 
     /* 2. System Info (with green GPS icon) */
-    phone_sync_on_connection_changed(true);
     phone_sync_on_gps_payload("-23.5505,-46.6333,72.5,5.0", lv_tick_get());
     shell_ui_goto_col(shell_ui_get_total_cols() - 1);
     run_frames(2);
@@ -1665,9 +1751,9 @@ int main(int argc, char **argv)
         .get_multitouch = pc_cb_get_multitouch,
     };
     shell_ui_init(&ui_cfg);
-    (void)app_manager_register(app_example_get_desc());
     (void)app_manager_register(app_obd2_get_desc());
     (void)app_manager_register(app_trackpad_get_desc());
+    (void)app_manager_register(app_example_get_desc());
     shell_ui_refresh_launcher();
     pc_mocks_init(disp);
 

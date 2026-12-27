@@ -141,8 +141,9 @@ static bool trackpad_wants_keep_screen_on(void)
 static const app_desc_t s_trackpad_desc = {
     .id = "app_trackpad",
     .name = "Trackpad",
+    .subtitle = "Mouse HID",
     .icon_symbol = LV_SYMBOL_BLUETOOTH,
-    .accent_color_hex = 0x0056A5,
+    .accent_color_hex = 0x0A84FF,
     .page_count = 1,
     .capture_touch_gestures = true,
     .on_start = trackpad_on_start,

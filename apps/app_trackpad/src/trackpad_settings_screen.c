@@ -183,6 +183,16 @@ static void on_forget_cancel_cb(lv_event_t *e)
     close_confirm_msgbox(ctx);
 }
 
+static void on_confirm_box_delete_cb(lv_event_t *e)
+{
+    if (lv_event_get_code(e) == LV_EVENT_DELETE) {
+        app_trackpad_ctx_t *ctx = (app_trackpad_ctx_t *)lv_event_get_user_data(e);
+        if (ctx != NULL && (lv_obj_t *)lv_event_get_target(e) == ctx->confirm_msgbox) {
+            ctx->confirm_msgbox = NULL;
+        }
+    }
+}
+
 static void on_forget_click(lv_event_t *e)
 {
     if (lv_event_get_code(e) != LV_EVENT_CLICKED) {
@@ -198,13 +208,16 @@ static void on_forget_click(lv_event_t *e)
         narrow = true;
     }
     lv_obj_t *mb = lv_msgbox_create(NULL);
+    lv_obj_add_event_cb(mb, on_confirm_box_delete_cb, LV_EVENT_DELETE, ctx);
     lv_obj_set_width(mb, narrow ? 160 : 250);
     lv_msgbox_add_title(mb, "Esquecer BLE?");
     lv_msgbox_add_text(mb, "Remove apenas bonds do Trackpad.");
-    lv_obj_t *btn_yes = lv_msgbox_add_footer_button(mb, "Esquecer");
     lv_obj_t *btn_no = lv_msgbox_add_footer_button(mb, "Cancelar");
-    lv_obj_add_event_cb(btn_yes, on_forget_confirm_cb, LV_EVENT_CLICKED, ctx);
+    lv_obj_set_style_bg_color(btn_no, lv_color_make(55, 58, 74), 0);
+    lv_obj_t *btn_yes = lv_msgbox_add_footer_button(mb, "Esquecer");
+    lv_obj_set_style_bg_color(btn_yes, lv_color_make(190, 30, 30), 0);
     lv_obj_add_event_cb(btn_no, on_forget_cancel_cb, LV_EVENT_CLICKED, ctx);
+    lv_obj_add_event_cb(btn_yes, on_forget_confirm_cb, LV_EVENT_CLICKED, ctx);
     lv_obj_center(mb);
     ctx->confirm_msgbox = mb;
 }

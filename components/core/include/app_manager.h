@@ -41,6 +41,7 @@ typedef struct {
 typedef struct {
     const char *id;
     const char *name;
+    const char *subtitle;
     const char *icon_symbol;
     uint32_t accent_color_hex;
     uint8_t page_count;

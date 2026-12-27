@@ -358,8 +358,9 @@ static void ex_periodic_tick(uint32_t dt_ms)
 static const app_desc_t s_desc = {
     .id = "app_example",
     .name = "Exemplo",
+    .subtitle = "Contador",
     .icon_symbol = LV_SYMBOL_PLAY,
-    .accent_color_hex = 0x00A859,
+    .accent_color_hex = 0x8B5CF6,
     .page_count = 2,
     .on_start = ex_start,
     .on_stop = ex_stop,

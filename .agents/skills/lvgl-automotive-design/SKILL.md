@@ -38,7 +38,7 @@ Para tabelas exatas de cores RGB, dimensões e snippets em C, consulte [Design T
 
 ## 3. Convenções das Telas do Sistema
 
-- **Launcher horizontal**: até **3 cards por página** (`92×106 px`), ícone circular colorido, título em `montserrat_12`, relógio discreto no topo e pontos de paginação na base.
+- **Launcher horizontal**: fundo obsidiana `RGB(11, 13, 18)`, barra superior de `28 px` (relógio + data à esquerda; `GPS`, `BT`, `Wi-Fi`, bateria e botão clicável de engrenagem à direita), até **3 cards por página** (`94×104 px`, `radius = 13`), gradiente vertical suave + borda `1 px` tingida na cor do app, ícone *squircle* (`42×42`, `radius = 11`), título `montserrat_12`, subtítulo `montserrat_10` e pontos de paginação na base.
 - **Tela de Saída de App (`Col 0`)**: fundo `RGB(24, 16, 18)` com ícone/borda de aviso em âmbar/vermelho, instrução clara de toque para sair e dica de swipe para retornar sem pausar.
 - **System Info**: cabeçalho com ícones de status (`GPS`, `SD`, `BT`, `Wi-Fi`), lista `ui_flex_list` com telemetria (`Hora`, `Chip`, `Temp`, `Freq`, `Brilho`, `RAM`, `PSRAM`, `Flash`, `SD`, `Bateria`), slider de brilho e itens de rodapé (`Config. <App>`, `Configurações`, `Voltar ao Launcher`).
   - Ícone `GPS`: `LV_OPA_30` branco (desconectado), `LV_OPA_COVER` branco (celular conectado sem fix), `LV_OPA_COVER` verde `RGB(0, 168, 89)` (GPS/velocidade válidos).
@@ -80,7 +80,7 @@ O sistema suporta rotação global persistida em NVS nos ângulos **`0°`**, **`
 
 Regras obrigatórias de responsividade:
 1. **Leia sempre a resolução via `lv_display_get_default()`** (`lv_display_get_horizontal_resolution` / `lv_display_get_vertical_resolution`), nunca `lv_obj_get_width(parent)` antes do layout pass (pode retornar `0`). Em sub-telas, a altura útil do corpo é `dh - 30`.
-2. **Launcher em `172×320`**: grade **2×2** com até **4 cards por página** (`74×112 px`, `LV_FLEX_FLOW_ROW_WRAP`), barra superior `172×26` e dots na base.
+2. **Launcher em `172×320`**: fundo obsidiana `RGB(11, 13, 18)`, barra de status slim (`172×22`: data + `GPS`/`BT`/`Wi-Fi`/bateria), relógio hero `montserrat_24` + botão clicável de engrenagem (`38×26`), layout **Bento inteligente**: 3 apps → **1+2** (card destaque `156×82` + 2 verticais `74×116`), 4 apps → grade **2×2** (`74×98`), 1–2 apps → cards horizontais (`156×84`). Cada app usa cor distinta, gradiente vertical, borda `1 px` tingida, ícone *squircle* e subtítulo curto (`app_desc_t.subtitle`).
 3. **System Info e listas em `172×320`**: fonte `montserrat_10`, `pad_hor = 6`, chaves concisas (`RAM`, `SD`, `Sincr. Bluetooth`, `Auto-recon. HID`), switches `34×18 px`, `lv_msgbox` com largura `160 px` e labels longos com `LV_LABEL_LONG_MODE_WRAP` ou `DOTS`.
 4. **OBD2 em `172×320`**:
    - **Dashboard**: Dynamic Island no topo + grade **2×2** de cápsulas verticais (`82×138 px`, barra `14×98 px`, ticks à direita, nome rotacionado curto e alerta piscante `> 102 °C`).

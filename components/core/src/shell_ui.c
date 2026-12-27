@@ -525,7 +525,7 @@ static void rebuild_strip_at_col(int desired_col)
 
         for (int i = 0; i < k; i++) {
             s_tiles[i] = lv_tileview_add_tile(s_tileview, (uint8_t)i, 0, LV_DIR_NONE);
-            launcher_screen_create_page(s_tiles[i], i, k, on_launcher_open_app);
+            launcher_screen_create_page(s_tiles[i], i, k, on_launcher_open_app, on_sys_open_settings);
         }
 
         s_tiles[k] = lv_tileview_add_tile(s_tileview, (uint8_t)k, 0, LV_DIR_NONE);
@@ -1179,7 +1179,9 @@ static bool is_focusable_widget(lv_obj_t *obj)
     if (lv_obj_has_state(obj, LV_STATE_DISABLED)) {
         return false;
     }
-    if (lv_obj_check_type(obj, &lv_button_class)) {
+    if (lv_obj_check_type(obj, &lv_button_class) ||
+        lv_obj_check_type(obj, &lv_msgbox_footer_button_class) ||
+        lv_obj_check_type(obj, &lv_msgbox_header_button_class)) {
         return lv_obj_is_clickable(obj) || ui_flex_list_is_item(obj);
     }
     if (lv_obj_check_type(obj, &lv_switch_class) ||
@@ -1261,6 +1263,15 @@ static lv_obj_t *find_active_msgbox(void)
         lv_obj_t *c = lv_obj_get_child(top, i);
         if (lv_obj_check_type(c, &lv_msgbox_class)) {
             return c;
+        }
+        if (lv_obj_check_type(c, &lv_msgbox_backdrop_class)) {
+            uint32_t bcnt = lv_obj_get_child_count(c);
+            for (int32_t j = (int32_t)bcnt - 1; j >= 0; j--) {
+                lv_obj_t *mc = lv_obj_get_child(c, j);
+                if (lv_obj_check_type(mc, &lv_msgbox_class)) {
+                    return mc;
+                }
+            }
         }
     }
     return NULL;
@@ -1473,7 +1484,19 @@ void shell_ui_handle_hid_event(const hid_event_t *ev)
             }
             (void)lv_obj_send_event(target, LV_EVENT_VALUE_CHANGED, NULL);
         } else {
+            bool had_modal = (find_active_msgbox() != NULL);
             (void)lv_obj_send_event(target, LV_EVENT_CLICKED, NULL);
+            if (!had_modal) {
+                lv_obj_t *mb = find_active_msgbox();
+                if (mb != NULL) {
+                    hid_focus_item_t mb_items[MAX_FOCUS_ITEMS];
+                    int mb_count = collect_sorted_focusables(mb, mb_items, MAX_FOCUS_ITEMS);
+                    if (mb_count > 0) {
+                        set_focus_visible(true);
+                        set_focus_obj((lv_obj_t *)mb_items[0].user_ptr);
+                    }
+                }
+            }
         }
     }
 }

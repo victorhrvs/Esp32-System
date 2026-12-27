@@ -31,8 +31,8 @@
 
 - Barra de título utilitária: `320 × 30 px`
 - Lista flexível: `304 × 106 px` (ou `304 × 130 px` sem barra de status)
-- Card do Launcher: `92 × 104 px`, espaçamento `10 px`, margem lateral `12 px` (3 cards = `320 px`)
-- Dots de paginação: `6 px` inativo / `16×6 px` ativo, centralizados em `Y = -6` da base
+- Card do Launcher horizontal: `94 × 104 px`, `radius = 13`, *squircle* `42 × 42 px` (`radius = 11`), espaçamento `8 px`, margem lateral `10 px` (3 cards = `320 px`)
+- Dots de paginação: `6 px` inativo / `18×6 px` ativo (`RGB(10, 132, 255)`), centralizados em `Y = -6` (horizontal) / `-8` (vertical) da base
 - Alvos de toque `< Voltar`: `lv_obj_set_ext_click_area(btn, 10)`
 - Grid de 4 colunas (OBD2 / telemetria): centros em `X = 40, 120, 200, 280` (passo `80 px`)
 - Barra vertical em cápsula: `14 × 110 px`, `LV_RADIUS_CIRCLE`, `Y = 30`, ticks a `+4 px` à direita (`8 px` major / `4 px` minor, `2 px` espessura)
@@ -44,7 +44,7 @@
 
 - Barra de título utilitária: `172 × 30 px`, botão `<` `32 × 22 px`, título alinhado em `X = 38`, largura `128 px` (`DOTS`)
 - Lista flexível: `164 × 262 px` (System Info) ou `164 × 262 px` (Settings/OBD2 sub-telas com status embaixo), fonte `montserrat_10`, `pad_hor = 6`, switch `34 × 18 px`
-- Card do Launcher (2×2): `74 × 112 px`, `badge 44 × 44 px`, `pad_column = 8`, `pad_row = 10` (até 4 cards/página)
+- Launcher vertical (Bento): fundo `RGB(11, 13, 18)`, status `172 × 22 px`, relógio hero `172 × 42 px`, área de cards `172 × 226 px` (`Y = 72`): **3 apps (1+2)** = destaque `156 × 82 px` + 2 cards `74 × 116 px`; **4 apps (2×2)** = `74 × 98 px`
 - `lv_msgbox` modal: largura `160 px`
 - OBD2 Dashboard (2×2): células `82 × 138 px` em `(2, 32)`, `(88, 32)`, `(2, 176)`, `(88, 176)`, barra `14 × 98 px`
 - OBD2 Eficiência: cabeçalho em 2 linhas (`Y = 4..40`), gráfico `172 × 182 px` (`Y = 44`), barra horizontal TPS `152 × 14 px` (`Y = 258`) com colchetes verdes superior/inferior

@@ -569,9 +569,9 @@ void app_main(void)
         shell_ui_init(&ui_cfg);
 
         /* Registra aplicativos disponíveis (nenhum é iniciado no boot) */
-        (void)app_manager_register(app_example_get_desc());
         (void)app_manager_register(app_obd2_get_desc());
         (void)app_manager_register(app_trackpad_get_desc());
+        (void)app_manager_register(app_example_get_desc());
         shell_ui_refresh_launcher();
         lvgl_port_unlock();
     }

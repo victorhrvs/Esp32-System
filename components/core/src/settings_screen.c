@@ -143,6 +143,15 @@ static void confirm_no_cb(lv_event_t *e)
     }
 }
 
+static void confirm_box_delete_cb(lv_event_t *e)
+{
+    if (lv_event_get_code(e) == LV_EVENT_DELETE) {
+        if ((lv_obj_t *)lv_event_get_target(e) == s_confirm_box) {
+            s_confirm_box = NULL;
+        }
+    }
+}
+
 static void format_btn_cb(lv_event_t *e)
 {
     if (lv_event_get_code(e) != LV_EVENT_CLICKED || s_confirm_box != NULL) {
@@ -154,10 +163,12 @@ static void format_btn_cb(lv_event_t *e)
     bool narrow = (dw > 0 && dw < 240);
 
     s_confirm_box = lv_msgbox_create(NULL);
+    lv_obj_add_event_cb(s_confirm_box, confirm_box_delete_cb, LV_EVENT_DELETE, NULL);
     lv_obj_set_width(s_confirm_box, narrow ? 160 : 250);
     lv_msgbox_add_title(s_confirm_box, "Formatar SD");
     lv_msgbox_add_text(s_confirm_box, "Apagar todos os dados do cartao SD?");
     lv_obj_t *btn_cancel = lv_msgbox_add_footer_button(s_confirm_box, "Cancelar");
+    lv_obj_set_style_bg_color(btn_cancel, lv_color_make(55, 58, 74), 0);
     lv_obj_t *btn_yes = lv_msgbox_add_footer_button(s_confirm_box, "Formatar");
     lv_obj_set_style_bg_color(btn_yes, lv_color_make(190, 30, 30), 0);
     lv_obj_add_event_cb(btn_cancel, confirm_no_cb, LV_EVENT_CLICKED, NULL);

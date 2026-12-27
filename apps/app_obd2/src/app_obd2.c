@@ -208,8 +208,9 @@ static bool obd2_on_hid_event(const hid_event_t *ev)
 static const app_desc_t s_app_obd2_desc = {
     .id = "app_obd2",
     .name = "OBD2 Civic",
+    .subtitle = "Civic LX - BLE",
     .icon_symbol = LV_SYMBOL_CHARGE,
-    .accent_color_hex = 0x00A859,
+    .accent_color_hex = 0x00B865,
     .page_count = 3,
     .on_start = obd2_on_start,
     .on_stop = obd2_on_stop,
