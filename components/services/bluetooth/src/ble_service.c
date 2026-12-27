@@ -66,7 +66,40 @@ static uint32_t s_last_tick_ms = 0U;
 static uint8_t s_last_connected_mac[6] = {0};
 static bool s_has_last_connected_mac = false;
 
+/* Estado modo exclusivo BLE HID Mouse (Trackpad) */
+static volatile bool s_hid_mouse_active = false;
+static volatile ble_hid_mouse_state_t s_hid_mouse_state = BLE_HID_MOUSE_OFF;
+static ble_hid_mouse_config_t s_hid_mouse_cfg = {0};
+static char s_hid_mouse_name[BLE_SERVICE_MAX_NAME_LEN] = "ESP32-S3 Trackpad";
+static uint8_t s_hid_mouse_addr[6] = {0};
+static bool s_saved_phone_server_enabled = false;
+static bool s_saved_auto_reconnect_active = false;
+static ble_hid_mouse_send_hook_t s_hid_mouse_send_hook = NULL;
+
 /* --- Helpers puros testaveis --- */
+
+void ble_service_format_static_random_addr(uint8_t addr[6])
+{
+    if (addr == NULL) {
+        return;
+    }
+    /* BLE Core Spec: Random Static Address exige bits 47:46 = 11 (MSB de addr[5] = 0xC0) */
+    addr[5] = (uint8_t)((addr[5] & 0x3FU) | 0xC0U);
+
+    uint8_t or_low = 0U;
+    uint8_t and_low = 0xFFU;
+    for (int i = 0; i < 5; i++) {
+        or_low |= addr[i];
+        and_low &= addr[i];
+    }
+    uint8_t top_low = (uint8_t)(addr[5] & 0x3FU);
+    /* Nao pode ter todos os 46 bits iguais a 0 nem todos iguais a 1 */
+    if ((or_low | top_low) == 0U) {
+        addr[0] = 0x01U;
+    } else if (and_low == 0xFFU && top_low == 0x3FU) {
+        addr[0] = 0xFEU;
+    }
+}
 
 uint32_t ble_service_calc_reconnect_delay_ms(uint8_t attempt)
 {
@@ -264,6 +297,7 @@ static bool has_any_stack_hold_locked(void)
 
 #if !defined(HOST_TESTING) && !defined(PC_SIMULATOR)
 #include "esp_hidh.h"
+#include "esp_hidd.h"
 #include "esp_random.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -290,6 +324,9 @@ static uint16_t s_obd_notify_handle = 0;
 static uint16_t s_obd_cccd_handle = 0;
 static uint16_t s_obd_svc_end_handle = 0;
 static bool s_obd_notif_subscribed = false;
+
+static esp_hidd_dev_t *s_hidd_dev = NULL;
+static uint16_t s_hidd_conn_handle = BLE_HS_CONN_HANDLE_NONE;
 
 static volatile bool s_host_synced = false;
 static volatile bool s_pending_scan = false;
@@ -1478,6 +1515,272 @@ static void real_refresh_advertise(void) {}
 static bool send_phone_wake_notify(void) { return s_phone_connected; }
 #endif
 
+static void notify_hid_mouse_state(ble_hid_mouse_state_t st)
+{
+    s_hid_mouse_state = st;
+    if (s_hid_mouse_cfg.on_state_changed != NULL) {
+        s_hid_mouse_cfg.on_state_changed(st);
+    }
+}
+
+#if !defined(HOST_TESTING) && !defined(PC_SIMULATOR)
+
+/* Report Map padrao de mouse relativo (4 bytes: buttons, dx, dy, wheel; sem Report ID) */
+static const unsigned char s_mouse_report_map[] = {
+    0x05, 0x01, /* USAGE_PAGE (Generic Desktop) */
+    0x09, 0x02, /* USAGE (Mouse) */
+    0xA1, 0x01, /* COLLECTION (Application) */
+    0x09, 0x01, /*   USAGE (Pointer) */
+    0xA1, 0x00, /*   COLLECTION (Physical) */
+    0x05, 0x09, /*     USAGE_PAGE (Button) */
+    0x19, 0x01, /*     USAGE_MINIMUM (Button 1) */
+    0x29, 0x03, /*     USAGE_MAXIMUM (Button 3) */
+    0x15, 0x00, /*     LOGICAL_MINIMUM (0) */
+    0x25, 0x01, /*     LOGICAL_MAXIMUM (1) */
+    0x95, 0x03, /*     REPORT_COUNT (3) */
+    0x75, 0x01, /*     REPORT_SIZE (1) */
+    0x81, 0x02, /*     INPUT (Data,Var,Abs) */
+    0x95, 0x01, /*     REPORT_COUNT (1) */
+    0x75, 0x05, /*     REPORT_SIZE (5) */
+    0x81, 0x03, /*     INPUT (Cnst,Var,Abs) */
+    0x05, 0x01, /*     USAGE_PAGE (Generic Desktop) */
+    0x09, 0x30, /*     USAGE (X) */
+    0x09, 0x31, /*     USAGE (Y) */
+    0x09, 0x38, /*     USAGE (Wheel) */
+    0x15, 0x81, /*     LOGICAL_MINIMUM (-127) */
+    0x25, 0x7F, /*     LOGICAL_MAXIMUM (127) */
+    0x75, 0x08, /*     REPORT_SIZE (8) */
+    0x95, 0x03, /*     REPORT_COUNT (3) */
+    0x81, 0x06, /*     INPUT (Data,Var,Rel) */
+    0xC0,       /*   END_COLLECTION */
+    0xC0        /* END_COLLECTION */
+};
+
+static esp_hid_raw_report_map_t s_mouse_report_maps[] = {
+    {
+        .data = s_mouse_report_map,
+        .len = sizeof(s_mouse_report_map),
+    },
+};
+
+static esp_hid_device_config_t s_mouse_hidd_cfg = {
+    .vendor_id = 0x16C0,
+    .product_id = 0x05DF,
+    .version = 0x0100,
+    .device_name = s_hid_mouse_name,
+    .manufacturer_name = "Waveshare ESP32-S3",
+    .serial_number = "TRK-0001",
+    .report_maps = s_mouse_report_maps,
+    .report_maps_len = 1,
+};
+
+static int hidd_gap_event_cb(struct ble_gap_event *event, void *arg);
+
+static void hidd_start_advertise(void)
+{
+    if (!s_hid_mouse_active || s_deiniting || !s_host_synced) {
+        return;
+    }
+    if (s_hidd_conn_handle != BLE_HS_CONN_HANDLE_NONE) {
+        return;
+    }
+    if (ble_gap_adv_active()) {
+        return;
+    }
+
+    struct ble_hs_adv_fields fields;
+    memset(&fields, 0, sizeof(fields));
+    fields.flags = BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP;
+    fields.appearance = ESP_HID_APPEARANCE_MOUSE;
+    fields.appearance_is_present = 1;
+    fields.tx_pwr_lvl_is_present = 1;
+    fields.tx_pwr_lvl = BLE_HS_ADV_TX_PWR_LVL_AUTO;
+    fields.name = (uint8_t *)s_hid_mouse_name;
+    fields.name_len = (uint8_t)strlen(s_hid_mouse_name);
+    fields.name_is_complete = 1;
+
+    static const ble_uuid16_t hid_uuid = BLE_UUID16_INIT(0x1812);
+    fields.uuids16 = &hid_uuid;
+    fields.num_uuids16 = 1;
+    fields.uuids16_is_complete = 1;
+
+    int rc = ble_gap_adv_set_fields(&fields);
+    if (rc != 0) {
+        ESP_LOGE(TAG, "HIDD adv set fields failed: rc=%d", rc);
+        return;
+    }
+
+    struct ble_gap_adv_params adv_params;
+    memset(&adv_params, 0, sizeof(adv_params));
+    adv_params.conn_mode = BLE_GAP_CONN_MODE_UND;
+    adv_params.disc_mode = BLE_GAP_DISC_MODE_GEN;
+    adv_params.itvl_min = BLE_GAP_ADV_ITVL_MS(30);
+    adv_params.itvl_max = BLE_GAP_ADV_ITVL_MS(50);
+
+    rc = ble_gap_adv_start(BLE_OWN_ADDR_RANDOM, NULL, BLE_HS_FOREVER,
+                           &adv_params, hidd_gap_event_cb, NULL);
+    if (rc != 0 && rc != BLE_HS_EALREADY) {
+        ESP_LOGE(TAG, "HIDD adv start failed: rc=%d", rc);
+    }
+}
+
+static int hidd_gap_event_cb(struct ble_gap_event *event, void *arg)
+{
+    (void)arg;
+    struct ble_gap_conn_desc desc;
+
+    if (!s_hid_mouse_active || s_deiniting) {
+        return 0;
+    }
+
+    switch (event->type) {
+        case BLE_GAP_EVENT_CONNECT:
+            if (event->connect.status == 0) {
+                s_hidd_conn_handle = event->connect.conn_handle;
+                struct ble_gap_upd_params upd = {
+                    .itvl_min = 6,
+                    .itvl_max = 12,
+                    .latency = 0,
+                    .supervision_timeout = 200,
+                    .min_ce_len = 0,
+                    .max_ce_len = 0,
+                };
+                (void)ble_gap_update_params(s_hidd_conn_handle, &upd);
+                (void)ble_gap_security_initiate(s_hidd_conn_handle);
+                notify_hid_mouse_state(BLE_HID_MOUSE_CONNECTED);
+                ESP_LOGI(TAG, "HID mouse host connected (handle=%u)", (unsigned)s_hidd_conn_handle);
+            } else {
+                s_hidd_conn_handle = BLE_HS_CONN_HANDLE_NONE;
+                hidd_start_advertise();
+            }
+            return 0;
+
+        case BLE_GAP_EVENT_DISCONNECT:
+            s_hidd_conn_handle = BLE_HS_CONN_HANDLE_NONE;
+            ESP_LOGI(TAG, "HID mouse host disconnected (reason=%d)", event->disconnect.reason);
+            if (!s_deiniting && s_hid_mouse_active) {
+                notify_hid_mouse_state(BLE_HID_MOUSE_ADVERTISING);
+                hidd_start_advertise();
+            }
+            return 0;
+
+        case BLE_GAP_EVENT_ENC_CHANGE:
+            if (event->enc_change.status == 0) {
+                if (ble_gap_conn_find(event->enc_change.conn_handle, &desc) == 0 &&
+                    s_hid_mouse_cfg.on_host_bonded != NULL) {
+                    s_hid_mouse_cfg.on_host_bonded(desc.peer_id_addr.val, desc.peer_id_addr.type);
+                }
+            }
+            return 0;
+
+        case BLE_GAP_EVENT_REPEAT_PAIRING:
+            if (ble_gap_conn_find(event->repeat_pairing.conn_handle, &desc) == 0) {
+                (void)ble_store_util_delete_peer(&desc.peer_id_addr);
+            }
+            return BLE_GAP_REPEAT_PAIRING_RETRY;
+
+        case BLE_GAP_EVENT_ADV_COMPLETE:
+            if (!s_deiniting && s_hid_mouse_active &&
+                s_hidd_conn_handle == BLE_HS_CONN_HANDLE_NONE) {
+                hidd_start_advertise();
+            }
+            return 0;
+
+        default:
+            return 0;
+    }
+}
+
+static void hidd_event_cb(void *handler_args, esp_event_base_t base, int32_t id, void *event_data)
+{
+    (void)handler_args; (void)base; (void)event_data;
+    if (id == ESP_HIDD_CONNECT_EVENT) {
+        ESP_LOGI(TAG, "esp_hidd connected");
+    } else if (id == ESP_HIDD_DISCONNECT_EVENT) {
+        ESP_LOGI(TAG, "esp_hidd disconnected");
+    }
+}
+
+static void hidd_on_sync(void)
+{
+    int rc = ble_hs_id_set_rnd(s_hid_mouse_addr);
+    if (rc != 0) {
+        ESP_LOGE(TAG, "ble_hs_id_set_rnd failed: rc=%d", rc);
+    }
+    s_host_synced = true;
+    ESP_LOGI(TAG, "NimBLE HIDD host synced (addr=%02X:%02X:%02X:%02X:%02X:%02X)",
+             s_hid_mouse_addr[5], s_hid_mouse_addr[4], s_hid_mouse_addr[3],
+             s_hid_mouse_addr[2], s_hid_mouse_addr[1], s_hid_mouse_addr[0]);
+    hidd_start_advertise();
+}
+
+static bool real_hid_mouse_init(void)
+{
+    s_host_synced = false;
+    s_hidd_conn_handle = BLE_HS_CONN_HANDLE_NONE;
+
+    esp_err_t err = nimble_port_init();
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "HIDD nimble_port_init failed: %s", esp_err_to_name(err));
+        return false;
+    }
+
+    ble_store_config_init();
+    ble_hs_cfg.sync_cb = hidd_on_sync;
+    ble_hs_cfg.store_status_cb = ble_store_util_status_rr;
+    ble_hs_cfg.sm_io_cap = BLE_SM_IO_CAP_NO_IO;
+    ble_hs_cfg.sm_bonding = 1;
+    ble_hs_cfg.sm_mitm = 0;
+    ble_hs_cfg.sm_sc = 1;
+    ble_hs_cfg.sm_our_key_dist = BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
+    ble_hs_cfg.sm_their_key_dist = BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
+
+    s_mouse_hidd_cfg.device_name = s_hid_mouse_name;
+    err = esp_hidd_dev_init(&s_mouse_hidd_cfg, ESP_HID_TRANSPORT_BLE, hidd_event_cb, &s_hidd_dev);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "esp_hidd_dev_init failed: %s", esp_err_to_name(err));
+        (void)nimble_port_deinit();
+        return false;
+    }
+
+    /* Chamar DEPOIS de esp_hidd_dev_init(), pois nimble_hidd chama ble_svc_gap_init() */
+    (void)ble_svc_gap_device_name_set(s_hid_mouse_name);
+    (void)ble_svc_gap_device_appearance_set(ESP_HID_APPEARANCE_MOUSE);
+    (void)esp_hidd_dev_battery_set(s_hidd_dev, 100);
+
+    nimble_port_freertos_init(ble_host_task);
+    ESP_LOGI(TAG, "Exclusive BLE HID Mouse started ('%s')", s_hid_mouse_name);
+    return true;
+}
+
+static void real_hid_mouse_deinit(void)
+{
+    if (ble_gap_adv_active()) {
+        (void)ble_gap_adv_stop();
+    }
+    if (s_hidd_conn_handle != BLE_HS_CONN_HANDLE_NONE) {
+        (void)ble_gap_terminate(s_hidd_conn_handle, BLE_ERR_REM_USER_CONN_TERM);
+        s_hidd_conn_handle = BLE_HS_CONN_HANDLE_NONE;
+    }
+    if (s_hidd_dev != NULL) {
+        (void)esp_hidd_dev_deinit(s_hidd_dev);
+        s_hidd_dev = NULL;
+    }
+    int rc = nimble_port_stop();
+    if (rc == 0) {
+        esp_err_t err = nimble_port_deinit();
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "HIDD nimble_port_deinit returned %s", esp_err_to_name(err));
+        }
+    }
+    s_host_synced = false;
+    ESP_LOGI(TAG, "Exclusive BLE HID Mouse stopped");
+}
+#else
+static bool real_hid_mouse_init(void) { return true; }
+static void real_hid_mouse_deinit(void) {}
+#endif
+
 static bool ensure_stack_active_locked(void)
 {
     if (s_active) {
@@ -1587,6 +1890,12 @@ void ble_service_reset_for_test(void)
     s_wake_active = false;
     s_wake_seq = 0U;
     s_wake_expires_ms = 0U;
+    s_hid_mouse_active = false;
+    s_hid_mouse_state = BLE_HID_MOUSE_OFF;
+    memset(&s_hid_mouse_cfg, 0, sizeof(s_hid_mouse_cfg));
+    s_saved_phone_server_enabled = false;
+    s_saved_auto_reconnect_active = false;
+    s_hid_mouse_send_hook = NULL;
     memset(&s_obd_cfg, 0, sizeof(s_obd_cfg));
     s_obd_active = false;
     s_obd_connecting = false;
@@ -1612,6 +1921,12 @@ void ble_service_reset_for_test(void)
 bool ble_service_acquire(void)
 {
     lock_ble();
+    if (s_hid_mouse_active) {
+        s_refcount++;
+        unlock_ble();
+        ESP_LOGW(TAG, "BLE acquired while HID mouse mode active (deferred)");
+        return true;
+    }
     if (!ensure_stack_active_locked()) {
         unlock_ble();
         return false;
@@ -1651,6 +1966,10 @@ bool ble_service_is_active(void)
 bool ble_service_start_scan(void)
 {
     lock_ble();
+    if (s_hid_mouse_active) {
+        unlock_ble();
+        return false;
+    }
     if (!s_active) {
         unlock_ble();
         ESP_LOGW(TAG, "start_scan ignored: BLE not acquired");
@@ -1732,7 +2051,7 @@ void ble_service_disconnect(void)
 
 bool ble_service_connect_hid(const uint8_t mac[6], uint8_t addr_type, ble_hid_type_t hint)
 {
-    if (mac == NULL) {
+    if (mac == NULL || s_hid_mouse_active) {
         return false;
     }
     ble_service_stop_scan();
@@ -1926,6 +2245,10 @@ void ble_service_tick(uint32_t now_ms)
 {
     s_last_tick_ms = now_ms;
 
+    if (s_hid_mouse_active) {
+        return;
+    }
+
     if (s_pending_deinit) {
         bool do_deinit = false;
         lock_ble();
@@ -2025,6 +2348,12 @@ bool ble_service_set_phone_server_enabled(bool enabled)
     bool do_deinit = false;
 
     lock_ble();
+    if (s_hid_mouse_active) {
+        s_saved_phone_server_enabled = enabled;
+        s_phone_server_enabled = enabled;
+        unlock_ble();
+        return true;
+    }
     if (enabled == s_phone_server_enabled) {
         unlock_ble();
         return true;
@@ -2111,7 +2440,7 @@ bool ble_service_trigger_phone_app_wake(void)
 
 bool ble_service_obd_start(const ble_obd_config_t *cfg)
 {
-    if (cfg == NULL) {
+    if (cfg == NULL || s_hid_mouse_active) {
         return false;
     }
     lock_ble();
@@ -2222,6 +2551,207 @@ void ble_service_resume_scan_after_wifi(void)
 #endif
 }
 
+/* --- Modo exclusivo BLE HID Mouse (Trackpad) --- */
+
+bool ble_service_hid_mouse_start(const ble_hid_mouse_config_t *cfg)
+{
+    if (cfg == NULL) {
+        return false;
+    }
+
+    bool need_teardown = false;
+    lock_ble();
+    if (s_hid_mouse_active) {
+        unlock_ble();
+        return true;
+    }
+
+    s_saved_phone_server_enabled = s_phone_server_enabled;
+    s_saved_auto_reconnect_active = s_auto_reconnect_active;
+    s_phone_server_enabled = false;
+    s_auto_reconnect_active = false;
+    s_hid_mouse_cfg = *cfg;
+    if (cfg->device_name != NULL && cfg->device_name[0] != '\0') {
+        snprintf(s_hid_mouse_name, sizeof(s_hid_mouse_name), "%s", cfg->device_name);
+    } else {
+        snprintf(s_hid_mouse_name, sizeof(s_hid_mouse_name), "ESP32-S3 Trackpad");
+    }
+    memcpy(s_hid_mouse_addr, cfg->random_addr, 6);
+    ble_service_format_static_random_addr(s_hid_mouse_addr);
+
+    if (s_active) {
+        s_deiniting = true;
+        s_active = false;
+        s_scanning = false;
+        s_connected = false;
+        s_phone_connected = false;
+        s_phone_obd_subscribed = false;
+        s_phone_car_event_subscribed = false;
+        need_teardown = true;
+    }
+    s_hid_mouse_active = true;
+    unlock_ble();
+
+    if (need_teardown) {
+        finish_deinit_unlocked(true);
+    }
+
+    bool ok = s_has_custom_ops ? true : real_hid_mouse_init();
+    if (!ok) {
+        bool restore = false;
+        lock_ble();
+        s_hid_mouse_active = false;
+        s_hid_mouse_state = BLE_HID_MOUSE_OFF;
+        s_phone_server_enabled = s_saved_phone_server_enabled;
+        s_auto_reconnect_active = s_saved_auto_reconnect_active;
+        restore = has_any_stack_hold_locked();
+        unlock_ble();
+        if (restore) {
+            lock_ble();
+            (void)ensure_stack_active_locked();
+            unlock_ble();
+        }
+        return false;
+    }
+
+    notify_hid_mouse_state(BLE_HID_MOUSE_ADVERTISING);
+    return true;
+}
+
+void ble_service_hid_mouse_stop(void)
+{
+    bool restore = false;
+    lock_ble();
+    if (!s_hid_mouse_active) {
+        unlock_ble();
+        return;
+    }
+    s_deiniting = true;
+    unlock_ble();
+
+    if (!s_has_custom_ops) {
+        real_hid_mouse_deinit();
+    }
+
+    lock_ble();
+    s_hid_mouse_active = false;
+    s_hid_mouse_state = BLE_HID_MOUSE_OFF;
+    s_deiniting = false;
+    s_phone_server_enabled = s_saved_phone_server_enabled;
+    s_auto_reconnect_active = s_saved_auto_reconnect_active;
+    s_saved_phone_server_enabled = false;
+    s_saved_auto_reconnect_active = false;
+    restore = has_any_stack_hold_locked();
+    if (restore) {
+        (void)ensure_stack_active_locked();
+    }
+    ble_hid_mouse_config_t old_cfg = s_hid_mouse_cfg;
+    memset(&s_hid_mouse_cfg, 0, sizeof(s_hid_mouse_cfg));
+    unlock_ble();
+
+    if (old_cfg.on_state_changed != NULL) {
+        old_cfg.on_state_changed(BLE_HID_MOUSE_OFF);
+    }
+    if (restore && s_phone_server_enabled) {
+        real_start_advertise();
+    }
+}
+
+bool ble_service_hid_mouse_is_active(void)
+{
+    return s_hid_mouse_active;
+}
+
+ble_hid_mouse_state_t ble_service_hid_mouse_get_state(void)
+{
+    return s_hid_mouse_state;
+}
+
+bool ble_service_hid_mouse_send(uint8_t buttons, int8_t dx, int8_t dy, int8_t wheel)
+{
+    if (!s_hid_mouse_active) {
+        return false;
+    }
+    if (s_hid_mouse_send_hook != NULL) {
+        s_hid_mouse_send_hook(buttons, dx, dy, wheel);
+    }
+    if (s_has_custom_ops) {
+        return (s_hid_mouse_state == BLE_HID_MOUSE_CONNECTED);
+    }
+#if !defined(HOST_TESTING) && !defined(PC_SIMULATOR)
+    if (s_hidd_dev == NULL || !esp_hidd_dev_connected(s_hidd_dev)) {
+        return false;
+    }
+    uint8_t report[4] = {
+        (uint8_t)(buttons & 0x07U),
+        (uint8_t)dx,
+        (uint8_t)dy,
+        (uint8_t)wheel,
+    };
+    return (esp_hidd_dev_input_set(s_hidd_dev, 0, 0, report, sizeof(report)) == ESP_OK);
+#else
+    return (s_hid_mouse_state == BLE_HID_MOUSE_CONNECTED);
+#endif
+}
+
+bool ble_service_hid_mouse_pair_new(void)
+{
+    if (!s_hid_mouse_active) {
+        return false;
+    }
+    if (s_has_custom_ops) {
+        notify_hid_mouse_state(BLE_HID_MOUSE_PAIRING);
+        return true;
+    }
+#if !defined(HOST_TESTING) && !defined(PC_SIMULATOR)
+    if (s_hidd_conn_handle != BLE_HS_CONN_HANDLE_NONE) {
+        (void)ble_gap_terminate(s_hidd_conn_handle, BLE_ERR_REM_USER_CONN_TERM);
+    }
+    notify_hid_mouse_state(BLE_HID_MOUSE_PAIRING);
+    hidd_start_advertise();
+#else
+    notify_hid_mouse_state(BLE_HID_MOUSE_PAIRING);
+#endif
+    return true;
+}
+
+int ble_service_hid_mouse_forget_peers(const ble_peer_addr_t *peers, int count)
+{
+    if (!s_hid_mouse_active) {
+        return 0;
+    }
+    int removed = 0;
+    if (s_has_custom_ops) {
+        removed = (peers != NULL && count > 0) ? count : 0;
+        notify_hid_mouse_state(BLE_HID_MOUSE_PAIRING);
+        return removed;
+    }
+#if !defined(HOST_TESTING) && !defined(PC_SIMULATOR)
+    if (s_hidd_conn_handle != BLE_HS_CONN_HANDLE_NONE) {
+        (void)ble_gap_terminate(s_hidd_conn_handle, BLE_ERR_REM_USER_CONN_TERM);
+    }
+    if (peers != NULL && count > 0) {
+        for (int i = 0; i < count; i++) {
+            ble_addr_t addr = {
+                .type = peers[i].addr_type,
+            };
+            memcpy(addr.val, peers[i].mac, 6);
+            if (ble_store_util_delete_peer(&addr) == 0) {
+                removed++;
+            }
+        }
+    }
+    notify_hid_mouse_state(BLE_HID_MOUSE_PAIRING);
+    hidd_start_advertise();
+#else
+    if (peers != NULL && count > 0) {
+        removed = count;
+    }
+    notify_hid_mouse_state(BLE_HID_MOUSE_PAIRING);
+#endif
+    return removed;
+}
+
 /* --- Mock helpers --- */
 
 void ble_service_inject_mock_hid_report(ble_hid_type_t type,
@@ -2288,4 +2818,17 @@ void ble_service_mock_inject_phone_time(uint32_t epoch_sec)
     if (s_phone_cbs.on_phone_time_sync != NULL) {
         s_phone_cbs.on_phone_time_sync(epoch_sec);
     }
+}
+
+void ble_service_mock_set_hid_mouse_state(ble_hid_mouse_state_t state)
+{
+    if (!s_hid_mouse_active && state != BLE_HID_MOUSE_OFF) {
+        return;
+    }
+    notify_hid_mouse_state(state);
+}
+
+void ble_service_set_hid_mouse_send_hook(ble_hid_mouse_send_hook_t hook)
+{
+    s_hid_mouse_send_hook = hook;
 }

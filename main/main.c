@@ -38,6 +38,8 @@
 #include "screen_power.h"
 #include "app_example.h"
 #include "app_obd2.h"
+#include "app_trackpad.h"
+#include "esp_lcd_touch_axs5106.h"
 #include <stdlib.h>
 #include <time.h>
 #endif
@@ -334,6 +336,53 @@ static uint16_t cb_toggle_rotation(void)
     return s_current_rotation;
 }
 
+static void cb_set_orientation(app_orientation_t orient)
+{
+    if (s_disp == NULL || s_panel_handle == NULL) {
+        return;
+    }
+    lv_display_rotation_t rel = LV_DISPLAY_ROTATION_0;
+    if (orient == APP_ORIENTATION_PORTRAIT_0) {
+        (void)esp_lcd_panel_set_gap(s_panel_handle, BSP_LCD_GAP_Y, BSP_LCD_GAP_X);
+        rel = (s_boot_rotation == 90U) ? LV_DISPLAY_ROTATION_270 : LV_DISPLAY_ROTATION_90;
+    } else if (orient == APP_ORIENTATION_PORTRAIT_180) {
+        (void)esp_lcd_panel_set_gap(s_panel_handle, BSP_LCD_GAP_Y, BSP_LCD_GAP_X);
+        rel = (s_boot_rotation == 90U) ? LV_DISPLAY_ROTATION_90 : LV_DISPLAY_ROTATION_270;
+    } else {
+        (void)esp_lcd_panel_set_gap(s_panel_handle, BSP_LCD_GAP_X, BSP_LCD_GAP_Y);
+        rel = (s_current_rotation == s_boot_rotation)
+                  ? LV_DISPLAY_ROTATION_0
+                  : LV_DISPLAY_ROTATION_180;
+    }
+    lv_display_set_rotation(s_disp, rel);
+    on_user_activity();
+}
+
+static bool cb_get_multitouch(app_multitouch_state_t *out)
+{
+    if (out == NULL || s_touch_handle == NULL || s_disp == NULL) {
+        return false;
+    }
+    memset(out, 0, sizeof(*out));
+    uint16_t raw_x[2] = {0, 0};
+    uint16_t raw_y[2] = {0, 0};
+    uint8_t cnt = esp_lcd_touch_axs5106_get_last_points(s_touch_handle, raw_x, raw_y);
+    if (cnt > 2U) {
+        cnt = 2U;
+    }
+    out->count = cnt;
+    for (uint8_t i = 0; i < cnt; i++) {
+        lv_point_t pt = {
+            .x = (int32_t)raw_x[i],
+            .y = (int32_t)raw_y[i],
+        };
+        lv_display_rotate_point(s_disp, &pt);
+        out->x[i] = (int16_t)pt.x;
+        out->y[i] = (int16_t)pt.y;
+    }
+    return true;
+}
+
 static uint8_t cb_get_brightness(void)
 {
     return s_brightness;
@@ -508,12 +557,15 @@ void app_main(void)
             .get_brightness = cb_get_brightness,
             .on_set_brightness = cb_set_brightness,
             .on_user_activity = on_user_activity,
+            .on_set_orientation = cb_set_orientation,
+            .get_multitouch = cb_get_multitouch,
         };
         shell_ui_init(&ui_cfg);
 
         /* Registra aplicativos disponíveis (nenhum é iniciado no boot) */
         (void)app_manager_register(app_example_get_desc());
         (void)app_manager_register(app_obd2_get_desc());
+        (void)app_manager_register(app_trackpad_get_desc());
         shell_ui_refresh_launcher();
         lvgl_port_unlock();
     }

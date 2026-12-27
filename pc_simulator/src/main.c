@@ -15,6 +15,8 @@
 #include "app_manager.h"
 #include "app_example.h"
 #include "app_obd2.h"
+#include "app_trackpad.h"
+#include "trackpad_storage.h"
 #include "phone_sync.h"
 #include "system_info_screen.h"
 #include "ble_service.h"
@@ -113,6 +115,173 @@ static void send_hid_key(hid_action_t action)
         .timestamp_ms = lv_tick_get(),
     };
     shell_ui_handle_hid_event(&ev);
+}
+
+static bool s_mt_override_active = false;
+static app_multitouch_state_t s_mt_override = {0};
+static int s_trk_send_cnt = 0;
+static int8_t s_trk_last_dx = 0;
+static int8_t s_trk_last_dy = 0;
+static int8_t s_trk_last_wh = 0;
+static uint8_t s_trk_last_btns = 0;
+
+static void trk_send_hook(uint8_t buttons, int8_t dx, int8_t dy, int8_t wheel)
+{
+    s_trk_send_cnt++;
+    s_trk_last_btns = buttons;
+    s_trk_last_dx = dx;
+    s_trk_last_dy = dy;
+    s_trk_last_wh = wheel;
+}
+
+static void pc_cb_set_orientation(app_orientation_t orient)
+{
+    if (orient == APP_ORIENTATION_PORTRAIT_0 || orient == APP_ORIENTATION_PORTRAIT_180) {
+        (void)pc_display_set_logical_size(172, 320);
+    } else {
+        (void)pc_display_set_logical_size(320, 172);
+    }
+}
+
+static bool pc_cb_get_multitouch(app_multitouch_state_t *out)
+{
+    if (out == NULL) {
+        return false;
+    }
+    if (s_mt_override_active) {
+        *out = s_mt_override;
+        s_mt_override.sim_wheel = 0;
+        return true;
+    }
+    return pc_display_get_multitouch(out);
+}
+
+static int run_trackpad_e2e_test(void)
+{
+    trackpad_storage_reset_for_test();
+    s_trk_send_cnt = 0;
+    s_trk_last_dx = 0;
+    s_trk_last_dy = 0;
+    s_trk_last_wh = 0;
+    s_trk_last_btns = 0;
+    ble_service_set_hid_mouse_send_hook(trk_send_hook);
+
+    /* 1. phone_sync ativo antes -> pausado ao abrir Trackpad */
+    if (!phone_sync_acquire()) {
+        fprintf(stderr, "FAIL: phone_sync_acquire failed before Trackpad test\n");
+        return 1;
+    }
+    if (!ble_service_is_phone_server_enabled() || !ble_service_is_active()) {
+        fprintf(stderr, "FAIL: phone_sync should be active before Trackpad test\n");
+        phone_sync_release();
+        return 1;
+    }
+
+    if (!shell_ui_open_app("app_trackpad")) {
+        fprintf(stderr, "FAIL: failed opening app_trackpad\n");
+        phone_sync_release();
+        return 1;
+    }
+    run_frames(3);
+    if (!app_trackpad_is_running() || !ble_service_hid_mouse_is_active() ||
+        ble_service_is_phone_server_enabled()) {
+        fprintf(stderr, "FAIL: app_trackpad must start exclusive HID mouse and pause phone_sync\n");
+        return 1;
+    }
+    ble_service_mock_set_hid_mouse_state(BLE_HID_MOUSE_CONNECTED);
+
+    /* 2. Arraste horizontal no centro NAO fecha o app e envia dx != 0 */
+    s_mt_override_active = true;
+    memset(&s_mt_override, 0, sizeof(s_mt_override));
+    s_mt_override.count = 1;
+    s_mt_override.x[0] = 80;
+    s_mt_override.y[0] = 86;
+    run_frames(2);
+    s_mt_override.x[0] = 160;
+    s_mt_override.y[0] = 86;
+    run_frames(2);
+    s_mt_override.count = 0;
+    run_frames(2);
+    if (!app_trackpad_is_running() || shell_ui_get_current_col() != 1 ||
+        s_trk_send_cnt == 0 || s_trk_last_dx <= 0) {
+        fprintf(stderr, "FAIL: trackpad drag failed (run=%d col=%d cnt=%d dx=%d)\n",
+                (int)app_trackpad_is_running(), shell_ui_get_current_col(),
+                s_trk_send_cnt, (int)s_trk_last_dx);
+        s_mt_override_active = false;
+        return 1;
+    }
+
+    /* Tambem garante que o pointer indev do LVGL nao dispara swipe horizontal */
+    s_mt_override_active = false;
+    lv_indev_t *touch = lv_indev_create();
+    lv_indev_set_type(touch, LV_INDEV_TYPE_POINTER);
+    lv_indev_set_read_cb(touch, sim_ptr_read_cb);
+    sim_ptr_drag(touch, 280, 86, 60, 86, 6);
+    lv_indev_delete(touch);
+    if (shell_ui_get_current_col() != 1 || !app_trackpad_is_running()) {
+        fprintf(stderr, "FAIL: shell swipe must stay suspended on trackpad pad (col=%d)\n",
+                shell_ui_get_current_col());
+        return 1;
+    }
+
+    /* 3. Orientacao vertical via botao 'Orientacao' em Config. Trackpad mantendo sub-tela aberta em 172x320 */
+    shell_ui_push_subscreen(SHELL_SUBSCREEN_APP_SETTINGS);
+    run_frames(2);
+    /* Foco: item 0 = '< Voltar', item 1 = 'Orientacao' */
+    send_hid_key(HID_ACTION_DOWN);
+    send_hid_key(HID_ACTION_DOWN);
+    send_hid_key(HID_ACTION_ENTER); /* Horizontal -> Vertical 0 */
+    run_frames(3);
+    int lw = 0, lh = 0;
+    (void)pc_display_get_logical_size(&lw, &lh);
+    if (lw != 172 || lh != 320 || shell_ui_get_top_subscreen() != SHELL_SUBSCREEN_APP_SETTINGS) {
+        fprintf(stderr, "FAIL: portrait via UI expected 172x320 with settings open got %dx%d sub=%d\n",
+                lw, lh, (int)shell_ui_get_top_subscreen());
+        return 1;
+    }
+    /* Cicla para Vertical 180 e verifica novamente 172x320 */
+    send_hid_key(HID_ACTION_DOWN);
+    send_hid_key(HID_ACTION_DOWN);
+    send_hid_key(HID_ACTION_ENTER);
+    run_frames(3);
+    trackpad_config_t cfg;
+    (void)trackpad_storage_load_config(&cfg);
+    if (cfg.orientation != APP_ORIENTATION_PORTRAIT_180) {
+        fprintf(stderr, "FAIL: expected APP_ORIENTATION_PORTRAIT_180 got %d\n", (int)cfg.orientation);
+        return 1;
+    }
+    /* Liga switch 'Fixar barras' via UI */
+    send_hid_key(HID_ACTION_DOWN);
+    send_hid_key(HID_ACTION_DOWN);
+    send_hid_key(HID_ACTION_DOWN);
+    send_hid_key(HID_ACTION_ENTER);
+    run_frames(2);
+    shell_ui_pop_subscreen();
+    run_frames(2);
+
+    /* 4. Sair via HOME/BOOT restaura 320x172, encerra HID mouse e restaura phone_sync */
+    shell_ui_handle_home_button();
+    run_frames(4);
+    (void)pc_display_get_logical_size(&lw, &lh);
+    if (app_trackpad_is_running() || ble_service_hid_mouse_is_active()) {
+        fprintf(stderr, "FAIL: app_trackpad did not stop cleanly\n");
+        return 1;
+    }
+    if (lw != 320 || lh != 172) {
+        fprintf(stderr, "FAIL: exiting app_trackpad must restore 320x172 (got %dx%d)\n", lw, lh);
+        return 1;
+    }
+    if (!ble_service_is_phone_server_enabled() || !ble_service_is_active()) {
+        fprintf(stderr, "FAIL: exiting app_trackpad must restore phone_sync BLE server\n");
+        return 1;
+    }
+
+    /* Libera phone_sync de volta ao estado zero-custo */
+    phone_sync_release();
+    ble_service_set_hid_mouse_send_hook(NULL);
+    trackpad_storage_reset_for_test();
+    run_frames(2);
+    return 0;
 }
 
 static int run_hid_e2e_test(void)
@@ -454,8 +623,8 @@ static int run_pointer_swipe_over_buttons_test(void)
     shell_ui_handle_home_button();
     run_frames(3);
 
-    /* 1. Swipe left starting ON TOP of Launcher card "Exemplo" (card 0 @ X=109 with 2 apps) */
-    sim_ptr_drag(indev, 109, 89, 25, 89, 6);
+    /* 1. Swipe left starting ON TOP of Launcher card "Exemplo" (card 0 @ X=58 with 3 apps) */
+    sim_ptr_drag(indev, 58, 89, 5, 89, 6);
     if (app_example_is_running() || shell_ui_get_current_col() != 1) {
         fprintf(stderr, "FAIL: swipe over Launcher card failed (running=%d col=%d)\n",
                 (int)app_example_is_running(), shell_ui_get_current_col());
@@ -487,9 +656,9 @@ static int run_pointer_swipe_over_buttons_test(void)
         lv_indev_delete(indev);
         return 1;
     }
-    sim_ptr_step(indev, true, 109, 89, 2);
-    sim_ptr_step(indev, true, 112, 90, 1); /* 3 px jitter: still a click */
-    sim_ptr_step(indev, false, 112, 90, 3);
+    sim_ptr_step(indev, true, 58, 89, 2);
+    sim_ptr_step(indev, true, 61, 90, 1); /* 3 px jitter: still a click */
+    sim_ptr_step(indev, false, 61, 90, 3);
     if (!app_example_is_running() || shell_ui_get_current_col() != 1) {
         fprintf(stderr, "FAIL: normal tap on Launcher card did not open app (running=%d col=%d)\n",
                 (int)app_example_is_running(), shell_ui_get_current_col());
@@ -1114,6 +1283,10 @@ static int run_smoke_test(lv_display_t *disp, int initial_zoom)
         return 1;
     }
 
+    if (run_trackpad_e2e_test() != 0) {
+        return 1;
+    }
+
     pc_mem_stats_t mem_after;
     pc_mem_get_stats(&mem_after, false, false);
     if (mem_after.internal_used_bytes != mem_base.internal_used_bytes ||
@@ -1198,10 +1371,13 @@ int main(int argc, char **argv)
         .get_brightness = pc_mocks_get_brightness,
         .on_set_brightness = pc_mocks_set_brightness,
         .on_user_activity = NULL,
+        .on_set_orientation = pc_cb_set_orientation,
+        .get_multitouch = pc_cb_get_multitouch,
     };
     shell_ui_init(&ui_cfg);
     (void)app_manager_register(app_example_get_desc());
     (void)app_manager_register(app_obd2_get_desc());
+    (void)app_manager_register(app_trackpad_get_desc());
     shell_ui_refresh_launcher();
     pc_mocks_init(disp);
 

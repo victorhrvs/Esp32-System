@@ -15,6 +15,8 @@ idf_component_register(
         core
         app_example
         app_obd2
+        app_trackpad
+        esp_lcd_touch_axs5106
         espressif__esp_lvgl_port
         espressif__esp_lcd_touch
         lvgl__lvgl

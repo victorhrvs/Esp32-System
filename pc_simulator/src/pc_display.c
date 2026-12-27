@@ -19,11 +19,15 @@ static lv_display_t *s_disp = NULL;
 static lv_indev_t *s_pointer_indev = NULL;
 
 static int s_zoom = 3;
+static int s_cur_hor_res = PC_DISPLAY_HOR_RES;
+static int s_cur_ver_res = PC_DISPLAY_VER_RES;
 static bool s_should_close = false;
 static bool s_adjusting_size = false;
 
 static lv_point_t s_ptr_point = {0, 0};
 static bool s_ptr_pressed = false;
+static bool s_ptr_rbutton = false;
+static int32_t s_wheel_acc = 0;
 
 static uint16_t s_lv_buf[PC_DISPLAY_PIXEL_COUNT];
 static uint16_t s_present_buf[PC_DISPLAY_PIXEL_COUNT];
@@ -76,8 +80,8 @@ static void apply_client_size(HWND hwnd, int zoom, bool move_window, int x, int 
     if (hwnd == NULL) {
         return;
     }
-    int target_cw = PC_DISPLAY_HOR_RES * zoom;
-    int target_ch = PC_DISPLAY_VER_RES * zoom;
+    int target_cw = s_cur_hor_res * zoom;
+    int target_ch = s_cur_ver_res * zoom;
     UINT flags = SWP_NOZORDER | SWP_NOACTIVATE | (move_window ? 0U : SWP_NOMOVE);
 
     s_adjusting_size = true;
@@ -122,8 +126,8 @@ static void blit_to_hdc(HWND hwnd, HDC hdc)
         dst_h,
         0,
         0,
-        PC_DISPLAY_HOR_RES,
-        PC_DISPLAY_VER_RES,
+        s_cur_hor_res,
+        s_cur_ver_res,
         s_present_buf,
         (const BITMAPINFO *)&s_bmi,
         DIB_RGB_COLORS,
@@ -160,8 +164,8 @@ static void update_pointer_pos(LPARAM lParam)
     int zoom = (s_zoom > 0) ? s_zoom : 1;
     int lx = GET_X_LPARAM(lParam) / zoom;
     int ly = GET_Y_LPARAM(lParam) / zoom;
-    s_ptr_point.x = clamp_int(lx, 0, PC_DISPLAY_HOR_RES - 1);
-    s_ptr_point.y = clamp_int(ly, 0, PC_DISPLAY_VER_RES - 1);
+    s_ptr_point.x = clamp_int(lx, 0, s_cur_hor_res - 1);
+    s_ptr_point.y = clamp_int(ly, 0, s_cur_ver_res - 1);
 }
 
 static void pc_pointer_read_cb(lv_indev_t *indev, lv_indev_data_t *data)
@@ -182,12 +186,12 @@ int pc_display_snap_zoom(int client_w, int client_h, WPARAM sizing_edge)
 
     int k = 1;
     if (sizing_edge == WMSZ_LEFT || sizing_edge == WMSZ_RIGHT) {
-        k = (client_w + (PC_DISPLAY_HOR_RES / 2)) / PC_DISPLAY_HOR_RES;
+        k = (client_w + (s_cur_hor_res / 2)) / s_cur_hor_res;
     } else if (sizing_edge == WMSZ_TOP || sizing_edge == WMSZ_BOTTOM) {
-        k = (client_h + (PC_DISPLAY_VER_RES / 2)) / PC_DISPLAY_VER_RES;
+        k = (client_h + (s_cur_ver_res / 2)) / s_cur_ver_res;
     } else {
-        int rx = (client_w * 1000) / PC_DISPLAY_HOR_RES;
-        int ry = (client_h * 1000) / PC_DISPLAY_VER_RES;
+        int rx = (client_w * 1000) / s_cur_hor_res;
+        int ry = (client_h * 1000) / s_cur_ver_res;
         k = (rx + ry + 1000) / 2000;
     }
 
@@ -203,10 +207,10 @@ static LRESULT CALLBACK pc_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
                 int dw = 0;
                 int dh = 0;
                 get_frame_overhead(hwnd, &dw, &dh);
-                mmi->ptMinTrackSize.x = (PC_DISPLAY_HOR_RES * PC_DISPLAY_MIN_ZOOM) + dw;
-                mmi->ptMinTrackSize.y = (PC_DISPLAY_VER_RES * PC_DISPLAY_MIN_ZOOM) + dh;
-                mmi->ptMaxTrackSize.x = (PC_DISPLAY_HOR_RES * PC_DISPLAY_MAX_ZOOM) + dw;
-                mmi->ptMaxTrackSize.y = (PC_DISPLAY_VER_RES * PC_DISPLAY_MAX_ZOOM) + dh;
+                mmi->ptMinTrackSize.x = (s_cur_hor_res * PC_DISPLAY_MIN_ZOOM) + dw;
+                mmi->ptMinTrackSize.y = (s_cur_ver_res * PC_DISPLAY_MIN_ZOOM) + dh;
+                mmi->ptMaxTrackSize.x = (s_cur_hor_res * PC_DISPLAY_MAX_ZOOM) + dw;
+                mmi->ptMaxTrackSize.y = (s_cur_ver_res * PC_DISPLAY_MAX_ZOOM) + dh;
                 return 0;
             }
             break;
@@ -220,8 +224,8 @@ static LRESULT CALLBACK pc_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
             int cw = (rect->right - rect->left) - dw;
             int ch = (rect->bottom - rect->top) - dh;
             int k = pc_display_snap_zoom(cw, ch, wParam);
-            int tw = (PC_DISPLAY_HOR_RES * k) + dw;
-            int th = (PC_DISPLAY_VER_RES * k) + dh;
+            int tw = (s_cur_hor_res * k) + dw;
+            int th = (s_cur_ver_res * k) + dh;
 
             if (wParam == WMSZ_LEFT || wParam == WMSZ_TOPLEFT || wParam == WMSZ_BOTTOMLEFT) {
                 rect->left = rect->right - tw;
@@ -245,7 +249,7 @@ static LRESULT CALLBACK pc_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
                 if (cw > 0 && ch > 0) {
                     int k = pc_display_snap_zoom(cw, ch, 0);
                     s_zoom = k;
-                    if (cw != PC_DISPLAY_HOR_RES * k || ch != PC_DISPLAY_VER_RES * k) {
+                    if (cw != s_cur_hor_res * k || ch != s_cur_ver_res * k) {
                         apply_client_size(hwnd, k, false, 0, 0);
                     }
                 }
@@ -289,8 +293,22 @@ static LRESULT CALLBACK pc_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
             update_pointer_pos(lParam);
             s_ptr_pressed = false;
             return 0;
+        case WM_RBUTTONDOWN:
+            update_pointer_pos(lParam);
+            s_ptr_rbutton = true;
+            return 0;
+        case WM_RBUTTONUP:
+            update_pointer_pos(lParam);
+            s_ptr_rbutton = false;
+            return 0;
+        case WM_MOUSEWHEEL: {
+            int delta = GET_WHEEL_DELTA_WPARAM(wParam);
+            s_wheel_acc += delta / WHEEL_DELTA;
+            return 0;
+        }
         case WM_CAPTURECHANGED:
             s_ptr_pressed = false;
+            s_ptr_rbutton = false;
             return 0;
         case WM_CLOSE:
             DestroyWindow(hwnd);
@@ -313,11 +331,15 @@ lv_display_t *pc_display_init(const wchar_t *title, int initial_zoom)
     }
 
     s_zoom = clamp_int(initial_zoom, PC_DISPLAY_MIN_ZOOM, PC_DISPLAY_MAX_ZOOM);
+    s_cur_hor_res = PC_DISPLAY_HOR_RES;
+    s_cur_ver_res = PC_DISPLAY_VER_RES;
     s_should_close = false;
     s_adjusting_size = false;
     s_ptr_point.x = 0;
     s_ptr_point.y = 0;
     s_ptr_pressed = false;
+    s_ptr_rbutton = false;
+    s_wheel_acc = 0;
 
     memset(s_lv_buf, 0, sizeof(s_lv_buf));
     memset(s_present_buf, 0, sizeof(s_present_buf));
@@ -449,6 +471,70 @@ bool pc_display_set_zoom(int zoom)
     s_zoom = clamp_int(zoom, PC_DISPLAY_MIN_ZOOM, PC_DISPLAY_MAX_ZOOM);
     apply_client_size(s_hwnd, s_zoom, false, 0, 0);
     InvalidateRect(s_hwnd, NULL, FALSE);
+    return true;
+}
+
+bool pc_display_set_logical_size(int hor_res, int ver_res)
+{
+    if (hor_res <= 0 || ver_res <= 0) {
+        return false;
+    }
+    if ((hor_res * ver_res) > PC_DISPLAY_PIXEL_COUNT) {
+        return false;
+    }
+    if (s_cur_hor_res == hor_res && s_cur_ver_res == ver_res) {
+        return true;
+    }
+    s_cur_hor_res = hor_res;
+    s_cur_ver_res = ver_res;
+    s_bmi.bmiHeader.biWidth = hor_res;
+    s_bmi.bmiHeader.biHeight = -ver_res;
+    memset(s_lv_buf, 0, sizeof(s_lv_buf));
+    memset(s_present_buf, 0, sizeof(s_present_buf));
+
+    s_ptr_point.x = clamp_int(s_ptr_point.x, 0, s_cur_hor_res - 1);
+    s_ptr_point.y = clamp_int(s_ptr_point.y, 0, s_cur_ver_res - 1);
+
+    if (s_disp != NULL) {
+        lv_display_set_resolution(s_disp, hor_res, ver_res);
+    }
+    if (s_hwnd != NULL && IsWindow(s_hwnd)) {
+        apply_client_size(s_hwnd, s_zoom, false, 0, 0);
+        InvalidateRect(s_hwnd, NULL, FALSE);
+    }
+    return true;
+}
+
+bool pc_display_get_logical_size(int *out_w, int *out_h)
+{
+    if (out_w != NULL) {
+        *out_w = s_cur_hor_res;
+    }
+    if (out_h != NULL) {
+        *out_h = s_cur_ver_res;
+    }
+    return true;
+}
+
+bool pc_display_get_multitouch(app_multitouch_state_t *out)
+{
+    if (out == NULL) {
+        return false;
+    }
+    memset(out, 0, sizeof(*out));
+    if (s_ptr_pressed) {
+        out->count = 1U;
+        out->x[0] = (int16_t)s_ptr_point.x;
+        out->y[0] = (int16_t)s_ptr_point.y;
+    }
+    out->sim_rbutton = s_ptr_rbutton;
+    if (s_wheel_acc != 0) {
+        int32_t w = s_wheel_acc;
+        if (w > 127) w = 127;
+        if (w < -127) w = -127;
+        out->sim_wheel = (int8_t)w;
+        s_wheel_acc = 0;
+    }
     return true;
 }
 

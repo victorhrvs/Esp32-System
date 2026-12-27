@@ -40,10 +40,42 @@ static void api_goto_page(uint8_t page_index)
     }
 }
 
+static void api_open_app_settings(void)
+{
+    if (s_active_app == NULL || s_active_app->on_open_settings == NULL) {
+        return;
+    }
+    if (s_hooks.on_open_app_settings != NULL) {
+        s_hooks.on_open_app_settings();
+    }
+}
+
+static void api_set_display_orientation(app_orientation_t orient)
+{
+    if (s_hooks.on_set_orientation != NULL) {
+        s_hooks.on_set_orientation(orient);
+    }
+}
+
+static bool api_get_multitouch(app_multitouch_state_t *out)
+{
+    if (out == NULL) {
+        return false;
+    }
+    memset(out, 0, sizeof(*out));
+    if (s_hooks.on_get_multitouch != NULL) {
+        return s_hooks.on_get_multitouch(out);
+    }
+    return false;
+}
+
 static const app_runtime_api_t s_runtime_api = {
     .request_exit_to_launcher = api_request_exit,
     .notify_activity = api_notify_activity,
     .goto_page = api_goto_page,
+    .open_app_settings = api_open_app_settings,
+    .set_display_orientation = api_set_display_orientation,
+    .get_multitouch = api_get_multitouch,
 };
 
 static void log_memory_snapshot(const char *phase, const char *app_id)

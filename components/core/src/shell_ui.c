@@ -167,6 +167,32 @@ static bool is_obj_or_ancestor_slider(lv_obj_t *obj)
     return false;
 }
 
+static int32_t get_disp_w(void)
+{
+    lv_display_t *d = lv_display_get_default();
+    int32_t w = (d != NULL) ? lv_display_get_horizontal_resolution(d) : 320;
+    return (w > 0) ? w : 320;
+}
+
+static int32_t get_disp_h(void)
+{
+    lv_display_t *d = lv_display_get_default();
+    int32_t h = (d != NULL) ? lv_display_get_vertical_resolution(d) : 172;
+    return (h > 0) ? h : 172;
+}
+
+static bool should_suppress_shell_swipe(void)
+{
+    if (s_sub_depth > 0) {
+        return false;
+    }
+    const app_desc_t *active = app_manager_get_active();
+    if (active == NULL || !active->capture_touch_gestures) {
+        return false;
+    }
+    return (s_current_col >= 1 && s_current_col <= (int)active->page_count);
+}
+
 static void on_launcher_open_app(const char *app_id)
 {
     (void)shell_ui_open_app(app_id);
@@ -219,6 +245,13 @@ static void exit_warning_click_cb(lv_event_t *e)
 
 static void build_exit_warning_page(lv_obj_t *parent, const app_desc_t *app)
 {
+    int32_t dw = get_disp_w();
+    int32_t dh = get_disp_h();
+    int32_t card_w = (dw > 40) ? (dw - 52) : dw;
+    if (card_w > 268) card_w = 268;
+    int32_t card_h = (dh > 44) ? (dh - 44) : dh;
+    if (card_h > 136) card_h = 136;
+
     lv_obj_set_style_bg_color(parent, lv_color_make(24, 16, 18), 0);
     lv_obj_set_style_bg_opa(parent, LV_OPA_COVER, 0);
     lv_obj_set_style_pad_all(parent, 0, 0);
@@ -226,7 +259,7 @@ static void build_exit_warning_page(lv_obj_t *parent, const app_desc_t *app)
     lv_obj_set_scrollable(parent, false);
 
     lv_obj_t *card = lv_button_create(parent);
-    lv_obj_set_size(card, 268, 128);
+    lv_obj_set_size(card, card_w, card_h);
     lv_obj_center(card);
     lv_obj_set_style_bg_color(card, lv_color_make(46, 22, 26), 0);
     lv_obj_set_style_border_color(card, lv_color_make(230, 70, 50), 0);
@@ -305,9 +338,12 @@ static void render_top_subscreen(void)
 
     shell_subscreen_t top = s_sub_stack[s_sub_depth - 1];
     const app_desc_t *active = app_manager_get_active();
+    int32_t dw = get_disp_w();
+    int32_t dh = get_disp_h();
+    bool narrow = (dw < 240);
 
     s_sub_overlay = lv_obj_create(s_root);
-    lv_obj_set_size(s_sub_overlay, 320, 172);
+    lv_obj_set_size(s_sub_overlay, dw, dh);
     lv_obj_align(s_sub_overlay, LV_ALIGN_CENTER, 0, 0);
     lv_obj_set_style_bg_color(s_sub_overlay, lv_color_make(18, 18, 24), 0);
     lv_obj_set_style_bg_opa(s_sub_overlay, LV_OPA_COVER, 0);
@@ -318,18 +354,18 @@ static void render_top_subscreen(void)
 
     /* Barra de título com botão < Voltar */
     lv_obj_t *bar = lv_obj_create(s_sub_overlay);
-    lv_obj_set_size(bar, 320, 30);
+    lv_obj_set_size(bar, dw, 30);
     lv_obj_align(bar, LV_ALIGN_TOP_MID, 0, 0);
     lv_obj_set_style_bg_color(bar, lv_color_make(30, 32, 44), 0);
     lv_obj_set_style_border_width(bar, 0, 0);
     lv_obj_set_style_radius(bar, 0, 0);
-    lv_obj_set_style_pad_hor(bar, 6, 0);
+    lv_obj_set_style_pad_hor(bar, narrow ? 4 : 6, 0);
     lv_obj_set_style_pad_ver(bar, 0, 0);
     lv_obj_set_scrollable(bar, false);
 
     s_back_btn = lv_button_create(bar);
     lv_obj_t *back = s_back_btn;
-    lv_obj_set_size(back, 68, 22);
+    lv_obj_set_size(back, narrow ? 32 : 68, 22);
     lv_obj_align(back, LV_ALIGN_LEFT_MID, 0, 0);
     lv_obj_set_style_bg_color(back, lv_color_make(45, 48, 64), 0);
     lv_obj_set_style_border_width(back, 0, 0);
@@ -343,17 +379,17 @@ static void render_top_subscreen(void)
     }
 
     lv_obj_t *back_lbl = lv_label_create(back);
-    lv_label_set_text(back_lbl, LV_SYMBOL_LEFT " Voltar");
+    lv_label_set_text(back_lbl, narrow ? LV_SYMBOL_LEFT : (LV_SYMBOL_LEFT " Voltar"));
     lv_obj_set_style_text_font(back_lbl, &lv_font_montserrat_10, 0);
     lv_obj_center(back_lbl);
 
     lv_obj_t *title = lv_label_create(bar);
-    lv_obj_set_style_text_font(title, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_font(title, narrow ? &lv_font_montserrat_12 : &lv_font_montserrat_14, 0);
     lv_obj_set_style_text_color(title, lv_color_make(255, 255, 255), 0);
-    lv_obj_align(title, LV_ALIGN_CENTER, 24, 0);
+    lv_obj_align(title, LV_ALIGN_CENTER, narrow ? 14 : 24, 0);
 
     lv_obj_t *body = lv_obj_create(s_sub_overlay);
-    lv_obj_set_size(body, 320, 142);
+    lv_obj_set_size(body, dw, dh - 30);
     lv_obj_align(body, LV_ALIGN_BOTTOM_MID, 0, 0);
     lv_obj_set_style_bg_opa(body, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(body, 0, 0);
@@ -411,7 +447,7 @@ static void rebuild_strip(void)
     const app_desc_t *active = app_manager_get_active();
 
     s_tileview = lv_tileview_create(s_root);
-    lv_obj_set_size(s_tileview, 320, 172);
+    lv_obj_set_size(s_tileview, get_disp_w(), get_disp_h());
     lv_obj_align(s_tileview, LV_ALIGN_CENTER, 0, 0);
     lv_obj_set_style_bg_color(s_tileview, lv_color_make(0, 0, 0), 0);
     lv_obj_set_style_pad_all(s_tileview, 0, 0);
@@ -508,9 +544,19 @@ static void indev_gesture_event_cb(lv_event_t *e)
         if (s_cfg.on_user_activity != NULL) {
             s_cfg.on_user_activity();
         }
+        if (should_suppress_shell_swipe()) {
+            shell_swipe_tracker_reset(&s_tracker);
+            s_active_indev = NULL;
+            return;
+        }
         s_active_indev = indev;
         shell_swipe_tracker_begin(&s_tracker, pt.x, pt.y, is_obj_or_ancestor_slider(hit));
     } else if (code == LV_EVENT_RELEASED) {
+        if (should_suppress_shell_swipe()) {
+            shell_swipe_tracker_reset(&s_tracker);
+            s_active_indev = NULL;
+            return;
+        }
         if (s_tracker.active && s_active_indev == indev) {
             lv_point_t pt = {0, 0};
             lv_indev_get_point(indev, &pt);
@@ -597,6 +643,26 @@ static void swipe_poll_timer_cb(lv_timer_t *t)
 
     attach_pointer_indevs();
 
+    if (should_suppress_shell_swipe()) {
+        if (s_tracker.active) {
+            shell_swipe_tracker_reset(&s_tracker);
+        }
+        s_active_indev = NULL;
+        lv_indev_t *indev = lv_indev_get_next(NULL);
+        while (indev != NULL) {
+            if (lv_indev_get_type(indev) == LV_INDEV_TYPE_POINTER &&
+                lv_indev_get_state(indev) == LV_INDEV_STATE_PRESSED) {
+                set_focus_visible(false);
+                if (s_cfg.on_user_activity != NULL) {
+                    s_cfg.on_user_activity();
+                }
+                break;
+            }
+            indev = lv_indev_get_next(indev);
+        }
+        return;
+    }
+
     if (s_active_indev != NULL && !is_indev_still_registered(s_active_indev)) {
         s_active_indev = NULL;
         shell_swipe_tracker_reset(&s_tracker);
@@ -665,6 +731,9 @@ static void hook_app_stopped(const app_desc_t *app)
         clear_sub_overlay();
         s_sub_depth--;
     }
+    if (s_cfg.on_set_orientation != NULL) {
+        s_cfg.on_set_orientation(APP_ORIENTATION_SYSTEM);
+    }
     rebuild_strip();
 }
 
@@ -682,6 +751,52 @@ static void hook_goto_page(uint8_t page_index)
     }
 }
 
+static void hook_open_app_settings(void)
+{
+    shell_ui_push_subscreen(SHELL_SUBSCREEN_APP_SETTINGS);
+}
+
+static void hook_set_orientation(app_orientation_t orient)
+{
+    if (s_cfg.on_set_orientation != NULL) {
+        s_cfg.on_set_orientation(orient);
+    }
+    int32_t dw = get_disp_w();
+    int32_t dh = get_disp_h();
+
+    if (s_tileview != NULL) {
+        lv_obj_set_size(s_tileview, dw, dh);
+        lv_obj_align(s_tileview, LV_ALIGN_CENTER, 0, 0);
+        for (int i = 0; i < s_total_cols; i++) {
+            if (s_tiles[i] != NULL) {
+                lv_obj_set_size(s_tiles[i], dw, dh);
+            }
+        }
+        lv_obj_set_tile_id(s_tileview, (uint32_t)s_current_col, 0, LV_ANIM_OFF);
+    }
+
+    const app_desc_t *active = app_manager_get_active();
+    if (active != NULL && active->on_orientation_changed != NULL) {
+        active->on_orientation_changed(dw, dh);
+    }
+
+    if (s_sub_depth > 0) {
+        clear_sub_overlay();
+        render_top_subscreen();
+    }
+}
+
+static bool hook_get_multitouch(app_multitouch_state_t *out)
+{
+    if (out == NULL) {
+        return false;
+    }
+    if (s_cfg.get_multitouch != NULL) {
+        return s_cfg.get_multitouch(out);
+    }
+    return false;
+}
+
 void shell_ui_init(const shell_ui_config_t *cfg)
 {
     if (cfg != NULL) {
@@ -695,6 +810,9 @@ void shell_ui_init(const shell_ui_config_t *cfg)
         .on_app_stopped = hook_app_stopped,
         .on_activity = hook_activity,
         .on_goto_page = hook_goto_page,
+        .on_open_app_settings = hook_open_app_settings,
+        .on_set_orientation = hook_set_orientation,
+        .on_get_multitouch = hook_get_multitouch,
     };
     app_manager_init(&hooks);
 

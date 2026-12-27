@@ -43,6 +43,11 @@ set(EMBEDDED_SOURCES
     "${REPO_ROOT}/apps/app_obd2/src/obd_speed_screen.c"
     "${REPO_ROOT}/apps/app_obd2/src/obd_settings_screen.c"
     "${REPO_ROOT}/apps/app_obd2/src/app_obd2.c"
+    "${REPO_ROOT}/apps/app_trackpad/src/trackpad_storage.c"
+    "${REPO_ROOT}/apps/app_trackpad/src/trackpad_engine.c"
+    "${REPO_ROOT}/apps/app_trackpad/src/trackpad_screen.c"
+    "${REPO_ROOT}/apps/app_trackpad/src/trackpad_settings_screen.c"
+    "${REPO_ROOT}/apps/app_trackpad/src/app_trackpad.c"
 )
 
 add_executable(system_pc_sim
@@ -71,6 +76,7 @@ target_include_directories(system_pc_sim PRIVATE
     "${REPO_ROOT}/components/services/ota_service/include"
     "${REPO_ROOT}/apps/app_example/include"
     "${REPO_ROOT}/apps/app_obd2/include"
+    "${REPO_ROOT}/apps/app_trackpad/include"
 )
 
 target_compile_definitions(system_pc_sim PRIVATE

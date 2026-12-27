@@ -4,6 +4,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include "hid_input.h"
+#include "app_manager.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -50,6 +51,8 @@ typedef struct {
     uint8_t (*get_brightness)(void);
     void (*on_set_brightness)(uint8_t brightness);
     void (*on_user_activity)(void);
+    void (*on_set_orientation)(app_orientation_t orient);
+    bool (*get_multitouch)(app_multitouch_state_t *out);
 } shell_ui_config_t;
 
 /**

@@ -15,6 +15,9 @@ static const char *TAG = "esp_lcd_touch_axs5106";
 #define TOUCH_AXS5106_I2C_TIMEOUT_MS   (100)
 
 static i2c_master_dev_handle_t s_dev_handle = NULL;
+static uint8_t s_last_points = 0;
+static uint16_t s_last_x[2] = {0, 0};
+static uint16_t s_last_y[2] = {0, 0};
 
 static esp_err_t esp_lcd_touch_axs5106_read_data(esp_lcd_touch_handle_t tp);
 static bool esp_lcd_touch_axs5106_get_xy(esp_lcd_touch_handle_t tp,
@@ -91,6 +94,7 @@ static esp_err_t esp_lcd_touch_axs5106_read_data(esp_lcd_touch_handle_t tp)
     if (err != ESP_OK) {
         portENTER_CRITICAL(&tp->data.lock);
         tp->data.points = 0;
+        s_last_points = 0;
         portEXIT_CRITICAL(&tp->data.lock);
         return err;
     }
@@ -99,6 +103,7 @@ static esp_err_t esp_lcd_touch_axs5106_read_data(esp_lcd_touch_handle_t tp)
     if (points == 0) {
         portENTER_CRITICAL(&tp->data.lock);
         tp->data.points = 0;
+        s_last_points = 0;
         portEXIT_CRITICAL(&tp->data.lock);
         return ESP_OK;
     }
@@ -109,14 +114,63 @@ static esp_err_t esp_lcd_touch_axs5106_read_data(esp_lcd_touch_handle_t tp)
 
     portENTER_CRITICAL(&tp->data.lock);
     tp->data.points = points;
+    s_last_points = points;
     for (size_t i = 0; i < points; i++) {
-        tp->data.coords[i].x = (uint16_t)(((uint16_t)(data[2 + i * 6] & 0x0F) << 8) | data[3 + i * 6]);
-        tp->data.coords[i].y = (uint16_t)(((uint16_t)(data[4 + i * 6] & 0x0F) << 8) | data[5 + i * 6]);
+        uint16_t rx = (uint16_t)(((uint16_t)(data[2 + i * 6] & 0x0F) << 8) | data[3 + i * 6]);
+        uint16_t ry = (uint16_t)(((uint16_t)(data[4 + i * 6] & 0x0F) << 8) | data[5 + i * 6]);
+        tp->data.coords[i].x = rx;
+        tp->data.coords[i].y = ry;
         tp->data.coords[i].strength = 0;
+        s_last_x[i] = rx;
+        s_last_y[i] = ry;
     }
     portEXIT_CRITICAL(&tp->data.lock);
 
     return ESP_OK;
+}
+
+uint8_t esp_lcd_touch_axs5106_get_last_points(esp_lcd_touch_handle_t tp,
+                                              uint16_t out_x[2],
+                                              uint16_t out_y[2])
+{
+    if (tp == NULL || out_x == NULL || out_y == NULL) {
+        return 0;
+    }
+
+    uint8_t count = 0;
+    uint16_t rx[2] = {0, 0};
+    uint16_t ry[2] = {0, 0};
+
+    portENTER_CRITICAL(&tp->data.lock);
+    count = s_last_points;
+    if (count > 2) {
+        count = 2;
+    }
+    for (uint8_t i = 0; i < count; i++) {
+        rx[i] = s_last_x[i];
+        ry[i] = s_last_y[i];
+    }
+    portEXIT_CRITICAL(&tp->data.lock);
+
+    for (uint8_t i = 0; i < count; i++) {
+        uint16_t x = rx[i];
+        uint16_t y = ry[i];
+        if (tp->config.flags.mirror_x && tp->set_mirror_x == NULL) {
+            x = (tp->config.x_max > x) ? (uint16_t)(tp->config.x_max - x) : 0;
+        }
+        if (tp->config.flags.mirror_y && tp->set_mirror_y == NULL) {
+            y = (tp->config.y_max > y) ? (uint16_t)(tp->config.y_max - y) : 0;
+        }
+        if (tp->config.flags.swap_xy && tp->set_swap_xy == NULL) {
+            uint16_t tmp = x;
+            x = y;
+            y = tmp;
+        }
+        out_x[i] = x;
+        out_y[i] = y;
+    }
+
+    return count;
 }
 
 static bool esp_lcd_touch_axs5106_get_xy(esp_lcd_touch_handle_t tp,

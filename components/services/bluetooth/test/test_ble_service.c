@@ -236,3 +236,114 @@ TEST_CASE("ble_service sessao OBD2 e servidor Android retem stack sob demanda", 
 
     ble_service_reset_for_test();
 }
+
+static ble_hid_mouse_state_t s_last_hid_mouse_state = BLE_HID_MOUSE_OFF;
+static int s_hid_mouse_send_count = 0;
+static uint8_t s_hid_mouse_last_btns = 0;
+static int8_t s_hid_mouse_last_dx = 0;
+static int8_t s_hid_mouse_last_dy = 0;
+static int8_t s_hid_mouse_last_wh = 0;
+
+static void mock_hid_mouse_state_cb(ble_hid_mouse_state_t st)
+{
+    s_last_hid_mouse_state = st;
+}
+
+static void mock_hid_mouse_send_hook(uint8_t buttons, int8_t dx, int8_t dy, int8_t wheel)
+{
+    s_hid_mouse_send_count++;
+    s_hid_mouse_last_btns = buttons;
+    s_hid_mouse_last_dx = dx;
+    s_hid_mouse_last_dy = dy;
+    s_hid_mouse_last_wh = wheel;
+}
+
+TEST_CASE("ble_service format_static_random_addr garante bits BLE validos", "[bluetooth]")
+{
+    uint8_t all_zero[6] = {0, 0, 0, 0, 0, 0};
+    ble_service_format_static_random_addr(all_zero);
+    TEST_ASSERT_EQUAL_HEX8(0xC0, all_zero[5] & 0xC0);
+    TEST_ASSERT_TRUE(all_zero[0] != 0 || all_zero[1] != 0 || all_zero[2] != 0 ||
+                     all_zero[3] != 0 || all_zero[4] != 0 || (all_zero[5] & 0x3F) != 0);
+
+    uint8_t all_one[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+    ble_service_format_static_random_addr(all_one);
+    TEST_ASSERT_EQUAL_HEX8(0xC0, all_one[5] & 0xC0);
+    TEST_ASSERT_FALSE(all_one[0] == 0xFF && all_one[1] == 0xFF && all_one[2] == 0xFF &&
+                      all_one[3] == 0xFF && all_one[4] == 0xFF && (all_one[5] & 0x3F) == 0x3F);
+
+    ble_service_format_static_random_addr(NULL); /* nao deve crashar */
+}
+
+TEST_CASE("ble_service hid_mouse pausa modo normal e restaura no stop", "[bluetooth]")
+{
+    reset_counters();
+    s_last_hid_mouse_state = BLE_HID_MOUSE_OFF;
+    s_hid_mouse_send_count = 0;
+
+    ble_service_ops_t ops = {
+        .init_stack = mock_init,
+        .deinit_stack = mock_deinit,
+        .start_scan = mock_start_scan,
+        .stop_scan = mock_stop_scan,
+    };
+    ble_service_set_ops(&ops);
+    ble_service_set_hid_mouse_send_hook(mock_hid_mouse_send_hook);
+
+    /* Cenario 1: phone_sync ativo antes -> pausado durante Trackpad -> restaurado no stop */
+    TEST_ASSERT_TRUE(ble_service_set_phone_server_enabled(true));
+    TEST_ASSERT_TRUE(ble_service_is_active());
+    TEST_ASSERT_TRUE(ble_service_is_phone_server_enabled());
+    TEST_ASSERT_EQUAL_INT(1, s_init_calls);
+
+    TEST_ASSERT_FALSE(ble_service_hid_mouse_start(NULL));
+    TEST_ASSERT_FALSE(ble_service_hid_mouse_send(1, 5, -3, 0));
+
+    ble_hid_mouse_config_t cfg = {
+        .device_name = "ESP32-S3 Trackpad",
+        .random_addr = {0x12, 0x34, 0x56, 0x78, 0x9A, 0x01},
+        .on_state_changed = mock_hid_mouse_state_cb,
+    };
+    TEST_ASSERT_TRUE(ble_service_hid_mouse_start(&cfg));
+    TEST_ASSERT_TRUE(ble_service_hid_mouse_is_active());
+    TEST_ASSERT_FALSE(ble_service_is_phone_server_enabled());
+    TEST_ASSERT_FALSE(ble_service_is_active());
+    TEST_ASSERT_EQUAL_INT(1, s_deinit_calls);
+    TEST_ASSERT_EQUAL_INT(BLE_HID_MOUSE_ADVERTISING, s_last_hid_mouse_state);
+
+    /* Scan deve ser bloqueado enquanto modo trackpad esta ativo */
+    TEST_ASSERT_FALSE(ble_service_start_scan());
+
+    /* Simula conexao do host e envio de relatorio */
+    ble_service_mock_set_hid_mouse_state(BLE_HID_MOUSE_CONNECTED);
+    TEST_ASSERT_EQUAL_INT(BLE_HID_MOUSE_CONNECTED, ble_service_hid_mouse_get_state());
+    TEST_ASSERT_TRUE(ble_service_hid_mouse_send(0x01, 12, -8, 2));
+    TEST_ASSERT_EQUAL_INT(1, s_hid_mouse_send_count);
+    TEST_ASSERT_EQUAL_HEX8(0x01, s_hid_mouse_last_btns);
+    TEST_ASSERT_EQUAL_INT(12, s_hid_mouse_last_dx);
+    TEST_ASSERT_EQUAL_INT(-8, s_hid_mouse_last_dy);
+    TEST_ASSERT_EQUAL_INT(2, s_hid_mouse_last_wh);
+
+    TEST_ASSERT_TRUE(ble_service_hid_mouse_pair_new());
+    TEST_ASSERT_EQUAL_INT(BLE_HID_MOUSE_PAIRING, ble_service_hid_mouse_get_state());
+
+    ble_peer_addr_t p = { .mac = {0xAA, 0xBB, 0xCC, 0x11, 0x22, 0x33}, .addr_type = 0 };
+    TEST_ASSERT_EQUAL_INT(1, ble_service_hid_mouse_forget_peers(&p, 1));
+
+    ble_service_hid_mouse_stop();
+    TEST_ASSERT_FALSE(ble_service_hid_mouse_is_active());
+    TEST_ASSERT_EQUAL_INT(BLE_HID_MOUSE_OFF, ble_service_hid_mouse_get_state());
+    TEST_ASSERT_TRUE(ble_service_is_phone_server_enabled());
+    TEST_ASSERT_TRUE(ble_service_is_active());
+    TEST_ASSERT_EQUAL_INT(2, s_init_calls);
+
+    /* Cenario 2: BLE desligado antes -> permanece desligado no stop */
+    TEST_ASSERT_TRUE(ble_service_set_phone_server_enabled(false));
+    TEST_ASSERT_FALSE(ble_service_is_active());
+    TEST_ASSERT_TRUE(ble_service_hid_mouse_start(&cfg));
+    ble_service_hid_mouse_stop();
+    TEST_ASSERT_FALSE(ble_service_is_active());
+    TEST_ASSERT_FALSE(ble_service_is_phone_server_enabled());
+
+    ble_service_reset_for_test();
+}

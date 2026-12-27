@@ -65,6 +65,28 @@ typedef struct {
     void (*on_obd_notify)(const uint8_t *data, size_t len);
 } ble_obd_config_t;
 
+/* Modo exclusivo BLE HID Peripheral (Trackpad / Mouse, servico 0x1812) */
+typedef enum {
+    BLE_HID_MOUSE_OFF = 0,
+    BLE_HID_MOUSE_ADVERTISING,
+    BLE_HID_MOUSE_PAIRING,
+    BLE_HID_MOUSE_CONNECTED
+} ble_hid_mouse_state_t;
+
+typedef struct {
+    uint8_t mac[6];
+    uint8_t addr_type;
+} ble_peer_addr_t;
+
+typedef struct {
+    const char *device_name;
+    uint8_t random_addr[6];
+    void (*on_state_changed)(ble_hid_mouse_state_t state);
+    void (*on_host_bonded)(const uint8_t mac[6], uint8_t addr_type);
+} ble_hid_mouse_config_t;
+
+typedef void (*ble_hid_mouse_send_hook_t)(uint8_t buttons, int8_t dx, int8_t dy, int8_t wheel);
+
 typedef struct {
     bool (*init_stack)(void);
     void (*deinit_stack)(void);
@@ -130,11 +152,21 @@ bool ble_service_get_last_connected_mac(uint8_t out_mac[6]);
 void ble_service_pause_scan_for_wifi(void);
 void ble_service_resume_scan_after_wifi(void);
 
+/* Modo exclusivo BLE HID Mouse (Trackpad) - pausa modo normal e restaura no stop */
+bool ble_service_hid_mouse_start(const ble_hid_mouse_config_t *cfg);
+void ble_service_hid_mouse_stop(void);
+bool ble_service_hid_mouse_is_active(void);
+ble_hid_mouse_state_t ble_service_hid_mouse_get_state(void);
+bool ble_service_hid_mouse_send(uint8_t buttons, int8_t dx, int8_t dy, int8_t wheel);
+bool ble_service_hid_mouse_pair_new(void);
+int ble_service_hid_mouse_forget_peers(const ble_peer_addr_t *peers, int count);
+
 /* Helpers puros testaveis */
 uint32_t ble_service_calc_reconnect_delay_ms(uint8_t attempt);
 size_t ble_service_format_wake_payload(bool active, uint8_t seq, char *out_buf, size_t out_size);
 void ble_service_build_wake_svc_data(bool active, uint8_t seq, uint8_t out_data[4]);
 bool ble_service_parse_time_payload(const uint8_t *data, size_t len, uint32_t *out_epoch);
+void ble_service_format_static_random_addr(uint8_t addr[6]);
 
 /* Helpers para testes/simulador PC */
 void ble_service_inject_mock_hid_report(ble_hid_type_t type,
@@ -149,6 +181,8 @@ void ble_service_mock_set_hid_connected(const uint8_t mac[6],
 void ble_service_mock_phone_connect(bool connected);
 void ble_service_mock_inject_phone_gps(const char *payload);
 void ble_service_mock_inject_phone_time(uint32_t epoch_sec);
+void ble_service_mock_set_hid_mouse_state(ble_hid_mouse_state_t state);
+void ble_service_set_hid_mouse_send_hook(ble_hid_mouse_send_hook_t hook);
 
 #ifdef __cplusplus
 }
