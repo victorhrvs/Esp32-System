@@ -675,6 +675,13 @@ static void hook_activity(void)
     }
 }
 
+static void hook_goto_page(uint8_t page_index)
+{
+    if (s_sub_depth == 0) {
+        shell_ui_goto_col(1 + (int)page_index);
+    }
+}
+
 void shell_ui_init(const shell_ui_config_t *cfg)
 {
     if (cfg != NULL) {
@@ -687,6 +694,7 @@ void shell_ui_init(const shell_ui_config_t *cfg)
         .on_app_started = hook_app_started,
         .on_app_stopped = hook_app_stopped,
         .on_activity = hook_activity,
+        .on_goto_page = hook_goto_page,
     };
     app_manager_init(&hooks);
 

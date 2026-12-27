@@ -1,0 +1,501 @@
+#include "phone_sync.h"
+#include "ble_service.h"
+#include "wifi_service.h"
+#include "system_config_storage.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/time.h>
+#include "esp_log.h"
+
+#if !defined(HOST_TESTING) && !defined(PC_SIMULATOR)
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+static SemaphoreHandle_t s_ps_mutex = NULL;
+static void lock_ps(void)
+{
+    if (s_ps_mutex == NULL) {
+        s_ps_mutex = xSemaphoreCreateMutex();
+    }
+    if (s_ps_mutex != NULL) {
+        xSemaphoreTake(s_ps_mutex, portMAX_DELAY);
+    }
+}
+static void unlock_ps(void)
+{
+    if (s_ps_mutex != NULL) {
+        xSemaphoreGive(s_ps_mutex);
+    }
+}
+static uint32_t ps_now_ms(void)
+{
+    return (uint32_t)(esp_timer_get_time() / 1000LL);
+}
+#else
+#ifdef PC_SIMULATOR
+#include "lvgl.h"
+static uint32_t ps_now_ms(void) { return lv_tick_get(); }
+#else
+static uint32_t ps_now_ms(void) { return 0U; }
+#endif
+static void lock_ps(void) {}
+static void unlock_ps(void) {}
+#endif
+
+#if !defined(HOST_TESTING) && !defined(PC_SIMULATOR)
+static const char *TAG = "phone_sync";
+#endif
+
+#define PHONE_JITTER_DIST_M    1.5
+#define PHONE_JITTER_SPEED_KMH 2.5
+
+static int s_refcount = 0;
+static bool s_boot_hold = false;
+static bool s_active = false;
+static bool s_phone_connected = false;
+static phone_sync_telemetry_provider_t s_telemetry_provider = NULL;
+
+static bool s_has_prev_pos = false;
+static double s_prev_lat = 0.0;
+static double s_prev_lon = 0.0;
+static uint32_t s_prev_ms = 0U;
+static uint32_t s_last_packet_ms = 0U;
+static bool s_has_speed_sample = false;
+static float s_last_speed_kmh = 0.0f;
+static char s_lat_str[32] = "";
+static char s_lon_str[32] = "";
+
+static double haversine_meters(double lat1_deg, double lon1_deg, double lat2_deg, double lon2_deg)
+{
+    const double r_earth = 6371000.0;
+    const double deg2rad = 0.017453292519943295;
+    double dlat = (lat2_deg - lat1_deg) * deg2rad;
+    double dlon = (lon2_deg - lon1_deg) * deg2rad;
+    double lat1 = lat1_deg * deg2rad;
+    double lat2 = lat2_deg * deg2rad;
+
+    double s_dlat = sin(dlat * 0.5);
+    double s_dlon = sin(dlon * 0.5);
+    double a = s_dlat * s_dlat + cos(lat1) * cos(lat2) * s_dlon * s_dlon;
+    double c = 2.0 * atan2(sqrt(a), sqrt(fmax(0.0, 1.0 - a)));
+    return r_earth * c;
+}
+
+static bool parse_double_token(const char *tok, double *out)
+{
+    if (tok == NULL || tok[0] == '\0' || out == NULL) {
+        return false;
+    }
+    char *endp = NULL;
+    double v = strtod(tok, &endp);
+    if (endp == tok) {
+        return false;
+    }
+    while (*endp == ' ' || *endp == '\r' || *endp == '\n' || *endp == '\t') {
+        endp++;
+    }
+    if (*endp != '\0' || !isfinite(v)) {
+        return false;
+    }
+    *out = v;
+    return true;
+}
+
+static void reset_gps_state_locked(void)
+{
+    s_has_prev_pos = false;
+    s_prev_lat = 0.0;
+    s_prev_lon = 0.0;
+    s_prev_ms = 0U;
+    s_last_packet_ms = 0U;
+    s_has_speed_sample = false;
+    s_last_speed_kmh = 0.0f;
+    s_lat_str[0] = '\0';
+    s_lon_str[0] = '\0';
+}
+
+static void ble_cb_phone_connected(const uint8_t mac[6])
+{
+    (void)mac;
+    phone_sync_on_connection_changed(true);
+}
+
+static void ble_cb_phone_disconnected(void)
+{
+    phone_sync_on_connection_changed(false);
+}
+
+static void ble_cb_phone_time_sync(uint32_t epoch_sec)
+{
+    phone_sync_on_time_sync(epoch_sec);
+}
+
+static void ble_cb_phone_gps_rx(const char *payload)
+{
+    phone_sync_on_gps_payload(payload, ps_now_ms());
+}
+
+static int ble_cb_phone_obd_read(char *buf, size_t max_len)
+{
+    if (s_telemetry_provider != NULL) {
+        return s_telemetry_provider(buf, max_len);
+    }
+    return 0;
+}
+
+static void register_ble_hooks(void)
+{
+    ble_phone_callbacks_t cbs = {
+        .on_phone_connected = ble_cb_phone_connected,
+        .on_phone_disconnected = ble_cb_phone_disconnected,
+        .on_phone_time_sync = ble_cb_phone_time_sync,
+        .on_phone_gps_rx = ble_cb_phone_gps_rx,
+        .on_phone_obd_read = ble_cb_phone_obd_read,
+    };
+    ble_service_register_phone_callbacks(&cbs);
+}
+
+static bool activate_locked(void)
+{
+    if (s_active) {
+        return true;
+    }
+    register_ble_hooks();
+    if (!ble_service_acquire()) {
+        return false;
+    }
+    if (!ble_service_set_phone_server_enabled(true)) {
+        ble_service_release();
+        return false;
+    }
+    s_active = true;
+    return true;
+}
+
+static void deactivate_if_idle_locked(void)
+{
+    if (!s_active || s_refcount > 0 || s_boot_hold) {
+        return;
+    }
+    (void)ble_service_set_phone_server_enabled(false);
+    ble_service_register_phone_callbacks(NULL);
+    ble_service_release();
+    s_active = false;
+    s_phone_connected = false;
+    reset_gps_state_locked();
+}
+
+bool phone_sync_acquire(void)
+{
+    lock_ps();
+    if (!activate_locked()) {
+        unlock_ps();
+        return false;
+    }
+    s_refcount++;
+    unlock_ps();
+    return true;
+}
+
+void phone_sync_release(void)
+{
+    lock_ps();
+    if (s_refcount <= 0) {
+        unlock_ps();
+        return;
+    }
+    s_refcount--;
+    deactivate_if_idle_locked();
+    unlock_ps();
+}
+
+int phone_sync_get_refcount(void)
+{
+    return s_refcount;
+}
+
+bool phone_sync_is_active(void)
+{
+    return s_active;
+}
+
+bool phone_sync_boot_init(void)
+{
+    bool enabled = system_config_load_phone_sync_boot(false);
+    if (!enabled) {
+        return false;
+    }
+    lock_ps();
+    s_boot_hold = true;
+    bool ok = activate_locked();
+    if (!ok) {
+        s_boot_hold = false;
+    }
+    unlock_ps();
+    return ok;
+}
+
+bool phone_sync_set_boot_enabled(bool enabled)
+{
+    bool saved = system_config_save_phone_sync_boot(enabled);
+    lock_ps();
+    s_boot_hold = enabled;
+    if (enabled) {
+        (void)activate_locked();
+    } else {
+        deactivate_if_idle_locked();
+    }
+    unlock_ps();
+    return saved;
+}
+
+bool phone_sync_get_boot_enabled(void)
+{
+    return system_config_load_phone_sync_boot(false);
+}
+
+bool phone_sync_is_connected(void)
+{
+    return s_phone_connected;
+}
+
+void phone_sync_on_connection_changed(bool connected)
+{
+    lock_ps();
+    s_phone_connected = connected;
+    if (!connected) {
+        reset_gps_state_locked();
+    }
+    unlock_ps();
+}
+
+void phone_sync_on_time_sync(uint32_t epoch_sec)
+{
+    if (epoch_sec < 1700000000U) {
+        return;
+    }
+#if !defined(HOST_TESTING) && !defined(PC_SIMULATOR)
+    struct timeval tv = {
+        .tv_sec = (time_t)epoch_sec,
+        .tv_usec = 0,
+    };
+    (void)settimeofday(&tv, NULL);
+    ESP_LOGI(TAG, "Clock synced from Android: %lu", (unsigned long)epoch_sec);
+#endif
+    wifi_service_notify_ble_time_synced();
+}
+
+void phone_sync_on_gps_payload(const char *payload, uint32_t now_ms)
+{
+    if (payload == NULL || payload[0] == '\0') {
+        return;
+    }
+
+    char buf[96];
+    snprintf(buf, sizeof(buf), "%s", payload);
+
+    char *tok1 = buf;
+    char *c1 = strchr(tok1, ',');
+    if (c1 == NULL) {
+        return;
+    }
+    *c1 = '\0';
+
+    char *tok2 = c1 + 1;
+    char *c2 = strchr(tok2, ',');
+    char *tok3 = NULL;
+    char *tok4 = NULL;
+    if (c2 != NULL) {
+        *c2 = '\0';
+        tok3 = c2 + 1;
+        char *c3 = strchr(tok3, ',');
+        if (c3 != NULL) {
+            *c3 = '\0';
+            tok4 = c3 + 1;
+        }
+    }
+
+    double lat = 0.0;
+    double lon = 0.0;
+    if (!parse_double_token(tok1, &lat) || !parse_double_token(tok2, &lon)) {
+        return;
+    }
+    if (lat < -90.0 || lat > 90.0 || lon < -180.0 || lon > 180.0 ||
+        (fabs(lat) < 1e-6 && fabs(lon) < 1e-6)) {
+        return;
+    }
+
+    bool has_speed = false;
+    float explicit_speed_kmh = 0.0f;
+    if (tok3 != NULL && tok4 != NULL) {
+        double v3 = 0.0;
+        if (parse_double_token(tok3, &v3) && v3 >= 0.0 && v3 <= (double)PHONE_GPS_MAX_VALID_KMH) {
+            explicit_speed_kmh = (float)v3;
+            has_speed = true;
+        }
+    }
+
+    lock_ps();
+    s_phone_connected = true;
+    snprintf(s_lat_str, sizeof(s_lat_str), "%.*s", (int)(sizeof(s_lat_str) - 1U), tok1);
+    snprintf(s_lon_str, sizeof(s_lon_str), "%.*s", (int)(sizeof(s_lon_str) - 1U), tok2);
+
+    if (has_speed) {
+        s_prev_lat = lat;
+        s_prev_lon = lon;
+        s_prev_ms = now_ms;
+        s_has_prev_pos = true;
+        s_last_packet_ms = now_ms;
+        s_last_speed_kmh = explicit_speed_kmh;
+        s_has_speed_sample = true;
+        unlock_ps();
+        return;
+    }
+
+    if (!s_has_prev_pos) {
+        s_prev_lat = lat;
+        s_prev_lon = lon;
+        s_prev_ms = now_ms;
+        s_has_prev_pos = true;
+        s_last_packet_ms = now_ms;
+        unlock_ps();
+        return;
+    }
+
+    if (now_ms <= s_prev_ms) {
+        unlock_ps();
+        return;
+    }
+
+    uint32_t dt_ms = now_ms - s_prev_ms;
+    if (dt_ms < PHONE_GPS_MIN_DT_MS) {
+        unlock_ps();
+        return;
+    }
+    if (dt_ms > PHONE_GPS_MAX_GAP_MS) {
+        s_prev_lat = lat;
+        s_prev_lon = lon;
+        s_prev_ms = now_ms;
+        s_last_packet_ms = now_ms;
+        s_has_speed_sample = false;
+        unlock_ps();
+        return;
+    }
+
+    double dist_m = haversine_meters(s_prev_lat, s_prev_lon, lat, lon);
+    double calc_kmh = (dist_m / ((double)dt_ms / 1000.0)) * 3.6;
+
+    s_prev_lat = lat;
+    s_prev_lon = lon;
+    s_prev_ms = now_ms;
+    s_last_packet_ms = now_ms;
+
+    if (calc_kmh > (double)PHONE_GPS_MAX_VALID_KMH) {
+        unlock_ps();
+        return;
+    }
+    if (dist_m < PHONE_JITTER_DIST_M && calc_kmh < PHONE_JITTER_SPEED_KMH) {
+        calc_kmh = 0.0;
+    }
+
+    s_last_speed_kmh = (float)calc_kmh;
+    s_has_speed_sample = true;
+    unlock_ps();
+}
+
+static bool is_gps_fresh_locked(uint32_t now_ms)
+{
+    if (!s_phone_connected || !s_has_speed_sample || s_last_packet_ms == 0U) {
+        return false;
+    }
+    if (now_ms < s_last_packet_ms) {
+        return false;
+    }
+    return (now_ms - s_last_packet_ms) <= PHONE_GPS_TIMEOUT_MS;
+}
+
+phone_gps_status_t phone_sync_get_gps_status(uint32_t now_ms)
+{
+    lock_ps();
+    phone_gps_status_t st;
+    if (!s_phone_connected) {
+        st = PHONE_GPS_DISCONNECTED;
+    } else if (is_gps_fresh_locked(now_ms)) {
+        st = PHONE_GPS_VALID;
+    } else {
+        st = PHONE_GPS_CONNECTED_NO_FIX;
+    }
+    unlock_ps();
+    return st;
+}
+
+phone_gps_status_t phone_sync_get_gps_status_now(void)
+{
+    return phone_sync_get_gps_status(ps_now_ms());
+}
+
+bool phone_sync_get_speed(uint32_t now_ms, float *out_kmh)
+{
+    lock_ps();
+    bool ok = is_gps_fresh_locked(now_ms);
+    if (out_kmh != NULL) {
+        *out_kmh = ok ? s_last_speed_kmh : 0.0f;
+    }
+    unlock_ps();
+    return ok;
+}
+
+bool phone_sync_get_speed_now(float *out_kmh)
+{
+    return phone_sync_get_speed(ps_now_ms(), out_kmh);
+}
+
+bool phone_sync_get_coords(char *lat_out, size_t lat_sz, char *lon_out, size_t lon_sz)
+{
+    lock_ps();
+    bool ok = (s_lat_str[0] != '\0' && s_lon_str[0] != '\0');
+    if (lat_out != NULL && lat_sz > 0) {
+        snprintf(lat_out, lat_sz, "%s", s_lat_str);
+    }
+    if (lon_out != NULL && lon_sz > 0) {
+        snprintf(lon_out, lon_sz, "%s", s_lon_str);
+    }
+    unlock_ps();
+    return ok;
+}
+
+void phone_sync_register_telemetry_provider(phone_sync_telemetry_provider_t provider)
+{
+    lock_ps();
+    s_telemetry_provider = provider;
+    unlock_ps();
+}
+
+bool phone_sync_notify_obd(const char *csv)
+{
+    return ble_service_notify_phone_obd(csv);
+}
+
+bool phone_sync_trigger_wake(void)
+{
+    return ble_service_trigger_phone_app_wake();
+}
+
+void phone_sync_reset_for_test(void)
+{
+    lock_ps();
+    if (s_active) {
+        (void)ble_service_set_phone_server_enabled(false);
+        ble_service_release();
+    }
+    s_refcount = 0;
+    s_boot_hold = false;
+    s_active = false;
+    s_phone_connected = false;
+    s_telemetry_provider = NULL;
+    reset_gps_state_locked();
+    unlock_ps();
+}

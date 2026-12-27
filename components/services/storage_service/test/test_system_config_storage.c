@@ -37,6 +37,15 @@ TEST_CASE("system_config persiste auto-reconnect HID", "[storage_service]")
     TEST_ASSERT_FALSE(system_config_load_hid_auto_reconnect(true));
 }
 
+TEST_CASE("system_config persiste phone_sync_boot", "[storage_service]")
+{
+    TEST_ASSERT_FALSE(system_config_load_phone_sync_boot(false));
+    TEST_ASSERT_TRUE(system_config_save_phone_sync_boot(true));
+    TEST_ASSERT_TRUE(system_config_load_phone_sync_boot(false));
+    TEST_ASSERT_TRUE(system_config_save_phone_sync_boot(false));
+    TEST_ASSERT_FALSE(system_config_load_phone_sync_boot(true));
+}
+
 TEST_CASE("system_config gerencia lista HID pareados com limite e fronteiras", "[storage_service]")
 {
     TEST_ASSERT_TRUE(system_config_clear_paired_hids());

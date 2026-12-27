@@ -31,8 +31,18 @@ set(EMBEDDED_SOURCES
     "${REPO_ROOT}/components/services/storage_service/src/system_config_storage.c"
     "${REPO_ROOT}/components/services/bluetooth/src/ble_service.c"
     "${REPO_ROOT}/components/services/wifi/src/wifi_service.c"
+    "${REPO_ROOT}/components/services/phone_sync/src/phone_sync.c"
     "${REPO_ROOT}/components/services/ota_service/src/ota_service.c"
     "${REPO_ROOT}/apps/app_example/src/app_example.c"
+    "${REPO_ROOT}/apps/app_obd2/src/obd_storage.c"
+    "${REPO_ROOT}/apps/app_obd2/src/efficiency_model.c"
+    "${REPO_ROOT}/apps/app_obd2/src/obd_reader.c"
+    "${REPO_ROOT}/apps/app_obd2/src/obd_logger.c"
+    "${REPO_ROOT}/apps/app_obd2/src/obd_dash_screen.c"
+    "${REPO_ROOT}/apps/app_obd2/src/obd_efficiency_screen.c"
+    "${REPO_ROOT}/apps/app_obd2/src/obd_speed_screen.c"
+    "${REPO_ROOT}/apps/app_obd2/src/obd_settings_screen.c"
+    "${REPO_ROOT}/apps/app_obd2/src/app_obd2.c"
 )
 
 add_executable(system_pc_sim
@@ -57,8 +67,10 @@ target_include_directories(system_pc_sim PRIVATE
     "${REPO_ROOT}/components/services/storage_service/include"
     "${REPO_ROOT}/components/services/bluetooth/include"
     "${REPO_ROOT}/components/services/wifi/include"
+    "${REPO_ROOT}/components/services/phone_sync/include"
     "${REPO_ROOT}/components/services/ota_service/include"
     "${REPO_ROOT}/apps/app_example/include"
+    "${REPO_ROOT}/apps/app_obd2/include"
 )
 
 target_compile_definitions(system_pc_sim PRIVATE

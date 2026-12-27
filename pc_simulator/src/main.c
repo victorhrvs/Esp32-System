@@ -14,6 +14,9 @@
 #include "hid_input.h"
 #include "app_manager.h"
 #include "app_example.h"
+#include "app_obd2.h"
+#include "phone_sync.h"
+#include "system_info_screen.h"
 #include "ble_service.h"
 #include "wifi_service.h"
 #include "ota_service.h"
@@ -290,6 +293,33 @@ static int run_hid_e2e_test(void)
     }
     (void)ble_service_set_auto_reconnect(orig_autorec);
 
+    /* Index 3: Sincronizar Android switch */
+    bool orig_ps = phone_sync_get_boot_enabled();
+    (void)phone_sync_set_boot_enabled(false);
+    send_hid_key(HID_ACTION_DOWN);
+    run_frames(1);
+    if (shell_ui_get_focus_index() != 3) {
+        fprintf(stderr, "FAIL: Settings Sincronizar Android expected index 3 got %d\n",
+                shell_ui_get_focus_index());
+        (void)phone_sync_set_boot_enabled(orig_ps);
+        return 1;
+    }
+    send_hid_key(HID_ACTION_ENTER);
+    run_frames(1);
+    if (!phone_sync_get_boot_enabled() || !phone_sync_is_active()) {
+        fprintf(stderr, "FAIL: ENTER on Sincronizar Android switch did not enable phone_sync\n");
+        (void)phone_sync_set_boot_enabled(orig_ps);
+        return 1;
+    }
+    send_hid_key(HID_ACTION_ENTER);
+    run_frames(1);
+    if (phone_sync_get_boot_enabled() || phone_sync_is_active()) {
+        fprintf(stderr, "FAIL: second ENTER on Sincronizar Android switch did not disable phone_sync\n");
+        (void)phone_sync_set_boot_enabled(orig_ps);
+        return 1;
+    }
+    (void)phone_sync_set_boot_enabled(orig_ps);
+
     send_hid_key(HID_ACTION_BACK);
     run_frames(2);
     if (shell_ui_get_top_subscreen() != SHELL_SUBSCREEN_NONE) {
@@ -424,8 +454,8 @@ static int run_pointer_swipe_over_buttons_test(void)
     shell_ui_handle_home_button();
     run_frames(3);
 
-    /* 1. Swipe left starting ON TOP of Launcher card "Exemplo" (must NOT launch app) */
-    sim_ptr_drag(indev, 160, 89, 70, 89, 6);
+    /* 1. Swipe left starting ON TOP of Launcher card "Exemplo" (card 0 @ X=109 with 2 apps) */
+    sim_ptr_drag(indev, 109, 89, 25, 89, 6);
     if (app_example_is_running() || shell_ui_get_current_col() != 1) {
         fprintf(stderr, "FAIL: swipe over Launcher card failed (running=%d col=%d)\n",
                 (int)app_example_is_running(), shell_ui_get_current_col());
@@ -457,9 +487,9 @@ static int run_pointer_swipe_over_buttons_test(void)
         lv_indev_delete(indev);
         return 1;
     }
-    sim_ptr_step(indev, true, 160, 89, 2);
-    sim_ptr_step(indev, true, 163, 90, 1); /* 3 px jitter: still a click */
-    sim_ptr_step(indev, false, 163, 90, 3);
+    sim_ptr_step(indev, true, 109, 89, 2);
+    sim_ptr_step(indev, true, 112, 90, 1); /* 3 px jitter: still a click */
+    sim_ptr_step(indev, false, 112, 90, 3);
     if (!app_example_is_running() || shell_ui_get_current_col() != 1) {
         fprintf(stderr, "FAIL: normal tap on Launcher card did not open app (running=%d col=%d)\n",
                 (int)app_example_is_running(), shell_ui_get_current_col());
@@ -976,6 +1006,114 @@ static int run_smoke_test(lv_display_t *disp, int initial_zoom)
         return 1;
     }
 
+    /* 8. Phone Sync 3-state GPS icon in System Info + app_obd2 E2E */
+    shell_ui_goto_col(shell_ui_get_total_cols() - 1);
+    run_frames(2);
+    phone_sync_on_connection_changed(false);
+    system_info_screen_refresh_now();
+    if (system_info_screen_get_rendered_gps_state() != PHONE_GPS_DISCONNECTED) {
+        fprintf(stderr, "FAIL: System Info GPS icon expected DISCONNECTED\n");
+        return 1;
+    }
+    phone_sync_on_connection_changed(true);
+    system_info_screen_refresh_now();
+    if (system_info_screen_get_rendered_gps_state() != PHONE_GPS_CONNECTED_NO_FIX) {
+        fprintf(stderr, "FAIL: System Info GPS icon expected CONNECTED_NO_FIX\n");
+        return 1;
+    }
+    uint32_t tnow = lv_tick_get();
+    phone_sync_on_gps_payload("-23.5505,-46.6333,72.5,5.0", tnow);
+    system_info_screen_refresh_now();
+    float gps_spd = 0.0f;
+    if (system_info_screen_get_rendered_gps_state() != PHONE_GPS_VALID ||
+        !phone_sync_get_speed(tnow, &gps_spd) || gps_spd < 70.0f) {
+        fprintf(stderr, "FAIL: System Info GPS icon expected VALID (spd=%.1f)\n", gps_spd);
+        return 1;
+    }
+    phone_sync_on_connection_changed(false);
+    system_info_screen_refresh_now();
+    if (system_info_screen_get_rendered_gps_state() != PHONE_GPS_DISCONNECTED) {
+        fprintf(stderr, "FAIL: System Info GPS icon expected DISCONNECTED after disconnect\n");
+        return 1;
+    }
+
+    if (!shell_ui_open_app("app_obd2")) {
+        fprintf(stderr, "FAIL: failed opening app_obd2\n");
+        return 1;
+    }
+    run_frames(4);
+    if (!app_obd2_is_running() || !ble_service_is_active() || !phone_sync_is_active() ||
+        shell_ui_get_current_col() != 1) {
+        fprintf(stderr, "FAIL: app_obd2 start state invalid (run=%d ble=%d ps=%d col=%d)\n",
+                (int)app_obd2_is_running(), (int)ble_service_is_active(),
+                (int)phone_sync_is_active(), shell_ui_get_current_col());
+        return 1;
+    }
+    if (shell_ui_get_focus_count() != 5) {
+        fprintf(stderr, "FAIL: app_obd2 Dashboard expected 5 focus items got %d\n",
+                shell_ui_get_focus_count());
+        return 1;
+    }
+    /* Dynamic Island (item 0) -> Velocimetro (col 3) -> Dashboard (col 1) */
+    send_hid_key(HID_ACTION_DOWN);
+    send_hid_key(HID_ACTION_ENTER);
+    run_frames(2);
+    if (shell_ui_get_current_col() != 3) {
+        fprintf(stderr, "FAIL: Dynamic Island did not open Velocimetro (col=%d)\n", shell_ui_get_current_col());
+        return 1;
+    }
+    send_hid_key(HID_ACTION_DOWN);
+    send_hid_key(HID_ACTION_ENTER);
+    run_frames(2);
+    if (shell_ui_get_current_col() != 1) {
+        fprintf(stderr, "FAIL: Velocimetro click did not return to Dashboard (col=%d)\n", shell_ui_get_current_col());
+        return 1;
+    }
+    /* Consumo gauge (item 1): DOWN -> Dynamic Island (X=160), DOWN -> Voltagem (X=120), LEFT -> Consumo (X=40) */
+    send_hid_key(HID_ACTION_DOWN);
+    send_hid_key(HID_ACTION_DOWN);
+    send_hid_key(HID_ACTION_LEFT);
+    send_hid_key(HID_ACTION_ENTER);
+    run_frames(2);
+    if (app_obd2_get_priority() != OBD_PRIORITY_CONSUMPTION || shell_ui_get_current_col() != 2) {
+        fprintf(stderr, "FAIL: Consumo gauge expected prio=1 col=2 got prio=%d col=%d\n",
+                (int)app_obd2_get_priority(), shell_ui_get_current_col());
+        return 1;
+    }
+    /* ACTION_B limpa prioridade */
+    send_hid_key(HID_ACTION_ACTION_B);
+    run_frames(1);
+    if (app_obd2_get_priority() != OBD_PRIORITY_NONE) {
+        fprintf(stderr, "FAIL: ACTION_B did not clear OBD priority\n");
+        return 1;
+    }
+    /* Simulacao em Config. OBD2 + render de todas as paginas */
+    shell_ui_push_subscreen(SHELL_SUBSCREEN_APP_SETTINGS);
+    run_frames(2);
+    app_obd2_set_sim_mode(true);
+    if (!app_manager_wants_keep_screen_on()) {
+        fprintf(stderr, "FAIL: app_obd2 sim mode must keep screen on\n");
+        return 1;
+    }
+    shell_ui_pop_subscreen();
+    run_frames(2);
+    shell_ui_goto_col(1);
+    run_frames(3);
+    shell_ui_goto_col(2);
+    run_frames(3);
+    shell_ui_goto_col(3);
+    run_frames(3);
+    app_obd2_set_sim_mode(false);
+
+    shell_ui_handle_home_button();
+    run_frames(4);
+    if (app_obd2_is_running() || ble_service_is_active() || phone_sync_is_active() || wifi_service_is_active()) {
+        fprintf(stderr, "FAIL: exiting app_obd2 must release app and radios (run=%d ble=%d ps=%d wifi=%d)\n",
+                (int)app_obd2_is_running(), (int)ble_service_is_active(),
+                (int)phone_sync_is_active(), (int)wifi_service_is_active());
+        return 1;
+    }
+
     pc_mem_stats_t mem_after;
     pc_mem_get_stats(&mem_after, false, false);
     if (mem_after.internal_used_bytes != mem_base.internal_used_bytes ||
@@ -1063,6 +1201,7 @@ int main(int argc, char **argv)
     };
     shell_ui_init(&ui_cfg);
     (void)app_manager_register(app_example_get_desc());
+    (void)app_manager_register(app_obd2_get_desc());
     shell_ui_refresh_launcher();
     pc_mocks_init(disp);
 

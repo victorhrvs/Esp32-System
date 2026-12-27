@@ -1,0 +1,16 @@
+#ifndef OBD2_CONFIG_H
+#define OBD2_CONFIG_H
+
+/* Endereco MAC padrao do adaptador ELM327 BLE (ordem convencional big-endian) */
+#define OBD2_DEFAULT_MAC { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 }
+
+/* Passkey BLE do adaptador OBD2 */
+#define OBD2_PASSKEY 123456
+
+/* Offset de calibracao da tensao lida via ATRV (em Volts) */
+#define OBD2_VOLTAGE_OFFSET_V 0.0f
+
+/* URL do Web App do Google Apps Script para upload dos logs CSV */
+#define OBD2_GOOGLE_DRIVE_URL "https://script.google.com/macros/s/YOUR_SCRIPT_ID/exec"
+
+#endif /* OBD2_CONFIG_H */

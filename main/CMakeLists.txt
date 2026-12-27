@@ -10,9 +10,11 @@ idf_component_register(
         storage_service
         bluetooth
         wifi
+        phone_sync
         ota_service
         core
         app_example
+        app_obd2
         espressif__esp_lvgl_port
         espressif__esp_lcd_touch
         lvgl__lvgl

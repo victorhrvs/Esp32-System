@@ -1,0 +1,25 @@
+#ifndef SYSTEM_CONFIG_H
+#define SYSTEM_CONFIG_H
+
+/* Fuso horario POSIX do sistema */
+#define SYS_TIMEZONE "BRT3"
+
+/* Nome BLE anunciado ao aplicativo Android (AutoMonitor filtra por este nome) */
+#define SYS_BLE_DEVICE_NAME "ESP32C6-Scanner"
+
+/* Passkey BLE opcional para pareamento com o smartphone Android */
+#define SYS_PHONE_PASSKEY 123456
+
+typedef struct {
+    const char *ssid;
+    const char *password;
+} sys_wifi_network_t;
+
+/* Redes Wi-Fi conhecidas (copie para system_config.h e preencha localmente) */
+static const sys_wifi_network_t SYS_WIFI_NETWORKS[] = {
+    { "YOUR_WIFI_SSID", "YOUR_WIFI_PASSWORD" },
+};
+
+#define SYS_WIFI_NETWORK_COUNT ((int)(sizeof(SYS_WIFI_NETWORKS) / sizeof(SYS_WIFI_NETWORKS[0])))
+
+#endif /* SYSTEM_CONFIG_H */

@@ -1,4 +1,5 @@
 #include "ble_service.h"
+#include "system_config_loader.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -6,6 +7,11 @@
 #include "esp_log.h"
 
 static const char *TAG = "ble_service";
+
+#define OBD_MIN_RECONNECT_MS    2000U
+#define OBD_MAX_RECONNECT_MS    60000U
+#define OBD_GATT_DISC_TMO_MS    10000U
+#define PHONE_WAKE_ADV_DUR_MS   30000U
 
 typedef struct {
     bool in_use;
@@ -34,6 +40,127 @@ static bool s_has_custom_ops = false;
 static ble_service_device_t s_devices[BLE_SERVICE_MAX_DEVICES];
 static int s_device_count = 0;
 static hid_slot_t s_hid_slots[BLE_HID_MAX_CONNECTIONS];
+
+/* Estado servidor GATT 0xFF50 (Android AutoMonitor) */
+static ble_phone_callbacks_t s_phone_cbs = {0};
+static bool s_phone_server_enabled = false;
+static bool s_phone_connected = false;
+static bool s_phone_obd_subscribed = false;
+static bool s_phone_car_event_subscribed = false;
+static bool s_wake_active = false;
+static uint8_t s_wake_seq = 0U;
+static uint32_t s_wake_expires_ms = 0U;
+
+/* Estado sessao cliente OBD2 */
+static ble_obd_config_t s_obd_cfg = {0};
+static bool s_obd_active = false;
+static bool s_obd_connecting = false;
+static bool s_obd_ready = false;
+static bool s_obd_paused_for_wifi = false;
+static uint8_t s_obd_reconnect_attempt = 0U;
+static bool s_obd_reconnect_pending = false;
+static uint32_t s_obd_reconnect_due_ms = 0U;
+static uint32_t s_obd_disc_start_ms = 0U;
+static uint32_t s_last_tick_ms = 0U;
+static uint8_t s_last_connected_mac[6] = {0};
+static bool s_has_last_connected_mac = false;
+
+/* --- Helpers puros testaveis --- */
+
+uint32_t ble_service_calc_reconnect_delay_ms(uint8_t attempt)
+{
+    if (attempt == 0U) {
+        return OBD_MIN_RECONNECT_MS;
+    }
+    if (attempt >= 5U) {
+        return OBD_MAX_RECONNECT_MS;
+    }
+    uint32_t delay_ms = OBD_MIN_RECONNECT_MS << attempt;
+    if (delay_ms > OBD_MAX_RECONNECT_MS) {
+        delay_ms = OBD_MAX_RECONNECT_MS;
+    }
+    return delay_ms;
+}
+
+size_t ble_service_format_wake_payload(bool active, uint8_t seq, char *out_buf, size_t out_size)
+{
+    if (out_buf == NULL || out_size == 0) {
+        return 0;
+    }
+    int n;
+    if (active && seq > 0U) {
+        n = snprintf(out_buf, out_size, "CAR_ON:%u", (unsigned)seq);
+    } else {
+        n = snprintf(out_buf, out_size, "IDLE:0");
+    }
+    if (n < 0) {
+        out_buf[0] = '\0';
+        return 0;
+    }
+    if ((size_t)n >= out_size) {
+        return out_size - 1;
+    }
+    return (size_t)n;
+}
+
+void ble_service_build_wake_svc_data(bool active, uint8_t seq, uint8_t out_data[4])
+{
+    if (out_data == NULL) {
+        return;
+    }
+    out_data[0] = 0x50U;
+    out_data[1] = 0xFFU;
+    out_data[2] = active ? 0x01U : 0x00U;
+    out_data[3] = (active && seq > 0U) ? seq : 0x00U;
+}
+
+bool ble_service_parse_time_payload(const uint8_t *data, size_t len, uint32_t *out_epoch)
+{
+    if (data == NULL || len == 0 || out_epoch == NULL) {
+        return false;
+    }
+    uint32_t epoch = 0U;
+    if (len == 4U) {
+        epoch = ((uint32_t)data[0]) |
+                ((uint32_t)data[1] << 8) |
+                ((uint32_t)data[2] << 16) |
+                ((uint32_t)data[3] << 24);
+    } else if (len < 32U) {
+        char buf[32];
+        memcpy(buf, data, len);
+        buf[len] = '\0';
+        char *endp = NULL;
+        unsigned long parsed = strtoul(buf, &endp, 10);
+        if (endp == buf) {
+            return false;
+        }
+        while (*endp == ' ' || *endp == '\r' || *endp == '\n' || *endp == '\t') {
+            endp++;
+        }
+        if (*endp != '\0') {
+            return false;
+        }
+        epoch = (uint32_t)parsed;
+    } else {
+        return false;
+    }
+
+    if (epoch < 1700000000U) {
+        return false;
+    }
+    *out_epoch = epoch;
+    return true;
+}
+
+static bool mac_is_nonzero(const uint8_t mac[6])
+{
+    for (int i = 0; i < 6; i++) {
+        if (mac[i] != 0) {
+            return true;
+        }
+    }
+    return false;
+}
 
 static void notify_status(const char *msg)
 {
@@ -125,6 +252,12 @@ static bool has_any_stack_hold_locked(void)
     if (s_auto_reconnect_active) {
         return true;
     }
+    if (s_phone_server_enabled) {
+        return true;
+    }
+    if (s_obd_active) {
+        return true;
+    }
     return false;
 }
 
@@ -135,6 +268,8 @@ static bool has_any_stack_hold_locked(void)
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "host/ble_hs.h"
+#include "host/ble_gatt.h"
+#include "host/ble_store.h"
 #include "host/util/util.h"
 #include "nimble/nimble_port.h"
 #include "nimble/nimble_port_freertos.h"
@@ -144,6 +279,17 @@ extern void ble_store_config_init(void);
 
 static SemaphoreHandle_t s_ble_mutex = NULL;
 static uint16_t s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
+static uint16_t s_phone_conn_handle = BLE_HS_CONN_HANDLE_NONE;
+static uint16_t s_phone_obd_val_handle = 0;
+static uint16_t s_phone_car_event_val_handle = 0;
+
+static uint16_t s_obd_conn_handle = BLE_HS_CONN_HANDLE_NONE;
+static uint16_t s_obd_write_handle = 0;
+static uint16_t s_obd_notify_handle = 0;
+static uint16_t s_obd_cccd_handle = 0;
+static uint16_t s_obd_svc_end_handle = 0;
+static bool s_obd_notif_subscribed = false;
+
 static volatile bool s_host_synced = false;
 static volatile bool s_pending_scan = false;
 static bool s_hidh_inited = false;
@@ -155,6 +301,10 @@ typedef struct {
     uint8_t addr_type;
     ble_hid_type_t hint;
 } hid_connect_req_t;
+
+static int ble_gap_event_cb(struct ble_gap_event *event, void *arg);
+static void real_start_advertise(void);
+static void real_refresh_advertise(void);
 
 static void ensure_mutex(void)
 {
@@ -177,6 +327,304 @@ static void unlock_ble(void)
         xSemaphoreGive(s_ble_mutex);
     }
 }
+
+static bool matches_obd_mac_le(const uint8_t disc_val[6], const uint8_t cfg_mac[6])
+{
+    if (!mac_is_nonzero(cfg_mac)) {
+        return false;
+    }
+    return (disc_val[5] == cfg_mac[0] &&
+            disc_val[4] == cfg_mac[1] &&
+            disc_val[3] == cfg_mac[2] &&
+            disc_val[2] == cfg_mac[3] &&
+            disc_val[1] == cfg_mac[4] &&
+            disc_val[0] == cfg_mac[5]);
+}
+
+/* --- GATT Server 0xFF50 para AutoMonitor --- */
+
+static int phone_gatt_time_write(uint16_t conn_handle, uint16_t attr_handle,
+                                 struct ble_gatt_access_ctxt *ctxt, void *arg)
+{
+    (void)conn_handle; (void)attr_handle; (void)arg;
+    if (ctxt->op != BLE_GATT_ACCESS_OP_WRITE_CHR) {
+        return BLE_ATT_ERR_UNLIKELY;
+    }
+    uint16_t len = OS_MBUF_PKTLEN(ctxt->om);
+    if (len == 0 || len >= 32) {
+        return BLE_ATT_ERR_UNLIKELY;
+    }
+    uint8_t buf[32];
+    if (os_mbuf_copydata(ctxt->om, 0, len, buf) != 0) {
+        return BLE_ATT_ERR_UNLIKELY;
+    }
+    uint32_t epoch = 0;
+    if (!ble_service_parse_time_payload(buf, len, &epoch)) {
+        return BLE_ATT_ERR_UNLIKELY;
+    }
+    if (s_phone_cbs.on_phone_time_sync != NULL) {
+        s_phone_cbs.on_phone_time_sync(epoch);
+    }
+    return 0;
+}
+
+static int phone_gatt_gps_write(uint16_t conn_handle, uint16_t attr_handle,
+                                struct ble_gatt_access_ctxt *ctxt, void *arg)
+{
+    (void)conn_handle; (void)attr_handle; (void)arg;
+    if (ctxt->op != BLE_GATT_ACCESS_OP_WRITE_CHR) {
+        return BLE_ATT_ERR_UNLIKELY;
+    }
+    uint16_t len = OS_MBUF_PKTLEN(ctxt->om);
+    if (len == 0 || len >= 96) {
+        return BLE_ATT_ERR_UNLIKELY;
+    }
+    char buf[96];
+    if (os_mbuf_copydata(ctxt->om, 0, len, buf) != 0) {
+        return BLE_ATT_ERR_UNLIKELY;
+    }
+    buf[len] = '\0';
+    if (s_phone_cbs.on_phone_gps_rx != NULL) {
+        s_phone_cbs.on_phone_gps_rx(buf);
+    }
+    return 0;
+}
+
+static int phone_gatt_obd_read(uint16_t conn_handle, uint16_t attr_handle,
+                               struct ble_gatt_access_ctxt *ctxt, void *arg)
+{
+    (void)conn_handle; (void)attr_handle; (void)arg;
+    if (ctxt->op != BLE_GATT_ACCESS_OP_READ_CHR) {
+        return BLE_ATT_ERR_UNLIKELY;
+    }
+    char payload[96];
+    int len = 0;
+    if (s_phone_cbs.on_phone_obd_read != NULL) {
+        len = s_phone_cbs.on_phone_obd_read(payload, sizeof(payload));
+    }
+    if (len <= 0) {
+        len = snprintf(payload, sizeof(payload), "0.00,0.0,0.0,0.0,0.0,0.0");
+    }
+    int rc = os_mbuf_append(ctxt->om, payload, (uint16_t)len);
+    return (rc == 0) ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
+}
+
+static int phone_gatt_car_event_read(uint16_t conn_handle, uint16_t attr_handle,
+                                     struct ble_gatt_access_ctxt *ctxt, void *arg)
+{
+    (void)conn_handle; (void)attr_handle; (void)arg;
+    if (ctxt->op != BLE_GATT_ACCESS_OP_READ_CHR) {
+        return BLE_ATT_ERR_UNLIKELY;
+    }
+    char payload[24];
+    size_t len = ble_service_format_wake_payload(s_wake_active, s_wake_seq, payload, sizeof(payload));
+    int rc = os_mbuf_append(ctxt->om, payload, (uint16_t)len);
+    return (rc == 0) ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
+}
+
+static const struct ble_gatt_svc_def s_phone_gatt_svcs[] = {
+    {
+        .type = BLE_GATT_SVC_TYPE_PRIMARY,
+        .uuid = BLE_UUID16_DECLARE(0xFF50),
+        .characteristics = (struct ble_gatt_chr_def[]) {
+            {
+                .uuid = BLE_UUID16_DECLARE(0xFF51),
+                .access_cb = phone_gatt_time_write,
+                .flags = BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_NO_RSP,
+            },
+            {
+                .uuid = BLE_UUID16_DECLARE(0xFF52),
+                .access_cb = phone_gatt_gps_write,
+                .flags = BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_NO_RSP,
+            },
+            {
+                .uuid = BLE_UUID16_DECLARE(0xFF53),
+                .access_cb = phone_gatt_obd_read,
+                .val_handle = &s_phone_obd_val_handle,
+                .flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_NOTIFY,
+            },
+            {
+                .uuid = BLE_UUID16_DECLARE(0xFF54),
+                .access_cb = phone_gatt_car_event_read,
+                .val_handle = &s_phone_car_event_val_handle,
+                .flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_NOTIFY,
+            },
+            { 0 },
+        },
+    },
+    { 0 },
+};
+
+static bool send_phone_wake_notify(void)
+{
+    if (s_phone_conn_handle == BLE_HS_CONN_HANDLE_NONE || s_phone_car_event_val_handle == 0) {
+        return false;
+    }
+    char payload[24];
+    size_t len = ble_service_format_wake_payload(true, s_wake_seq, payload, sizeof(payload));
+    struct os_mbuf *om = ble_hs_mbuf_from_flat(payload, (uint16_t)len);
+    if (om == NULL) {
+        return false;
+    }
+    return (ble_gatts_notify_custom(s_phone_conn_handle, s_phone_car_event_val_handle, om) == 0);
+}
+
+static void real_start_advertise(void)
+{
+    if (!s_host_synced || !s_phone_server_enabled || s_phone_conn_handle != BLE_HS_CONN_HANDLE_NONE) {
+        return;
+    }
+    if (ble_gap_adv_active()) {
+        return;
+    }
+
+    struct ble_hs_adv_fields fields;
+    memset(&fields, 0, sizeof(fields));
+    fields.flags = BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP;
+    fields.name = (uint8_t *)SYS_BLE_DEVICE_NAME;
+    fields.name_len = (uint8_t)strlen(SYS_BLE_DEVICE_NAME);
+    fields.name_is_complete = 1;
+
+    static ble_uuid16_t s_adv_uuids[] = { BLE_UUID16_INIT(0xFF50) };
+    fields.uuids16 = s_adv_uuids;
+    fields.num_uuids16 = 1;
+    fields.uuids16_is_complete = 1;
+
+    uint8_t svc_data[4];
+    ble_service_build_wake_svc_data(s_wake_active, s_wake_seq, svc_data);
+    fields.svc_data_uuid16 = svc_data;
+    fields.svc_data_uuid16_len = sizeof(svc_data);
+
+    int rc = ble_gap_adv_set_fields(&fields);
+    if (rc != 0) {
+        ESP_LOGE(TAG, "ble_gap_adv_set_fields failed: rc=%d", rc);
+        return;
+    }
+
+    struct ble_gap_adv_params adv_params;
+    memset(&adv_params, 0, sizeof(adv_params));
+    adv_params.conn_mode = BLE_GAP_CONN_MODE_UND;
+    adv_params.disc_mode = BLE_GAP_DISC_MODE_GEN;
+    adv_params.itvl_min = BLE_GAP_ADV_FAST_INTERVAL1_MIN;
+    adv_params.itvl_max = BLE_GAP_ADV_FAST_INTERVAL1_MAX;
+
+    rc = ble_gap_adv_start(BLE_OWN_ADDR_PUBLIC, NULL, BLE_HS_FOREVER,
+                           &adv_params, ble_gap_event_cb, NULL);
+    if (rc != 0 && rc != BLE_HS_EALREADY) {
+        ESP_LOGE(TAG, "ble_gap_adv_start failed: rc=%d", rc);
+    } else {
+        ESP_LOGI(TAG, "BLE advertising active (%s, 0xFF50)", SYS_BLE_DEVICE_NAME);
+    }
+}
+
+static void real_refresh_advertise(void)
+{
+    if (!s_host_synced || s_phone_conn_handle != BLE_HS_CONN_HANDLE_NONE) {
+        return;
+    }
+    if (ble_gap_adv_active()) {
+        (void)ble_gap_adv_stop();
+    }
+    if (s_phone_server_enabled) {
+        real_start_advertise();
+    }
+}
+
+/* --- Descoberta GATT Cliente ELM327 --- */
+
+static int obd_on_cccd_write(uint16_t conn_handle, const struct ble_gatt_error *error,
+                             struct ble_gatt_attr *attr, void *arg)
+{
+    (void)attr; (void)arg;
+    if (conn_handle == s_obd_conn_handle && error != NULL && error->status == 0) {
+        lock_ble();
+        s_obd_notif_subscribed = true;
+        s_obd_ready = true;
+        s_obd_disc_start_ms = 0U;
+        unlock_ble();
+        ESP_LOGI(TAG, "OBD2 GATT notifications enabled");
+        if (s_obd_cfg.on_obd_ready != NULL) {
+            s_obd_cfg.on_obd_ready();
+        }
+    }
+    return 0;
+}
+
+static int obd_on_dsc_disc(uint16_t conn_handle, const struct ble_gatt_error *error,
+                           uint16_t chr_val_handle, const struct ble_gatt_dsc *dsc, void *arg)
+{
+    (void)chr_val_handle; (void)arg;
+    if (error != NULL && error->status == 0 && dsc != NULL) {
+        if (ble_uuid_u16(&dsc->uuid.u) == 0x2902) {
+            s_obd_cccd_handle = dsc->handle;
+        }
+    }
+    if (dsc == NULL && s_obd_cccd_handle != 0 && !s_obd_notif_subscribed) {
+        uint8_t val[2] = {0x01, 0x00};
+        (void)ble_gattc_write_flat(conn_handle, s_obd_cccd_handle, val, 2, obd_on_cccd_write, NULL);
+    }
+    return 0;
+}
+
+static int obd_on_chr_disc(uint16_t conn_handle, const struct ble_gatt_error *error,
+                           const struct ble_gatt_chr *chr, void *arg)
+{
+    (void)arg;
+    if (error != NULL && error->status == 0 && chr != NULL) {
+        uint16_t u16 = ble_uuid_u16(&chr->uuid.u);
+        if ((chr->properties & BLE_GATT_CHR_PROP_WRITE) ||
+            (chr->properties & BLE_GATT_CHR_PROP_WRITE_NO_RSP)) {
+            if (s_obd_write_handle == 0 || u16 == 0xFFF2 || u16 == 0xFFE1) {
+                s_obd_write_handle = chr->val_handle;
+            }
+        }
+        if ((chr->properties & BLE_GATT_CHR_PROP_NOTIFY) ||
+            (chr->properties & BLE_GATT_CHR_PROP_INDICATE)) {
+            if (s_obd_notify_handle == 0 || u16 == 0xFFF1 || u16 == 0xFFE1) {
+                s_obd_notify_handle = chr->val_handle;
+                (void)ble_gattc_disc_all_dscs(conn_handle, chr->val_handle, s_obd_svc_end_handle,
+                                              obd_on_dsc_disc, NULL);
+            }
+        }
+    }
+    return 0;
+}
+
+static int obd_on_svc_disc(uint16_t conn_handle, const struct ble_gatt_error *error,
+                           const struct ble_gatt_svc *service, void *arg)
+{
+    (void)arg;
+    if (error != NULL && error->status == 0 && service != NULL) {
+        uint16_t uuid16 = ble_uuid_u16(&service->uuid.u);
+        if (uuid16 == 0x1800 || uuid16 == 0x1801) {
+            return 0;
+        }
+        s_obd_svc_end_handle = service->end_handle;
+        (void)ble_gattc_disc_all_chrs(conn_handle, service->start_handle, service->end_handle,
+                                      obd_on_chr_disc, NULL);
+    }
+    return 0;
+}
+
+static void schedule_obd_reconnect_locked(uint32_t now_ms)
+{
+    if (!s_obd_active || s_obd_paused_for_wifi || !mac_is_nonzero(s_obd_cfg.target_mac)) {
+        return;
+    }
+    if (s_obd_conn_handle != BLE_HS_CONN_HANDLE_NONE) {
+        return;
+    }
+    uint32_t delay = ble_service_calc_reconnect_delay_ms(s_obd_reconnect_attempt);
+    if (s_obd_reconnect_attempt < 10U) {
+        s_obd_reconnect_attempt++;
+    }
+    s_obd_reconnect_pending = true;
+    s_obd_reconnect_due_ms = now_ms + delay;
+    ESP_LOGI(TAG, "OBD2 reconnect scheduled in %lu ms (attempt %u)",
+             (unsigned long)delay, (unsigned)s_obd_reconnect_attempt);
+}
+
+/* --- HID Host --- */
 
 static ble_hid_type_t map_esp_hid_usage(esp_hid_usage_t usage)
 {
@@ -294,7 +742,9 @@ static void hidh_event_cb(void *handler_args, esp_event_base_t base, int32_t id,
                     memset(&s_hid_slots[idx], 0, sizeof(hid_slot_t));
                 }
             }
-            s_connected = (count_hid_slots_locked(true) > 0) || (s_conn_handle != BLE_HS_CONN_HANDLE_NONE);
+            s_connected = (count_hid_slots_locked(true) > 0) ||
+                          (s_conn_handle != BLE_HS_CONN_HANDLE_NONE) ||
+                          (s_obd_conn_handle != BLE_HS_CONN_HANDLE_NONE);
             should_deinit = s_active && !has_any_stack_hold_locked();
             unlock_ble();
 
@@ -312,7 +762,6 @@ static void hidh_event_cb(void *handler_args, esp_event_base_t base, int32_t id,
             }
             if (should_deinit) {
                 s_pending_deinit = true;
-                ESP_LOGI(TAG, "No active refs/HIDs left; scheduling deferred NimBLE deinit");
             }
             break;
         }
@@ -326,21 +775,56 @@ static int ble_gap_listener_cb(struct ble_gap_event *event, void *arg)
 {
     (void)arg;
     if (event->type == BLE_GAP_EVENT_PASSKEY_ACTION) {
-        if (event->passkey.params.action == BLE_SM_IOACT_DISP) {
-            struct ble_sm_io pkey = {0};
-            pkey.action = BLE_SM_IOACT_DISP;
-            pkey.passkey = (esp_random() % 900000U) + 100000U;
-            struct ble_gap_conn_desc desc;
-            uint8_t mac[6] = {0};
-            if (ble_gap_conn_find(event->passkey.conn_handle, &desc) == 0) {
-                memcpy(mac, desc.peer_id_addr.val, 6);
-            }
-            (void)ble_sm_inject_io(event->passkey.conn_handle, &pkey);
-            ESP_LOGI(TAG, "Passkey display requested: %06lu", (unsigned long)pkey.passkey);
-            if (s_cbs.on_passkey_display != NULL) {
-                s_cbs.on_passkey_display(pkey.passkey, mac);
+        struct ble_gap_conn_desc desc;
+        uint8_t mac[6] = {0};
+        bool is_phone = false;
+        bool is_obd = (event->passkey.conn_handle == s_obd_conn_handle &&
+                       s_obd_conn_handle != BLE_HS_CONN_HANDLE_NONE);
+        if (ble_gap_conn_find(event->passkey.conn_handle, &desc) == 0) {
+            memcpy(mac, desc.peer_id_addr.val, 6);
+            if (desc.role == BLE_GAP_ROLE_SLAVE) {
+                is_phone = true;
             }
         }
+
+        struct ble_sm_io pkey = {0};
+        if (event->passkey.params.action == BLE_SM_IOACT_NUMCMP) {
+            pkey.action = BLE_SM_IOACT_NUMCMP;
+            pkey.numcmp_accept = 1;
+            (void)ble_sm_inject_io(event->passkey.conn_handle, &pkey);
+            return 0;
+        }
+
+        uint32_t passkey;
+        if (is_phone) {
+            passkey = SYS_PHONE_PASSKEY;
+        } else if (is_obd) {
+            passkey = s_obd_cfg.passkey;
+        } else {
+            passkey = (esp_random() % 900000U) + 100000U;
+        }
+
+        if (event->passkey.params.action == BLE_SM_IOACT_INPUT) {
+            pkey.action = BLE_SM_IOACT_INPUT;
+            pkey.passkey = passkey;
+            (void)ble_sm_inject_io(event->passkey.conn_handle, &pkey);
+        } else if (event->passkey.params.action == BLE_SM_IOACT_DISP) {
+            pkey.action = BLE_SM_IOACT_DISP;
+            pkey.passkey = passkey;
+            (void)ble_sm_inject_io(event->passkey.conn_handle, &pkey);
+            ESP_LOGI(TAG, "Passkey display (%s): %06lu",
+                     is_phone ? "phone" : (is_obd ? "obd" : "hid"),
+                     (unsigned long)passkey);
+            if (s_cbs.on_passkey_display != NULL) {
+                s_cbs.on_passkey_display(passkey, mac);
+            }
+        }
+    } else if (event->type == BLE_GAP_EVENT_REPEAT_PAIRING) {
+        struct ble_gap_conn_desc desc;
+        if (ble_gap_conn_find(event->repeat_pairing.conn_handle, &desc) == 0) {
+            (void)ble_store_util_delete_peer(&desc.peer_id_addr);
+        }
+        return BLE_GAP_REPEAT_PAIRING_RETRY;
     } else if (event->type == BLE_GAP_EVENT_ENC_CHANGE) {
         if (s_cbs.on_passkey_clear != NULL) {
             s_cbs.on_passkey_clear();
@@ -367,10 +851,6 @@ static void hid_connect_task(void *param)
         wait_ms += 100;
     }
 
-    ESP_LOGI(TAG, "Opening BLE HID %02X:%02X:%02X:%02X:%02X:%02X (type=%u)",
-             req->mac[0], req->mac[1], req->mac[2], req->mac[3], req->mac[4], req->mac[5],
-             (unsigned)req->addr_type);
-
     esp_hidh_dev_t *dev = esp_hidh_dev_open(req->mac, ESP_HID_TRANSPORT_BLE, req->addr_type);
     if (dev == NULL) {
         lock_ble();
@@ -394,8 +874,6 @@ static void hid_connect_task(void *param)
     vTaskDelete(NULL);
 }
 
-static int ble_gap_event_cb(struct ble_gap_event *event, void *arg);
-
 static void ble_on_sync(void)
 {
     if (ble_hs_util_ensure_addr(0) != 0) {
@@ -404,7 +882,10 @@ static void ble_on_sync(void)
     }
     s_host_synced = true;
     ESP_LOGI(TAG, "NimBLE host synced");
-    if (s_pending_scan) {
+    if (s_phone_server_enabled) {
+        real_start_advertise();
+    }
+    if (s_pending_scan || (s_obd_active && !s_obd_paused_for_wifi && !s_obd_connecting)) {
         s_pending_scan = false;
         (void)ble_service_start_scan();
     }
@@ -424,6 +905,12 @@ static bool real_init_stack(void)
     s_pending_scan = false;
     s_pending_deinit = false;
     s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
+    s_phone_conn_handle = BLE_HS_CONN_HANDLE_NONE;
+    s_obd_conn_handle = BLE_HS_CONN_HANDLE_NONE;
+    s_obd_write_handle = 0;
+    s_obd_notify_handle = 0;
+    s_obd_cccd_handle = 0;
+    s_obd_notif_subscribed = false;
 
     esp_err_t err = nimble_port_init();
     if (err != ESP_OK) {
@@ -432,11 +919,24 @@ static bool real_init_stack(void)
     }
 
     ble_store_config_init();
-    (void)ble_svc_gap_device_name_set("ESP32S3-System");
+    (void)ble_svc_gap_device_name_set(SYS_BLE_DEVICE_NAME);
+
+    int rc = ble_gatts_count_cfg(s_phone_gatt_svcs);
+    if (rc == 0) {
+        rc = ble_gatts_add_svcs(s_phone_gatt_svcs);
+    }
+    if (rc != 0) {
+        ESP_LOGE(TAG, "Failed registering GATT 0xFF50 service: rc=%d", rc);
+    }
+
     ble_hs_cfg.sync_cb = ble_on_sync;
+    ble_hs_cfg.store_status_cb = ble_store_util_status_rr;
     ble_hs_cfg.sm_io_cap = BLE_HS_IO_DISPLAY_ONLY;
     ble_hs_cfg.sm_bonding = 1;
+    ble_hs_cfg.sm_mitm = 1;
     ble_hs_cfg.sm_sc = 1;
+    ble_hs_cfg.sm_our_key_dist = BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
+    ble_hs_cfg.sm_their_key_dist = BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
 
     esp_hidh_config_t hidh_cfg = {
         .callback = hidh_event_cb,
@@ -446,10 +946,13 @@ static bool real_init_stack(void)
     err = esp_hidh_init(&hidh_cfg);
     if (err == ESP_OK) {
         s_hidh_inited = true;
-        /* esp_ble_hidh_init overrides sm_io_cap to KEYBOARD_ONLY; set DISPLAY_ONLY for 6-digit passkey popup */
+        /* esp_hidh_init overrides sm_io_cap; restore bonding + SC + DISPLAY_ONLY for phone/HID/OBD */
         ble_hs_cfg.sm_io_cap = BLE_HS_IO_DISPLAY_ONLY;
         ble_hs_cfg.sm_bonding = 1;
+        ble_hs_cfg.sm_mitm = 1;
         ble_hs_cfg.sm_sc = 1;
+        ble_hs_cfg.sm_our_key_dist = BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
+        ble_hs_cfg.sm_their_key_dist = BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
     } else {
         ESP_LOGW(TAG, "esp_hidh_init failed: %s", esp_err_to_name(err));
     }
@@ -461,7 +964,7 @@ static bool real_init_stack(void)
     }
 
     nimble_port_freertos_init(ble_host_task);
-    ESP_LOGI(TAG, "NimBLE stack + HID Host initialized on demand");
+    ESP_LOGI(TAG, "NimBLE stack (HID + GATT 0xFF50 + OBD2) initialized on demand");
     return true;
 }
 
@@ -474,6 +977,17 @@ static void real_deinit_stack(void)
         }
         memset(&s_hid_slots[i], 0, sizeof(hid_slot_t));
     }
+    if (ble_gap_adv_active()) {
+        (void)ble_gap_adv_stop();
+    }
+    if (s_obd_conn_handle != BLE_HS_CONN_HANDLE_NONE) {
+        (void)ble_gap_terminate(s_obd_conn_handle, BLE_ERR_REM_USER_CONN_TERM);
+        s_obd_conn_handle = BLE_HS_CONN_HANDLE_NONE;
+    }
+    if (s_phone_conn_handle != BLE_HS_CONN_HANDLE_NONE) {
+        (void)ble_gap_terminate(s_phone_conn_handle, BLE_ERR_REM_USER_CONN_TERM);
+        s_phone_conn_handle = BLE_HS_CONN_HANDLE_NONE;
+    }
     if (s_conn_handle != BLE_HS_CONN_HANDLE_NONE) {
         (void)ble_gap_terminate(s_conn_handle, BLE_ERR_REM_USER_CONN_TERM);
         s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
@@ -482,7 +996,6 @@ static void real_deinit_stack(void)
         (void)ble_gap_disc_cancel();
         s_scanning = false;
     }
-
     if (s_gap_listener_reg) {
         (void)ble_gap_event_listener_unregister(&s_gap_listener);
         s_gap_listener_reg = false;
@@ -494,10 +1007,7 @@ static void real_deinit_stack(void)
         if (err != ESP_OK) {
             ESP_LOGW(TAG, "nimble_port_deinit returned %s", esp_err_to_name(err));
         }
-    } else {
-        ESP_LOGW(TAG, "nimble_port_stop rc=%d", rc);
     }
-
     if (s_hidh_inited) {
         (void)esp_hidh_deinit();
         s_hidh_inited = false;
@@ -506,6 +1016,13 @@ static void real_deinit_stack(void)
     s_host_synced = false;
     s_pending_scan = false;
     s_connected = false;
+    s_phone_connected = false;
+    s_phone_obd_subscribed = false;
+    s_phone_car_event_subscribed = false;
+    s_obd_connecting = false;
+    s_obd_ready = false;
+    s_obd_notif_subscribed = false;
+    s_obd_reconnect_pending = false;
     ESP_LOGI(TAG, "NimBLE stack released");
 }
 
@@ -515,6 +1032,9 @@ static bool real_start_scan(void)
         s_pending_scan = true;
         notify_status("Inicializando Bluetooth...");
         return true;
+    }
+    if (s_obd_paused_for_wifi) {
+        return false;
     }
 
     struct ble_gap_disc_params params;
@@ -600,6 +1120,26 @@ static int ble_gap_event_cb(struct ble_gap_event *event, void *arg)
     (void)arg;
     switch (event->type) {
         case BLE_GAP_EVENT_DISC: {
+            if (s_obd_active && !s_obd_paused_for_wifi &&
+                s_obd_conn_handle == BLE_HS_CONN_HANDLE_NONE &&
+                !s_obd_connecting &&
+                matches_obd_mac_le(event->disc.addr.val, s_obd_cfg.target_mac)) {
+                (void)ble_gap_disc_cancel();
+                s_scanning = false;
+                s_obd_connecting = true;
+                ble_addr_t peer = event->disc.addr;
+                int rc = ble_gap_connect(BLE_OWN_ADDR_PUBLIC, &peer, 15000, NULL, ble_gap_event_cb, NULL);
+                if (rc != 0) {
+                    s_obd_connecting = false;
+                    lock_ble();
+                    schedule_obd_reconnect_locked(s_last_tick_ms);
+                    unlock_ble();
+                } else {
+                    notify_status("Conectando OBD2...");
+                }
+                return 0;
+            }
+
             struct ble_hs_adv_fields fields;
             if (ble_hs_adv_parse_fields(&fields, event->disc.data, event->disc.length_data) != 0) {
                 return 0;
@@ -677,6 +1217,10 @@ static int ble_gap_event_cb(struct ble_gap_event *event, void *arg)
         case BLE_GAP_EVENT_DISC_COMPLETE:
             lock_ble();
             s_scanning = false;
+            if (s_obd_active && !s_obd_paused_for_wifi &&
+                s_obd_conn_handle == BLE_HS_CONN_HANDLE_NONE && !s_obd_connecting) {
+                schedule_obd_reconnect_locked(s_last_tick_ms);
+            }
             unlock_ble();
             notify_status("Busca concluida");
             return 0;
@@ -685,9 +1229,60 @@ static int ble_gap_event_cb(struct ble_gap_event *event, void *arg)
             if (event->connect.status == 0) {
                 struct ble_gap_conn_desc desc;
                 uint8_t mac[6] = {0};
+                bool is_slave = false;
                 if (ble_gap_conn_find(event->connect.conn_handle, &desc) == 0) {
                     memcpy(mac, desc.peer_id_addr.val, 6);
+                    is_slave = (desc.role == BLE_GAP_ROLE_SLAVE);
                 }
+                if (is_slave) {
+                    lock_ble();
+                    s_phone_conn_handle = event->connect.conn_handle;
+                    s_phone_connected = true;
+                    unlock_ble();
+                    struct ble_gap_upd_params upd = {
+                        .itvl_min = 6,
+                        .itvl_max = 12,
+                        .latency = 0,
+                        .supervision_timeout = 500,
+                    };
+                    (void)ble_gap_update_params(s_phone_conn_handle, &upd);
+                    ESP_LOGI(TAG, "Android companion connected");
+                    if (s_phone_cbs.on_phone_connected != NULL) {
+                        s_phone_cbs.on_phone_connected(mac);
+                    }
+                    return 0;
+                }
+
+                /* Store big-endian last connected MAC */
+                for (int i = 0; i < 6; i++) {
+                    s_last_connected_mac[i] = mac[5 - i];
+                }
+                s_has_last_connected_mac = true;
+
+                bool is_obd = s_obd_connecting ||
+                              (s_obd_active && matches_obd_mac_le(mac, s_obd_cfg.target_mac));
+                if (is_obd) {
+                    lock_ble();
+                    s_obd_conn_handle = event->connect.conn_handle;
+                    s_obd_connecting = false;
+                    s_obd_reconnect_attempt = 0U;
+                    s_obd_reconnect_pending = false;
+                    s_obd_write_handle = 0;
+                    s_obd_notify_handle = 0;
+                    s_obd_cccd_handle = 0;
+                    s_obd_notif_subscribed = false;
+                    s_obd_ready = false;
+                    s_obd_disc_start_ms = s_last_tick_ms ? s_last_tick_ms : 1U;
+                    s_connected = true;
+                    s_scanning = false;
+                    unlock_ble();
+                    if (s_obd_cfg.on_obd_connected != NULL) {
+                        s_obd_cfg.on_obd_connected(s_last_connected_mac);
+                    }
+                    (void)ble_gattc_disc_all_svcs(s_obd_conn_handle, obd_on_svc_disc, NULL);
+                    return 0;
+                }
+
                 lock_ble();
                 s_conn_handle = event->connect.conn_handle;
                 s_connected = true;
@@ -699,21 +1294,99 @@ static int ble_gap_event_cb(struct ble_gap_event *event, void *arg)
                 }
             } else {
                 lock_ble();
-                s_connected = (count_hid_slots_locked(true) > 0);
+                if (s_obd_connecting) {
+                    s_obd_connecting = false;
+                    schedule_obd_reconnect_locked(s_last_tick_ms);
+                }
+                s_connected = (count_hid_slots_locked(true) > 0) ||
+                              (s_obd_conn_handle != BLE_HS_CONN_HANDLE_NONE);
                 s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
                 unlock_ble();
                 notify_status("Falha na conexao");
+                if (s_phone_server_enabled && s_phone_conn_handle == BLE_HS_CONN_HANDLE_NONE) {
+                    real_start_advertise();
+                }
             }
             return 0;
 
         case BLE_GAP_EVENT_DISCONNECT:
+            if (event->disconnect.conn.conn_handle == s_phone_conn_handle) {
+                lock_ble();
+                s_phone_conn_handle = BLE_HS_CONN_HANDLE_NONE;
+                s_phone_connected = false;
+                s_phone_obd_subscribed = false;
+                s_phone_car_event_subscribed = false;
+                unlock_ble();
+                ESP_LOGI(TAG, "Android companion disconnected");
+                if (s_phone_cbs.on_phone_disconnected != NULL) {
+                    s_phone_cbs.on_phone_disconnected();
+                }
+                if (s_phone_server_enabled) {
+                    real_start_advertise();
+                }
+                return 0;
+            }
+            if (event->disconnect.conn.conn_handle == s_obd_conn_handle) {
+                lock_ble();
+                s_obd_conn_handle = BLE_HS_CONN_HANDLE_NONE;
+                s_obd_connecting = false;
+                s_obd_ready = false;
+                s_obd_notif_subscribed = false;
+                s_obd_disc_start_ms = 0U;
+                s_obd_reconnect_attempt = 0U;
+                s_connected = (count_hid_slots_locked(true) > 0) ||
+                              (s_conn_handle != BLE_HS_CONN_HANDLE_NONE);
+                schedule_obd_reconnect_locked(s_last_tick_ms);
+                unlock_ble();
+                ESP_LOGI(TAG, "OBD2 disconnected");
+                if (s_obd_cfg.on_obd_disconnected != NULL) {
+                    s_obd_cfg.on_obd_disconnected();
+                }
+                return 0;
+            }
             lock_ble();
             s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
-            s_connected = (count_hid_slots_locked(true) > 0);
+            s_connected = (count_hid_slots_locked(true) > 0) ||
+                          (s_obd_conn_handle != BLE_HS_CONN_HANDLE_NONE);
             unlock_ble();
             notify_status("Desconectado");
             if (s_cbs.on_disconnected != NULL && !s_connected) {
                 s_cbs.on_disconnected();
+            }
+            return 0;
+
+        case BLE_GAP_EVENT_NOTIFY_RX: {
+            if (event->notify_rx.conn_handle == s_obd_conn_handle &&
+                s_obd_cfg.on_obd_notify != NULL) {
+                uint16_t len = OS_MBUF_PKTLEN(event->notify_rx.om);
+                if (len > 0 && len < 256) {
+                    uint8_t buf[256];
+                    if (os_mbuf_copydata(event->notify_rx.om, 0, len, buf) == 0) {
+                        buf[len] = '\0';
+                        s_obd_cfg.on_obd_notify(buf, len);
+                    }
+                }
+            }
+            return 0;
+        }
+
+        case BLE_GAP_EVENT_SUBSCRIBE:
+            if (event->subscribe.attr_handle == s_phone_obd_val_handle) {
+                s_phone_obd_subscribed = (event->subscribe.cur_notify != 0);
+            } else if (event->subscribe.attr_handle == s_phone_car_event_val_handle) {
+                s_phone_car_event_subscribed = (event->subscribe.cur_notify != 0);
+                if (s_phone_car_event_subscribed && s_wake_active && s_wake_seq > 0U) {
+                    if (send_phone_wake_notify()) {
+                        s_wake_active = false;
+                        real_refresh_advertise();
+                    }
+                }
+            }
+            return 0;
+
+        case BLE_GAP_EVENT_ADV_COMPLETE:
+            if (s_phone_server_enabled && s_phone_conn_handle == BLE_HS_CONN_HANDLE_NONE) {
+                real_start_advertise();
             }
             return 0;
 
@@ -726,7 +1399,15 @@ static void lock_ble(void) {}
 static void unlock_ble(void) {}
 
 static bool real_init_stack(void) { return true; }
-static void real_deinit_stack(void) {}
+static void real_deinit_stack(void)
+{
+    s_phone_connected = false;
+    s_phone_obd_subscribed = false;
+    s_phone_car_event_subscribed = false;
+    s_obd_connecting = false;
+    s_obd_ready = false;
+    s_obd_reconnect_pending = false;
+}
 static bool real_start_scan(void)
 {
     notify_status("Buscando dispositivos...");
@@ -736,6 +1417,8 @@ static void real_stop_scan(void) {}
 static bool real_connect_mac(const uint8_t mac[6], uint8_t addr_type)
 {
     (void)addr_type;
+    memcpy(s_last_connected_mac, mac, 6);
+    s_has_last_connected_mac = true;
     s_connected = true;
     notify_status("Conectado");
     if (s_cbs.on_connected != NULL) {
@@ -783,6 +1466,9 @@ static void real_disconnect_hid(const uint8_t mac[6])
         s_cbs.on_disconnected();
     }
 }
+static void real_start_advertise(void) {}
+static void real_refresh_advertise(void) {}
+static bool send_phone_wake_notify(void) { return s_phone_connected; }
 #endif
 
 static bool ensure_stack_active_locked(void)
@@ -862,6 +1548,26 @@ void ble_service_reset_for_test(void)
     memset(s_devices, 0, sizeof(s_devices));
     memset(s_hid_slots, 0, sizeof(s_hid_slots));
     memset(&s_cbs, 0, sizeof(s_cbs));
+    memset(&s_phone_cbs, 0, sizeof(s_phone_cbs));
+    s_phone_server_enabled = false;
+    s_phone_connected = false;
+    s_phone_obd_subscribed = false;
+    s_phone_car_event_subscribed = false;
+    s_wake_active = false;
+    s_wake_seq = 0U;
+    s_wake_expires_ms = 0U;
+    memset(&s_obd_cfg, 0, sizeof(s_obd_cfg));
+    s_obd_active = false;
+    s_obd_connecting = false;
+    s_obd_ready = false;
+    s_obd_paused_for_wifi = false;
+    s_obd_reconnect_attempt = 0U;
+    s_obd_reconnect_pending = false;
+    s_obd_reconnect_due_ms = 0U;
+    s_obd_disc_start_ms = 0U;
+    s_last_tick_ms = 0U;
+    memset(s_last_connected_mac, 0, sizeof(s_last_connected_mac));
+    s_has_last_connected_mac = false;
     memset(&s_custom_ops, 0, sizeof(s_custom_ops));
     s_has_custom_ops = false;
     unlock_ble();
@@ -1008,7 +1714,6 @@ bool ble_service_connect_hid(const uint8_t mac[6], uint8_t addr_type, ble_hid_ty
     }
     if (count_hid_slots_locked(false) >= BLE_HID_MAX_CONNECTIONS) {
         unlock_ble();
-        ESP_LOGW(TAG, "HID limit reached (%d)", BLE_HID_MAX_CONNECTIONS);
         notify_status("Limite: 2 HID simultaneos");
         return false;
     }
@@ -1177,6 +1882,8 @@ bool ble_service_boot_auto_reconnect(void)
 
 void ble_service_tick(uint32_t now_ms)
 {
+    s_last_tick_ms = now_ms;
+
     if (s_pending_deinit) {
         lock_ble();
         if (s_pending_deinit) {
@@ -1185,6 +1892,30 @@ void ble_service_tick(uint32_t now_ms)
         }
         unlock_ble();
     }
+
+    if (s_wake_active && s_wake_expires_ms != 0U &&
+        (int32_t)(now_ms - s_wake_expires_ms) >= 0) {
+        s_wake_active = false;
+        s_wake_expires_ms = 0U;
+        real_refresh_advertise();
+    }
+
+#if !defined(HOST_TESTING) && !defined(PC_SIMULATOR)
+    if (s_obd_active && s_obd_conn_handle != BLE_HS_CONN_HANDLE_NONE &&
+        !s_obd_ready && s_obd_disc_start_ms != 0U &&
+        (uint32_t)(now_ms - s_obd_disc_start_ms) >= OBD_GATT_DISC_TMO_MS) {
+        ESP_LOGW(TAG, "OBD2 GATT discovery timeout; terminating zombie connection");
+        s_obd_disc_start_ms = 0U;
+        (void)ble_gap_terminate(s_obd_conn_handle, BLE_ERR_REM_USER_CONN_TERM);
+    }
+
+    if (s_obd_active && s_obd_reconnect_pending && !s_obd_paused_for_wifi &&
+        s_obd_conn_handle == BLE_HS_CONN_HANDLE_NONE && !s_obd_connecting && !s_scanning &&
+        (int32_t)(now_ms - s_obd_reconnect_due_ms) >= 0) {
+        s_obd_reconnect_pending = false;
+        (void)ble_service_start_scan();
+    }
+#endif
 
     if (!s_auto_reconnect_active) {
         return;
@@ -1230,6 +1961,212 @@ int ble_service_get_discovered_devices(ble_service_device_t *out_devices, int ma
     return n;
 }
 
+/* --- Servidor GATT 0xFF50 --- */
+
+void ble_service_register_phone_callbacks(const ble_phone_callbacks_t *cbs)
+{
+    lock_ble();
+    if (cbs != NULL) {
+        s_phone_cbs = *cbs;
+    } else {
+        memset(&s_phone_cbs, 0, sizeof(s_phone_cbs));
+    }
+    unlock_ble();
+}
+
+bool ble_service_set_phone_server_enabled(bool enabled)
+{
+    lock_ble();
+    if (enabled == s_phone_server_enabled) {
+        unlock_ble();
+        return true;
+    }
+    if (enabled) {
+        s_phone_server_enabled = true;
+        if (!ensure_stack_active_locked()) {
+            s_phone_server_enabled = false;
+            unlock_ble();
+            return false;
+        }
+        real_start_advertise();
+    } else {
+        s_phone_server_enabled = false;
+        s_wake_active = false;
+        s_wake_expires_ms = 0U;
+        real_refresh_advertise();
+        maybe_deinit_stack_locked();
+    }
+    unlock_ble();
+    return true;
+}
+
+bool ble_service_is_phone_server_enabled(void)
+{
+    return s_phone_server_enabled;
+}
+
+bool ble_service_is_phone_connected(void)
+{
+    return s_phone_connected;
+}
+
+bool ble_service_notify_phone_obd(const char *csv_payload)
+{
+    if (csv_payload == NULL || csv_payload[0] == '\0' || !s_phone_connected) {
+        return false;
+    }
+#if !defined(HOST_TESTING) && !defined(PC_SIMULATOR)
+    if (s_phone_conn_handle == BLE_HS_CONN_HANDLE_NONE || s_phone_obd_val_handle == 0) {
+        return false;
+    }
+    struct os_mbuf *om = ble_hs_mbuf_from_flat(csv_payload, (uint16_t)strlen(csv_payload));
+    if (om == NULL) {
+        return false;
+    }
+    return (ble_gatts_notify_custom(s_phone_conn_handle, s_phone_obd_val_handle, om) == 0);
+#else
+    return true;
+#endif
+}
+
+bool ble_service_trigger_phone_app_wake(void)
+{
+    lock_ble();
+    s_wake_seq++;
+    if (s_wake_seq == 0U) {
+        s_wake_seq = 1U;
+    }
+    if (s_phone_connected && s_phone_car_event_subscribed) {
+        if (send_phone_wake_notify()) {
+            s_wake_active = false;
+            s_wake_expires_ms = 0U;
+            unlock_ble();
+            return true;
+        }
+    }
+    s_wake_active = true;
+    s_wake_expires_ms = s_last_tick_ms + PHONE_WAKE_ADV_DUR_MS;
+    real_refresh_advertise();
+    unlock_ble();
+    return true;
+}
+
+/* --- Sessao Cliente OBD2 --- */
+
+bool ble_service_obd_start(const ble_obd_config_t *cfg)
+{
+    if (cfg == NULL) {
+        return false;
+    }
+    lock_ble();
+    s_obd_cfg = *cfg;
+    s_obd_active = true;
+    s_obd_paused_for_wifi = false;
+    s_obd_reconnect_attempt = 0U;
+    s_obd_reconnect_pending = false;
+    if (!ensure_stack_active_locked()) {
+        s_obd_active = false;
+        unlock_ble();
+        return false;
+    }
+    bool scan_now = mac_is_nonzero(s_obd_cfg.target_mac) && !s_obd_ready && !s_obd_connecting;
+    unlock_ble();
+
+    if (scan_now) {
+        (void)ble_service_start_scan();
+    }
+    return true;
+}
+
+void ble_service_obd_stop(void)
+{
+    lock_ble();
+    if (!s_obd_active) {
+        unlock_ble();
+        return;
+    }
+    s_obd_active = false;
+    s_obd_connecting = false;
+    s_obd_ready = false;
+    s_obd_paused_for_wifi = false;
+    s_obd_reconnect_pending = false;
+    s_obd_disc_start_ms = 0U;
+    memset(&s_obd_cfg, 0, sizeof(s_obd_cfg));
+#if !defined(HOST_TESTING) && !defined(PC_SIMULATOR)
+    if (s_obd_conn_handle != BLE_HS_CONN_HANDLE_NONE) {
+        (void)ble_gap_terminate(s_obd_conn_handle, BLE_ERR_REM_USER_CONN_TERM);
+        s_obd_conn_handle = BLE_HS_CONN_HANDLE_NONE;
+    }
+    s_obd_write_handle = 0;
+    s_obd_notify_handle = 0;
+    s_obd_cccd_handle = 0;
+    s_obd_notif_subscribed = false;
+#endif
+    maybe_deinit_stack_locked();
+    unlock_ble();
+}
+
+bool ble_service_obd_is_active(void)
+{
+    return s_obd_active;
+}
+
+bool ble_service_obd_is_connected(void)
+{
+#if !defined(HOST_TESTING) && !defined(PC_SIMULATOR)
+    return s_obd_conn_handle != BLE_HS_CONN_HANDLE_NONE;
+#else
+    return false;
+#endif
+}
+
+bool ble_service_obd_is_ready(void)
+{
+    return s_obd_ready;
+}
+
+bool ble_service_obd_write(const uint8_t *data, size_t len)
+{
+    if (data == NULL || len == 0 || !s_obd_ready) {
+        return false;
+    }
+#if !defined(HOST_TESTING) && !defined(PC_SIMULATOR)
+    if (s_obd_conn_handle == BLE_HS_CONN_HANDLE_NONE || s_obd_write_handle == 0) {
+        return false;
+    }
+    return (ble_gattc_write_flat(s_obd_conn_handle, s_obd_write_handle, data, (uint16_t)len, NULL, NULL) == 0);
+#else
+    return true;
+#endif
+}
+
+bool ble_service_get_last_connected_mac(uint8_t out_mac[6])
+{
+    if (out_mac == NULL || !s_has_last_connected_mac) {
+        return false;
+    }
+    memcpy(out_mac, s_last_connected_mac, 6);
+    return true;
+}
+
+void ble_service_pause_scan_for_wifi(void)
+{
+    s_obd_paused_for_wifi = true;
+    ble_service_stop_scan();
+}
+
+void ble_service_resume_scan_after_wifi(void)
+{
+    s_obd_paused_for_wifi = false;
+#if !defined(HOST_TESTING) && !defined(PC_SIMULATOR)
+    if (s_obd_active && s_obd_conn_handle == BLE_HS_CONN_HANDLE_NONE && !s_obd_connecting) {
+        (void)ble_service_start_scan();
+    }
+#endif
+}
+
+/* --- Mock helpers --- */
+
 void ble_service_inject_mock_hid_report(ble_hid_type_t type,
                                         uint16_t report_id,
                                         const uint8_t *data,
@@ -1269,4 +2206,29 @@ void ble_service_mock_set_hid_connected(const uint8_t mac[6],
     }
     unlock_ble();
     notify_hid_state();
+}
+
+void ble_service_mock_phone_connect(bool connected)
+{
+    s_phone_connected = connected;
+    uint8_t dummy[6] = {0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0x01};
+    if (connected && s_phone_cbs.on_phone_connected != NULL) {
+        s_phone_cbs.on_phone_connected(dummy);
+    } else if (!connected && s_phone_cbs.on_phone_disconnected != NULL) {
+        s_phone_cbs.on_phone_disconnected();
+    }
+}
+
+void ble_service_mock_inject_phone_gps(const char *payload)
+{
+    if (payload != NULL && s_phone_cbs.on_phone_gps_rx != NULL) {
+        s_phone_cbs.on_phone_gps_rx(payload);
+    }
+}
+
+void ble_service_mock_inject_phone_time(uint32_t epoch_sec)
+{
+    if (s_phone_cbs.on_phone_time_sync != NULL) {
+        s_phone_cbs.on_phone_time_sync(epoch_sec);
+    }
 }

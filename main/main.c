@@ -30,11 +30,16 @@
 #include "storage_service.h"
 #include "system_config_storage.h"
 #include "ble_service.h"
+#include "phone_sync.h"
+#include "system_config_loader.h"
 #include "hid_input.h"
 #include "app_manager.h"
 #include "shell_ui.h"
 #include "screen_power.h"
 #include "app_example.h"
+#include "app_obd2.h"
+#include <stdlib.h>
+#include <time.h>
 #endif
 
 static const char *TAG = "main";
@@ -417,6 +422,9 @@ void app_main(void)
 {
     ESP_LOGI(TAG, "Booting Waveshare ESP32-S3-Touch-LCD-1.47 Modular System");
 
+    (void)setenv("TZ", SYS_TIMEZONE, 1);
+    tzset();
+
     esp_err_t ret = nvs_flash_init();
     if (ret == ESP_ERR_NVS_NO_FREE_PAGES || ret == ESP_ERR_NVS_NEW_VERSION_FOUND) {
         ESP_ERROR_CHECK(nvs_flash_erase());
@@ -505,6 +513,7 @@ void app_main(void)
 
         /* Registra aplicativos disponíveis (nenhum é iniciado no boot) */
         (void)app_manager_register(app_example_get_desc());
+        (void)app_manager_register(app_obd2_get_desc());
         shell_ui_refresh_launcher();
         lvgl_port_unlock();
     }
@@ -518,6 +527,8 @@ void app_main(void)
 
     /* So inicializa BLE se Auto-reconectar HID estiver ativo E houver dispositivo pareado */
     (void)ble_service_boot_auto_reconnect();
+    /* So inicializa servidor GATT Android no boot se toggle estiver ativo em Configuracoes */
+    (void)phone_sync_boot_init();
 
     if (has_post_ota_log) {
         (void)ota_service_boot_start_pending_log_server();

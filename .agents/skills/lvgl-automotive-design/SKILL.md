@@ -12,9 +12,20 @@ Para tabelas exatas de cores RGB, dimensões e snippets em C, consulte [Design T
 
 ---
 
-## 1. Dois Modos Visuais (Superfícies)
+## 1. Ergonomia Automotiva (Leitura em 0,5 s)
 
-1. **Telas de App / Condução / Telemetria**:
+- **Tela ativa durante condução**: projete cada visualização para leitura rápida (~0,5 s).
+- **Hierarquia em 3 níveis**:
+  1. **Dado principal / Hero**: leitura numérica imediata ou estado central.
+  2. **Tendência / Feedback de cor**: barra, arco ou delta colorido que responde antes mesmo de ler o texto.
+  3. **Contexto secundário**: legendas, unidades e escalas discretas sem competir com o dado vivo.
+- **Zero poluição**: evite bordas grossas decorativas, sombras pesadas e excesso de texto em telas de telemetria.
+
+---
+
+## 2. Dois Modos Visuais (Superfícies)
+
+1. **Telas de App / Condução / Telemetria** (ex.: Velocímetro, Dashboard OBD2, Curva de Eficiência):
    - Fundo **preto puro** `RGB(0, 0, 0)` para máximo contraste noturno.
    - Sem barra de título fixa desperdiçando espaço vertical e sem scrollbars.
    - Cores saturadas apenas nos indicadores ativos; textos e molduras permanecem neutros.
@@ -25,32 +36,49 @@ Para tabelas exatas de cores RGB, dimensões e snippets em C, consulte [Design T
 
 ---
 
-## 2. Convenções das Telas do Sistema
+## 3. Convenções das Telas do Sistema
 
 - **Launcher horizontal**: até **3 cards por página** (`92×106 px`), ícone circular colorido, título em `montserrat_12`, relógio discreto no topo e pontos de paginação na base.
 - **Tela de Saída de App (`Col 0`)**: fundo `RGB(24, 16, 18)` com ícone/borda de aviso em âmbar/vermelho, instrução clara de toque para sair e dica de swipe para retornar sem pausar.
-- **System Info**: cabeçalho com ícones de status (`SD`, `BT`, `Wi-Fi`), lista `ui_flex_list` com telemetria (`Hora`, `Chip`, `Temp`, `Freq`, `Brilho`, `RAM`, `PSRAM`, `Flash`, `SD`, `Bateria`), slider de brilho e itens de rodapé (`Config. <App>`, `Configurações`, `Voltar ao Launcher`).
+- **System Info**: cabeçalho com ícones de status (`GPS`, `SD`, `BT`, `Wi-Fi`), lista `ui_flex_list` com telemetria (`Hora`, `Chip`, `Temp`, `Freq`, `Brilho`, `RAM`, `PSRAM`, `Flash`, `SD`, `Bateria`), slider de brilho e itens de rodapé (`Config. <App>`, `Configurações`, `Voltar ao Launcher`).
+  - Ícone `GPS`: `LV_OPA_30` branco (desconectado), `LV_OPA_COVER` branco (celular conectado sem fix), `LV_OPA_COVER` verde `RGB(0, 168, 89)` (GPS/velocidade válidos).
 - **Sub-telas empilhadas**: botão `< Voltar` no canto superior esquerdo da barra de título de `30 px` (`lv_obj_set_ext_click_area(btn, 10)`), além de swipe para a direita retornando 1 nível.
 
 ---
 
-## 3. Semântica de Cores e Tipografia
+## 4. Geometria de Telemetria Automotiva
 
-- **Seguro / Ativo / OK**: Verde `RGB(0, 168, 89)`
-- **Atenção / Aviso / Standby**: Amarelo `RGB(255, 200, 0)` / Âmbar `RGB(255, 160, 0)`
-- **Crítico / Erro / Saída**: Vermelho `RGB(230, 0, 0)`
-- **Destaque / Foco / Seleção**: Azul `RGB(0, 86, 165)`
-- **Inativo / Sem Dados**: Cinza `RGB(48, 48, 48)` com `"--"`
-
-Fontes permitidas (`lv_font_montserrat_*`): `10` (legendas/dicas), `12` (valores/itens), `14` (títulos), `16` (sub-destaques), `20`/`24` (ícones/números médios), `48` (valor principal).
+- **Grid 4 colunas** em `320×172`: centros em `X = 40, 120, 200, 280` (passo `80 px`).
+- **Barras verticais em cápsula**: `14×110 px`, `LV_RADIUS_CIRCLE`, `Y = 30`, borda `2 px` (`4 px` azul `RGB(0, 86, 165)` quando selecionada/priorizada), 11 *ticks* à direita (`2 px` espessura, `8 px` major / `4 px` minor, `RGB(89, 89, 89)`).
+- **Indicadores circulares compactos**: anel externo `30×30 px` (borda `2 px` `RGB(110, 110, 110)`) + ponto interno `20×20 px` + valor abaixo.
+- **Dynamic Island (pílula de velocidade)**: `56..72×24 px`, `Y = 2`, `LV_RADIUS_CIRCLE`, fundo `RGB(0, 0, 0)`, borda `1 px` `RGB(75, 75, 82)`, clique abre Velocímetro.
+- **Velocímetro hero**: `montserrat_48` com `transform_scale = 512` centralizado acima dos 4 indicadores circulares.
+- **Gráfico de eficiência (`LV_EVENT_DRAW_MAIN`)**: ~68% esquerda para curva esperada vs. trilha `0–10s`, direita para barra vertical TPS com colchetes verdes da faixa ideal.
 
 ---
 
-## 4. Regras Obrigatórias LVGL 9.6
+## 5. Semântica de Cores e Tipografia
+
+- **Seguro / Ativo / Ideal / Eco**: Verde `RGB(0, 168, 89)`
+- **Atenção / Moderado / Standby**: Amarelo `RGB(255, 200, 0)` / Âmbar `RGB(255, 160, 0)`
+- **Crítico / Erro / Saída**: Vermelho `RGB(230, 0, 0)`
+- **Frio / Destaque / Prioridade**: Azul `RGB(0, 86, 165)`
+- **Inativo / Sem Dados**: Cinza `RGB(48, 48, 48)` com `"--"`
+- **Alerta Textual Topo**: Vermelho vivo `RGB(255, 50, 50)`
+- **Alerta Crítico Piscante** (ex.: superaquecimento `> 102 °C`): `RGB(180, 20, 20)` alternado a cada `250 ms`
+- Prefira **interpolação linear RGB** em faixas contínuas de sensores.
+
+Fontes permitidas (`lv_font_montserrat_*`): `10` (legendas/eixos/dicas), `12` (valores/itens/status), `14` (títulos), `16` (sub-destaques/Dynamic Island), `20`/`24` (ícones/números médios), `48` (valor principal).
+
+---
+
+## 6. Regras Obrigatórias LVGL 9.6
 
 1. Use `ui_flex_list_create` / `ui_flex_list_add_button` (nunca `lv_list_*`).
-2. Reutilize `static lv_style_t` inicializados uma vez.
-3. Faça *dirty-check* com `strcmp` antes de `lv_label_set_text` em timers frequentes.
-4. Transições horizontais instantâneas (`LV_ANIM_OFF`) para evitar *screen tearing*.
-5. Proteja atualizações vindas de outras tasks com `lvgl_port_lock()` / `lvgl_port_unlock()`.
-6. Nunca bloqueie a thread LVGL com `vTaskDelay`.
+2. Não use APIs depreciadas `lv_obj_has_flag`/`lv_obj_add_flag`/`lv_obj_remove_flag`; use `lv_obj_is_hidden`, `lv_obj_set_hidden`, `lv_obj_is_clickable`, `lv_obj_is_scrollable`.
+3. Reutilize estilos `lv_style_t` e chame `lv_style_reset()` no `deinit()` de telas dinâmicas de apps.
+4. Faça *dirty-check* com `strcmp` antes de `lv_label_set_text` em timers frequentes.
+5. Transições horizontais instantâneas (`LV_ANIM_OFF`) para evitar *screen tearing*.
+6. Alvos de toque em movimento devem usar `lv_obj_set_ext_click_area(obj, 12..16)`.
+7. Proteja atualizações vindas de outras tasks com `lvgl_port_lock()` / `lvgl_port_unlock()`.
+8. Nunca bloqueie a thread LVGL com `vTaskDelay`.

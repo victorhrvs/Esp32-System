@@ -15,6 +15,10 @@ uint64_t storage_service_sdcard_get_size(void);
 uint64_t storage_service_sdcard_get_free_bytes(void);
 const char *storage_service_sdcard_get_mount_point(void);
 
+/* Mutex recursivo para serializar operacoes no microSD entre logger/upload/UI */
+bool storage_service_sdcard_lock(uint32_t timeout_ms);
+void storage_service_sdcard_unlock(void);
+
 #ifdef __cplusplus
 }
 #endif

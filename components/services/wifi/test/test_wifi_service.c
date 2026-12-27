@@ -133,3 +133,44 @@ TEST_CASE("wifi_service valida SoftAP WPA2 e limpa estado no release", "[wifi]")
 
     wifi_service_set_ops(NULL);
 }
+
+static int s_time_sync_hits = 0;
+static void on_test_time_sync(void) { s_time_sync_hits++; }
+
+TEST_CASE("wifi_service bloqueia STA com SoftAP ativo e coordena sync de hora", "[wifi]")
+{
+    reset_wifi_mocks();
+    s_time_sync_hits = 0;
+    wifi_service_reset_for_test();
+
+    wifi_service_ops_t ops = {
+        .init_stack = mock_init,
+        .deinit_stack = mock_deinit,
+        .connect_sta = mock_connect,
+        .disconnect_sta = mock_disconnect,
+        .start_softap = mock_start_ap,
+        .stop_softap = mock_stop_ap,
+        .get_mac = mock_get_mac,
+    };
+    wifi_service_set_ops(&ops);
+    wifi_service_register_time_sync_cb(on_test_time_sync);
+
+    TEST_ASSERT_FALSE(wifi_service_is_ble_time_synced());
+    wifi_service_notify_ble_time_synced();
+    TEST_ASSERT_TRUE(wifi_service_is_ble_time_synced());
+    TEST_ASSERT_TRUE(wifi_service_is_time_synced());
+    TEST_ASSERT_EQUAL_INT(1, s_time_sync_hits);
+
+    wifi_service_unregister_time_sync_cb(on_test_time_sync);
+    wifi_service_notify_ble_time_synced();
+    TEST_ASSERT_EQUAL_INT(1, s_time_sync_hits);
+
+    TEST_ASSERT_TRUE(wifi_service_acquire());
+    TEST_ASSERT_TRUE(wifi_service_start_softap("ESP32-OTA-E140", "ABCD2345"));
+    TEST_ASSERT_FALSE(wifi_service_connect("Rede", "Senha"));
+    TEST_ASSERT_FALSE(wifi_service_connect_known_networks(500));
+    wifi_service_stop_softap();
+    wifi_service_release();
+
+    wifi_service_reset_for_test();
+}

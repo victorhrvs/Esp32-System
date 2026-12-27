@@ -46,6 +46,25 @@ typedef struct {
     void (*on_hid_state_changed)(void);
 } ble_service_callbacks_t;
 
+/* Callbacks do servidor GATT 0xFF50 (AutoMonitor Android companion) */
+typedef struct {
+    void (*on_phone_connected)(const uint8_t mac[6]);
+    void (*on_phone_disconnected)(void);
+    void (*on_phone_time_sync)(uint32_t epoch_sec);
+    void (*on_phone_gps_rx)(const char *payload);
+    int (*on_phone_obd_read)(char *buf, size_t max_len);
+} ble_phone_callbacks_t;
+
+/* Configuracao da sessao cliente GATT OBD2 (ELM327 BLE) */
+typedef struct {
+    uint8_t target_mac[6];
+    uint32_t passkey;
+    void (*on_obd_connected)(const uint8_t mac[6]);
+    void (*on_obd_ready)(void);
+    void (*on_obd_disconnected)(void);
+    void (*on_obd_notify)(const uint8_t *data, size_t len);
+} ble_obd_config_t;
+
 typedef struct {
     bool (*init_stack)(void);
     void (*deinit_stack)(void);
@@ -63,7 +82,7 @@ void ble_service_set_scan_callbacks(void (*on_scan_list_update)(void),
 void ble_service_set_ops(const ble_service_ops_t *ops);
 void ble_service_reset_for_test(void);
 
-/* Controle sob demanda por reference counting (zero consumo quando refcount == 0 e sem HID) */
+/* Controle sob demanda por reference counting (zero consumo quando refcount == 0 e sem holds) */
 bool ble_service_acquire(void);
 void ble_service_release(void);
 int ble_service_get_refcount(void);
@@ -92,7 +111,32 @@ bool ble_service_is_scanning(void);
 bool ble_service_is_connected(void);
 int ble_service_get_discovered_devices(ble_service_device_t *out_devices, int max_devices);
 
-/* Helper para testes/simulador PC */
+/* Servidor GATT 0xFF50 para smartphone Android (AutoMonitor) */
+void ble_service_register_phone_callbacks(const ble_phone_callbacks_t *cbs);
+bool ble_service_set_phone_server_enabled(bool enabled);
+bool ble_service_is_phone_server_enabled(void);
+bool ble_service_is_phone_connected(void);
+bool ble_service_notify_phone_obd(const char *csv_payload);
+bool ble_service_trigger_phone_app_wake(void);
+
+/* Sessao cliente GATT OBD2 (ELM327) */
+bool ble_service_obd_start(const ble_obd_config_t *cfg);
+void ble_service_obd_stop(void);
+bool ble_service_obd_is_active(void);
+bool ble_service_obd_is_connected(void);
+bool ble_service_obd_is_ready(void);
+bool ble_service_obd_write(const uint8_t *data, size_t len);
+bool ble_service_get_last_connected_mac(uint8_t out_mac[6]);
+void ble_service_pause_scan_for_wifi(void);
+void ble_service_resume_scan_after_wifi(void);
+
+/* Helpers puros testaveis */
+uint32_t ble_service_calc_reconnect_delay_ms(uint8_t attempt);
+size_t ble_service_format_wake_payload(bool active, uint8_t seq, char *out_buf, size_t out_size);
+void ble_service_build_wake_svc_data(bool active, uint8_t seq, uint8_t out_data[4]);
+bool ble_service_parse_time_payload(const uint8_t *data, size_t len, uint32_t *out_epoch);
+
+/* Helpers para testes/simulador PC */
 void ble_service_inject_mock_hid_report(ble_hid_type_t type,
                                         uint16_t report_id,
                                         const uint8_t *data,
@@ -102,6 +146,9 @@ void ble_service_mock_set_hid_connected(const uint8_t mac[6],
                                         ble_hid_type_t type,
                                         const char *name,
                                         bool connected);
+void ble_service_mock_phone_connect(bool connected);
+void ble_service_mock_inject_phone_gps(const char *payload);
+void ble_service_mock_inject_phone_time(uint32_t epoch_sec);
 
 #ifdef __cplusplus
 }

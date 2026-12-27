@@ -2,15 +2,49 @@
 
 #if !defined(HOST_TESTING) && !defined(PC_SIMULATOR)
 #include "bsp_sdcard.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+
+static SemaphoreHandle_t s_sd_mutex = NULL;
+
+static void ensure_sd_mutex(void)
+{
+    if (s_sd_mutex == NULL) {
+        s_sd_mutex = xSemaphoreCreateRecursiveMutex();
+    }
+}
+
+bool storage_service_sdcard_lock(uint32_t timeout_ms)
+{
+    ensure_sd_mutex();
+    if (s_sd_mutex == NULL) {
+        return false;
+    }
+    TickType_t ticks = (timeout_ms == UINT32_MAX) ? portMAX_DELAY : pdMS_TO_TICKS(timeout_ms);
+    return (xSemaphoreTakeRecursive(s_sd_mutex, ticks) == pdTRUE);
+}
+
+void storage_service_sdcard_unlock(void)
+{
+    if (s_sd_mutex != NULL) {
+        (void)xSemaphoreGiveRecursive(s_sd_mutex);
+    }
+}
 
 bool storage_service_sdcard_init(void)
 {
+    ensure_sd_mutex();
     return (bsp_sdcard_init() == ESP_OK);
 }
 
 bool storage_service_sdcard_format(void)
 {
-    return (bsp_sdcard_format() == ESP_OK);
+    bool locked = storage_service_sdcard_lock(5000);
+    bool ok = (bsp_sdcard_format() == ESP_OK);
+    if (locked) {
+        storage_service_sdcard_unlock();
+    }
+    return ok;
 }
 
 bool storage_service_sdcard_is_mounted(void)
@@ -33,6 +67,12 @@ const char *storage_service_sdcard_get_mount_point(void)
     return bsp_sdcard_get_mount_point();
 }
 #else
+bool storage_service_sdcard_lock(uint32_t timeout_ms)
+{
+    (void)timeout_ms;
+    return true;
+}
+void storage_service_sdcard_unlock(void) {}
 bool storage_service_sdcard_init(void) { return true; }
 bool storage_service_sdcard_format(void) { return true; }
 bool storage_service_sdcard_is_mounted(void) { return true; }

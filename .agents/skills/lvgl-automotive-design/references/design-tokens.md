@@ -4,7 +4,7 @@
 
 | Papel | RGB | Uso |
 | :--- | :--- | :--- |
-| Fundo App / Condução | `(0, 0, 0)` | Telas de execução ao vivo |
+| Fundo App / Condução | `(0, 0, 0)` | Telas de execução ao vivo e interior dos anéis |
 | Fundo Utilitário | `(18, 18, 24)` | Launcher, System Info, Settings, BLE Scan |
 | Fundo Aviso Saída | `(24, 16, 18)` | Tela `Exit App` (`Col 0`) |
 | Barra de Título | `(30, 32, 44)` | Cabeçalho `30 px` |
@@ -12,22 +12,51 @@
 | Borda Container | `(45, 47, 60)` | Borda `1 px` |
 | Botão / Card | `(35, 35, 48)` | Cards do launcher e botões de lista |
 | Borda Botão | `(60, 60, 80)` | Borda `1 px` |
+| Fundo Barra / Inativo | `(48, 48, 48)` | Trilha de `lv_bar`, marcador inativo ou sensor sem dados |
+| Borda Barra / Anel | `(63, 63, 63)` / `(117, 117, 117)` / `(110, 110, 110)` | Contorno de `lv_bar` (`2 px`) e anéis |
+| Borda Dynamic Island | `(75, 75, 82)` | Borda `1 px` em pílula preta flutuante |
+| Legenda / Ticks | `(89, 89, 89)` | Rótulos secundários, nomes de eixos e marcas |
 | Texto Auxiliar | `(180, 190, 220)` | Status, subtítulos e valores secundários |
+| Texto Valor | `(220, 220, 220)` | Leituras numéricas (`(205, 205, 205)` no hero) |
 | Texto Primário | `(240, 240, 240)` | Labels principais e botões |
-| Seguro / Ativo | `(0, 168, 89)` | Indicador positivo / OK |
-| Atenção / Aviso | `(255, 160, 0)` | Avisos / ação pendente |
-| Crítico / Erro | `(230, 0, 0)` | Saída / erro / crítico |
-| Ação / Foco | `(0, 86, 165)` | Seleção / botão primário |
+| Seguro / Ativo / Eco | `(0, 168, 89)` | Indicador positivo / OK / GPS válido |
+| Atenção / Moderado | `(255, 200, 0)` | Zona intermediária |
+| Aviso Térmico / Carga | `(255, 160, 0)` | Avisos / ação pendente / carga alta |
+| Crítico / Erro / Saída | `(230, 0, 0)` | Saída / erro / crítico |
+| Frio / Ação / Prioridade | `(0, 86, 165)` | Seleção / borda de prioridade (`4 px`) / frio |
+| Alerta Texto Topo | `(255, 50, 50)` | Texto de aviso acima de medidores |
+| Alerta Crítico Piscante | `(180, 20, 20)` | Alternado a cada `250 ms` em superaquecimento |
 
 ## 2. Medidas de Referência (`320×172`)
 
 - Barra de título utilitária: `320 × 30 px`
 - Lista flexível: `304 × 106 px` (ou `304 × 130 px` sem barra de status)
-- Card do Launcher: `92 × 106 px`, espaçamento `10 px`, margem lateral `12 px` (3 cards = `3*92 + 2*10 + 2*12 = 320 px`)
+- Card do Launcher: `92 × 104 px`, espaçamento `10 px`, margem lateral `12 px` (3 cards = `320 px`)
 - Dots de paginação: `6 px` inativo / `16×6 px` ativo, centralizados em `Y = -6` da base
 - Alvos de toque `< Voltar`: `lv_obj_set_ext_click_area(btn, 10)`
+- Grid de 4 colunas (OBD2 / telemetria): centros em `X = 40, 120, 200, 280` (passo `80 px`)
+- Barra vertical em cápsula: `14 × 110 px`, `LV_RADIUS_CIRCLE`, `Y = 30`, ticks a `+4 px` à direita (`8 px` major / `4 px` minor, `2 px` espessura)
+- Indicador circular compacto: anel externo `30 × 30 px` (borda `2 px`), ponto interno `20 × 20 px`
+- Dynamic Island: `72 × 24 px`, `Y = 2`, `LV_RADIUS_CIRCLE`, borda `1 px`
+- Barra TPS (tela de eficiência): `TPS_BAR_X = 248`, `TPS_BAR_Y = 34`, `14 × 110 px`, faixa `0..60%`
 
-## 3. Dirty-Check de Label
+## 3. Interpolação Linear RGB
+
+```c
+static void ui_lerp_rgb(float t,
+                        uint8_t r0, uint8_t g0, uint8_t b0,
+                        uint8_t r1, uint8_t g1, uint8_t b1,
+                        uint8_t *r_out, uint8_t *g_out, uint8_t *b_out)
+{
+    if (t < 0.0f) t = 0.0f;
+    if (t > 1.0f) t = 1.0f;
+    *r_out = (uint8_t)(r0 + (r1 - r0) * t);
+    *g_out = (uint8_t)(g0 + (g1 - g0) * t);
+    *b_out = (uint8_t)(b0 + (b1 - b0) * t);
+}
+```
+
+## 4. Dirty-Check de Label
 
 ```c
 static void set_label_if_changed(lv_obj_t *lbl, char *cache, size_t cache_sz, const char *text)
@@ -41,3 +70,10 @@ static void set_label_if_changed(lv_obj_t *lbl, char *cache, size_t cache_sz, co
     }
 }
 ```
+
+## 5. Diretriz para Gráficos de Tendência e Janela Ideal
+
+- Fundo sempre `#000000` em condução; grades discretas entre `RGB(35, 35, 42)` e `RGB(89, 89, 89)`.
+- Linha de meta/curva esperada em branco/cinza discreto (`RGB(220, 220, 220)`), reservando cor saturada ao valor vivo e ao delta.
+- Janela ideal dinâmica (ex.: borboleta/TPS) em verde `RGB(0, 168, 89)` translúcido ou colchetes finos.
+- Alerta piscante (`250 ms`) exclusivo para risco real (ex.: arrefecimento `> 102 °C`).

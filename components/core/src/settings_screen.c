@@ -2,6 +2,7 @@
 #include "ui_flex_list.h"
 #include "storage_service.h"
 #include "ble_service.h"
+#include "phone_sync.h"
 
 #include <stdio.h>
 #include "esp_log.h"
@@ -60,6 +61,16 @@ static void hid_autorec_sw_cb(lv_event_t *e)
         bool en = lv_obj_has_state(sw, LV_STATE_CHECKED);
         (void)ble_service_set_auto_reconnect(en);
         ESP_LOGI(TAG, "HID auto-reconnect -> %s", en ? "ON" : "OFF");
+    }
+}
+
+static void phone_sync_sw_cb(lv_event_t *e)
+{
+    if (lv_event_get_code(e) == LV_EVENT_VALUE_CHANGED) {
+        lv_obj_t *sw = (lv_obj_t *)lv_event_get_target(e);
+        bool en = lv_obj_has_state(sw, LV_STATE_CHECKED);
+        (void)phone_sync_set_boot_enabled(en);
+        ESP_LOGI(TAG, "Android sync boot -> %s", en ? "ON" : "OFF");
     }
 }
 
@@ -193,6 +204,28 @@ void settings_screen_init(lv_obj_t *parent, const settings_screen_callbacks_t *c
         lv_obj_add_state(hid_sw, LV_STATE_CHECKED);
     }
     lv_obj_add_event_cb(hid_sw, hid_autorec_sw_cb, LV_EVENT_VALUE_CHANGED, NULL);
+
+    lv_obj_t *row_phone = lv_obj_create(list);
+    lv_obj_set_size(row_phone, lv_pct(100), 34);
+    lv_obj_set_style_bg_color(row_phone, lv_color_make(35, 35, 48), 0);
+    lv_obj_set_style_border_color(row_phone, lv_color_make(60, 60, 80), 0);
+    lv_obj_set_style_border_width(row_phone, 1, 0);
+    lv_obj_set_style_radius(row_phone, 6, 0);
+    lv_obj_set_style_pad_hor(row_phone, 8, 0);
+    lv_obj_set_style_pad_ver(row_phone, 2, 0);
+    lv_obj_set_flex_flow(row_phone, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(row_phone, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_scrollable(row_phone, false);
+    lv_obj_t *phone_lbl = lv_label_create(row_phone);
+    lv_label_set_text(phone_lbl, "Sincronizar Android");
+    lv_obj_set_style_text_font(phone_lbl, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_color(phone_lbl, lv_color_make(235, 238, 245), 0);
+    lv_obj_t *phone_sw = lv_switch_create(row_phone);
+    lv_obj_set_size(phone_sw, 38, 20);
+    if (phone_sync_get_boot_enabled()) {
+        lv_obj_add_state(phone_sw, LV_STATE_CHECKED);
+    }
+    lv_obj_add_event_cb(phone_sw, phone_sync_sw_cb, LV_EVENT_VALUE_CHANGED, NULL);
 
     lv_obj_t *btn_ota = ui_flex_list_add_button(list, LV_SYMBOL_UPLOAD, "Atualizacao OTA");
     lv_obj_add_event_cb(btn_ota, ota_btn_cb, LV_EVENT_CLICKED, NULL);

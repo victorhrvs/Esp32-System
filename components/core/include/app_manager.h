@@ -17,6 +17,7 @@ extern "C" {
 typedef struct {
     void (*request_exit_to_launcher)(void);
     void (*notify_activity)(void);
+    void (*goto_page)(uint8_t page_index);
 } app_runtime_api_t;
 
 typedef struct {
@@ -52,6 +53,7 @@ typedef struct {
     void (*on_app_started)(const app_desc_t *app);
     void (*on_app_stopped)(const app_desc_t *app);
     void (*on_activity)(void);
+    void (*on_goto_page)(uint8_t page_index);
 } app_manager_hooks_t;
 
 void app_manager_init(const app_manager_hooks_t *hooks);

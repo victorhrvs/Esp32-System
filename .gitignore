@@ -23,3 +23,5 @@ pc_simulator/*.exe
 
 # Local secrets (if added later)
 main/app_config.h
+components/services/storage_service/include/system_config.h
+apps/app_obd2/include/obd2_config.h

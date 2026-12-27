@@ -4,6 +4,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include "lvgl.h"
+#include "phone_sync.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -22,6 +23,8 @@ typedef struct {
 
 void system_info_screen_init(lv_obj_t *parent, const system_info_callbacks_t *cbs);
 void system_info_screen_deinit(void);
+void system_info_screen_refresh_now(void);
+phone_gps_status_t system_info_screen_get_rendered_gps_state(void);
 
 #ifdef __cplusplus
 }

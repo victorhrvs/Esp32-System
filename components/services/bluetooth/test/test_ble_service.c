@@ -157,3 +157,82 @@ TEST_CASE("ble_service boot_auto_reconnect nao liga BLE sem pareados ou desabili
     (void)system_config_clear_paired_hids();
     (void)system_config_save_hid_auto_reconnect(false);
 }
+
+TEST_CASE("ble_service helpers puros OBD2 e wake Android", "[bluetooth]")
+{
+    /* Exponential back-off 2s..60s */
+    TEST_ASSERT_EQUAL_UINT32(2000, ble_service_calc_reconnect_delay_ms(0));
+    TEST_ASSERT_EQUAL_UINT32(4000, ble_service_calc_reconnect_delay_ms(1));
+    TEST_ASSERT_EQUAL_UINT32(8000, ble_service_calc_reconnect_delay_ms(2));
+    TEST_ASSERT_EQUAL_UINT32(16000, ble_service_calc_reconnect_delay_ms(3));
+    TEST_ASSERT_EQUAL_UINT32(32000, ble_service_calc_reconnect_delay_ms(4));
+    TEST_ASSERT_EQUAL_UINT32(60000, ble_service_calc_reconnect_delay_ms(5));
+    TEST_ASSERT_EQUAL_UINT32(60000, ble_service_calc_reconnect_delay_ms(20));
+
+    /* Wake payload */
+    char buf[24];
+    TEST_ASSERT_EQUAL_UINT32(6, (uint32_t)ble_service_format_wake_payload(false, 0, buf, sizeof(buf)));
+    TEST_ASSERT_EQUAL_STRING("IDLE:0", buf);
+    TEST_ASSERT_EQUAL_UINT32(8, (uint32_t)ble_service_format_wake_payload(true, 42, buf, sizeof(buf)));
+    TEST_ASSERT_EQUAL_STRING("CAR_ON:42", buf);
+
+    /* Advertising service data [0x50, 0xFF, wake, seq] */
+    uint8_t svc[4] = {0};
+    ble_service_build_wake_svc_data(false, 9, svc);
+    TEST_ASSERT_EQUAL_HEX8(0x50, svc[0]);
+    TEST_ASSERT_EQUAL_HEX8(0xFF, svc[1]);
+    TEST_ASSERT_EQUAL_HEX8(0x00, svc[2]);
+    TEST_ASSERT_EQUAL_HEX8(0x00, svc[3]);
+    ble_service_build_wake_svc_data(true, 9, svc);
+    TEST_ASSERT_EQUAL_HEX8(0x01, svc[2]);
+    TEST_ASSERT_EQUAL_HEX8(0x09, svc[3]);
+
+    /* Parse epoch time: 4-byte LE, ASCII decimal e rejeicao */
+    uint32_t epoch = 0;
+    const uint8_t le_ok[4] = {0x00, 0x09, 0x6E, 0x67}; /* 0x676E0900 = 1735264512 */
+    TEST_ASSERT_TRUE(ble_service_parse_time_payload(le_ok, 4, &epoch));
+    TEST_ASSERT_EQUAL_UINT32(0x676E0900U, epoch);
+
+    const char *ascii_ok = "1735264512";
+    TEST_ASSERT_TRUE(ble_service_parse_time_payload((const uint8_t *)ascii_ok, strlen(ascii_ok), &epoch));
+    TEST_ASSERT_EQUAL_UINT32(1735264512U, epoch);
+
+    const char *too_old = "1000000";
+    TEST_ASSERT_FALSE(ble_service_parse_time_payload((const uint8_t *)too_old, strlen(too_old), &epoch));
+    const char *bad_txt = "abc123";
+    TEST_ASSERT_FALSE(ble_service_parse_time_payload((const uint8_t *)bad_txt, strlen(bad_txt), &epoch));
+}
+
+TEST_CASE("ble_service sessao OBD2 e servidor Android retem stack sob demanda", "[bluetooth]")
+{
+    reset_counters();
+    ble_service_ops_t ops = {
+        .init_stack = mock_init,
+        .deinit_stack = mock_deinit,
+        .start_scan = mock_start_scan,
+        .stop_scan = mock_stop_scan,
+    };
+    ble_service_set_ops(&ops);
+
+    TEST_ASSERT_TRUE(ble_service_set_phone_server_enabled(true));
+    TEST_ASSERT_TRUE(ble_service_is_active());
+    TEST_ASSERT_EQUAL_INT(1, s_init_calls);
+
+    ble_obd_config_t obd = {
+        .target_mac = {0x81, 0x23, 0x45, 0x67, 0x86, 0xBA},
+        .passkey = 1234,
+    };
+    TEST_ASSERT_TRUE(ble_service_obd_start(&obd));
+    TEST_ASSERT_TRUE(ble_service_obd_is_active());
+
+    TEST_ASSERT_TRUE(ble_service_set_phone_server_enabled(false));
+    TEST_ASSERT_TRUE(ble_service_is_active()); /* OBD ainda segura stack */
+    TEST_ASSERT_EQUAL_INT(0, s_deinit_calls);
+
+    ble_service_obd_stop();
+    TEST_ASSERT_FALSE(ble_service_obd_is_active());
+    TEST_ASSERT_FALSE(ble_service_is_active());
+    TEST_ASSERT_EQUAL_INT(1, s_deinit_calls);
+
+    ble_service_reset_for_test();
+}

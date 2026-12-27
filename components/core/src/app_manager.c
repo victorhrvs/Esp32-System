@@ -30,9 +30,20 @@ static void api_notify_activity(void)
     }
 }
 
+static void api_goto_page(uint8_t page_index)
+{
+    if (s_active_app == NULL || page_index >= s_active_app->page_count) {
+        return;
+    }
+    if (s_hooks.on_goto_page != NULL) {
+        s_hooks.on_goto_page(page_index);
+    }
+}
+
 static const app_runtime_api_t s_runtime_api = {
     .request_exit_to_launcher = api_request_exit,
     .notify_activity = api_notify_activity,
+    .goto_page = api_goto_page,
 };
 
 static void log_memory_snapshot(const char *phase, const char *app_id)

@@ -13,9 +13,11 @@
 static system_info_callbacks_t s_cbs = {0};
 static lv_timer_t *s_timer = NULL;
 
+static lv_obj_t *s_gps_icon = NULL;
 static lv_obj_t *s_sd_icon = NULL;
 static lv_obj_t *s_bt_icon = NULL;
 static lv_obj_t *s_wifi_icon = NULL;
+static phone_gps_status_t s_rendered_gps_state = PHONE_GPS_DISCONNECTED;
 
 static lv_obj_t *s_lbl_time = NULL;
 static lv_obj_t *s_lbl_chip = NULL;
@@ -107,6 +109,20 @@ static void refresh_cb(lv_timer_t *t)
         set_label_if_changed(s_lbl_bat, "--");
     }
 
+    if (s_gps_icon != NULL) {
+        phone_gps_status_t gst = phone_sync_get_gps_status_now();
+        s_rendered_gps_state = gst;
+        if (gst == PHONE_GPS_VALID) {
+            lv_obj_set_style_text_color(s_gps_icon, lv_color_make(0, 168, 89), 0);
+            lv_obj_set_style_text_opa(s_gps_icon, LV_OPA_COVER, 0);
+        } else if (gst == PHONE_GPS_CONNECTED_NO_FIX) {
+            lv_obj_set_style_text_color(s_gps_icon, lv_color_make(255, 255, 255), 0);
+            lv_obj_set_style_text_opa(s_gps_icon, LV_OPA_COVER, 0);
+        } else {
+            lv_obj_set_style_text_color(s_gps_icon, lv_color_make(255, 255, 255), 0);
+            lv_obj_set_style_text_opa(s_gps_icon, LV_OPA_30, 0);
+        }
+    }
     if (s_sd_icon != NULL) {
         lv_obj_set_style_text_opa(s_sd_icon, info.sd_mounted ? LV_OPA_COVER : LV_OPA_30, 0);
     }
@@ -208,7 +224,7 @@ void system_info_screen_init(lv_obj_t *parent, const system_info_callbacks_t *cb
     lv_obj_align(title, LV_ALIGN_LEFT_MID, 0, 0);
 
     lv_obj_t *icons = lv_obj_create(bar);
-    lv_obj_set_size(icons, 66, 20);
+    lv_obj_set_size(icons, 88, 20);
     lv_obj_align(icons, LV_ALIGN_RIGHT_MID, 0, 0);
     lv_obj_set_style_bg_opa(icons, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(icons, 0, 0);
@@ -216,6 +232,12 @@ void system_info_screen_init(lv_obj_t *parent, const system_info_callbacks_t *cb
     lv_obj_set_scrollable(icons, false);
     lv_obj_set_flex_flow(icons, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(icons, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+
+    s_gps_icon = lv_label_create(icons);
+    lv_label_set_text(s_gps_icon, LV_SYMBOL_GPS);
+    lv_obj_set_style_text_font(s_gps_icon, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_color(s_gps_icon, lv_color_make(255, 255, 255), 0);
+    lv_obj_set_style_text_opa(s_gps_icon, LV_OPA_30, 0);
 
     s_sd_icon = lv_label_create(icons);
     lv_label_set_text(s_sd_icon, LV_SYMBOL_SD_CARD);
@@ -299,9 +321,11 @@ void system_info_screen_deinit(void)
         lv_timer_del(s_timer);
         s_timer = NULL;
     }
+    s_gps_icon = NULL;
     s_sd_icon = NULL;
     s_bt_icon = NULL;
     s_wifi_icon = NULL;
+    s_rendered_gps_state = PHONE_GPS_DISCONNECTED;
     s_lbl_time = NULL;
     s_lbl_chip = NULL;
     s_lbl_temp = NULL;
@@ -314,10 +338,22 @@ void system_info_screen_deinit(void)
     s_lbl_bat = NULL;
 }
 
+void system_info_screen_refresh_now(void)
+{
+    refresh_cb(NULL);
+}
+
+phone_gps_status_t system_info_screen_get_rendered_gps_state(void)
+{
+    return s_rendered_gps_state;
+}
+
 #else
 void system_info_screen_init(lv_obj_t *parent, const system_info_callbacks_t *cbs)
 {
     (void)parent; (void)cbs;
 }
 void system_info_screen_deinit(void) {}
+void system_info_screen_refresh_now(void) {}
+phone_gps_status_t system_info_screen_get_rendered_gps_state(void) { return PHONE_GPS_DISCONNECTED; }
 #endif

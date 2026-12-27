@@ -2,12 +2,15 @@
 #include "esp_log.h"
 #include <string.h>
 
+#if !defined(HOST_TESTING) && !defined(PC_SIMULATOR)
 static const char *TAG = "sys_cfg_storage";
+#endif
 
 #define SYS_CFG_NAMESPACE        "sys_cfg"
 #define SYS_CFG_KEY_ROTATION     "rotation"
 #define SYS_CFG_KEY_BRIGHTNESS   "brightness"
 #define SYS_CFG_KEY_HID_AUTORECO "hid_autorec"
+#define SYS_CFG_KEY_PHONE_SYNC   "phone_sync"
 #define SYS_CFG_KEY_HID_LIST     "hid_paired"
 
 typedef struct {
@@ -246,6 +249,42 @@ bool system_config_save_hid_auto_reconnect(bool enabled)
     return true;
 }
 
+bool system_config_load_phone_sync_boot(bool default_enabled)
+{
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(SYS_CFG_NAMESPACE, NVS_READONLY, &handle);
+    if (err != ESP_OK) {
+        return default_enabled;
+    }
+    uint8_t val = default_enabled ? 1U : 0U;
+    err = nvs_get_u8(handle, SYS_CFG_KEY_PHONE_SYNC, &val);
+    nvs_close(handle);
+    if (err != ESP_OK) {
+        return default_enabled;
+    }
+    return val != 0U;
+}
+
+bool system_config_save_phone_sync_boot(bool enabled)
+{
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(SYS_CFG_NAMESPACE, NVS_READWRITE, &handle);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "nvs_open failed: %s", esp_err_to_name(err));
+        return false;
+    }
+    err = nvs_set_u8(handle, SYS_CFG_KEY_PHONE_SYNC, enabled ? 1U : 0U);
+    if (err == ESP_OK) {
+        err = nvs_commit(handle);
+    }
+    nvs_close(handle);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Failed saving phone_sync: %s", esp_err_to_name(err));
+        return false;
+    }
+    return true;
+}
+
 int system_config_load_paired_hids(system_paired_hid_t *out_list, int max_items)
 {
     if (out_list == NULL || max_items <= 0) {
@@ -297,6 +336,8 @@ static uint16_t s_mock_rot = 90U;
 static uint8_t s_mock_bright = 60U;
 static bool s_mock_hid_autorec = false;
 static bool s_mock_hid_autorec_set = false;
+static bool s_mock_phone_sync = false;
+static bool s_mock_phone_sync_set = false;
 static paired_hid_blob_t s_mock_hid_blob = {0};
 
 uint16_t system_config_load_rotation(uint16_t default_rotation)
@@ -334,6 +375,18 @@ bool system_config_save_hid_auto_reconnect(bool enabled)
 {
     s_mock_hid_autorec = enabled;
     s_mock_hid_autorec_set = true;
+    return true;
+}
+
+bool system_config_load_phone_sync_boot(bool default_enabled)
+{
+    return s_mock_phone_sync_set ? s_mock_phone_sync : default_enabled;
+}
+
+bool system_config_save_phone_sync_boot(bool enabled)
+{
+    s_mock_phone_sync = enabled;
+    s_mock_phone_sync_set = true;
     return true;
 }
 

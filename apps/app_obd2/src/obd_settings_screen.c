@@ -1,0 +1,264 @@
+#include "obd_screens.h"
+#include "obd_storage.h"
+#include "obd_logger.h"
+#include "phone_sync.h"
+#include "ble_service.h"
+#include "ui_flex_list.h"
+
+#include <stdio.h>
+#include <string.h>
+
+#ifndef HOST_TESTING
+
+static lv_obj_t *s_status_lbl = NULL;
+static lv_obj_t *s_voff_lbl = NULL;
+static lv_obj_t *s_mac_lbl = NULL;
+static obd_action_cb_t s_on_changed = NULL;
+
+static void set_status(const char *msg)
+{
+    if (s_status_lbl != NULL && msg != NULL) {
+        lv_label_set_text(s_status_lbl, msg);
+    }
+}
+
+static void refresh_voff_lbl(void)
+{
+    if (s_voff_lbl != NULL) {
+        char buf[24];
+        snprintf(buf, sizeof(buf), "Offset: %+.1fV", obd_reader_get_voltage_offset());
+        lv_label_set_text(s_voff_lbl, buf);
+    }
+}
+
+static void refresh_mac_lbl(void)
+{
+    if (s_mac_lbl != NULL) {
+        uint8_t mac[6];
+        obd_storage_load_mac(mac);
+        char buf[40];
+        snprintf(buf, sizeof(buf), "MAC: %02X:%02X:%02X:%02X:%02X:%02X",
+                 mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+        lv_label_set_text(s_mac_lbl, buf);
+    }
+}
+
+static void sim_sw_cb(lv_event_t *e)
+{
+    if (lv_event_get_code(e) == LV_EVENT_VALUE_CHANGED) {
+        lv_obj_t *sw = (lv_obj_t *)lv_event_get_target(e);
+        bool en = lv_obj_has_state(sw, LV_STATE_CHECKED);
+        obd_reader_set_sim_mode(en);
+        set_status(en ? "Modo Simulacao ATIVO" : "Modo Simulacao OFF");
+        if (s_on_changed != NULL) s_on_changed();
+    }
+}
+
+static void voff_adj_cb(lv_event_t *e)
+{
+    if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
+    int delta_tenth = (int)(intptr_t)lv_event_get_user_data(e);
+    float next = obd_storage_clamp_voltage_offset(obd_reader_get_voltage_offset() + (float)delta_tenth * 0.1f);
+    obd_reader_set_voltage_offset(next);
+    (void)obd_storage_save_voltage_offset(next);
+    refresh_voff_lbl();
+    set_status("Offset ATRV salvo");
+}
+
+static void mac_reset_cb(lv_event_t *e)
+{
+    if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
+    (void)obd_storage_reset_mac_default();
+    refresh_mac_lbl();
+    set_status("MAC restaurado");
+}
+
+static void mac_adopt_cb(lv_event_t *e)
+{
+    if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
+    uint8_t mac[6];
+    if (ble_service_get_last_connected_mac(mac)) {
+        (void)obd_storage_save_mac(mac);
+        refresh_mac_lbl();
+        set_status("Ultimo MAC salvo");
+    } else {
+        set_status("Nenhum BLE recente");
+    }
+}
+
+static void reset_trip_cb(lv_event_t *e)
+{
+    if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
+    obd_reader_reset_trip();
+    set_status("Viagem zerada");
+}
+
+static void clear_prio_cb(lv_event_t *e)
+{
+    if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
+    obd_reader_set_priority(OBD_PRIORITY_NONE);
+    if (s_on_changed != NULL) s_on_changed();
+    set_status("Prioridade limpa");
+}
+
+static void list_sd_cb(lv_event_t *e)
+{
+    if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
+    char files[128] = "";
+    int count = obd_logger_list_sd_files(files, sizeof(files));
+    char msg[48];
+    snprintf(msg, sizeof(msg), "Logs no SD: %d arquivo(s)", count);
+    set_status(msg);
+}
+
+static void upload_cb(lv_event_t *e)
+{
+    if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
+    set_status(obd_logger_trigger_upload() ? "Upload agendado" : "Upload indisponivel");
+}
+
+static void test_script_cb(lv_event_t *e)
+{
+    if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
+    char msg[48] = "";
+    (void)obd_logger_test_apps_script(msg, sizeof(msg));
+    set_status(msg);
+}
+
+static void test_wake_cb(lv_event_t *e)
+{
+    if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
+    set_status(phone_sync_trigger_wake() ? "Wake Android enviado" : "Falha wake Android");
+}
+
+static lv_obj_t *make_row(lv_obj_t *list)
+{
+    lv_obj_t *row = lv_obj_create(list);
+    lv_obj_set_size(row, lv_pct(100), 34);
+    lv_obj_set_style_bg_color(row, lv_color_make(35, 35, 48), 0);
+    lv_obj_set_style_border_color(row, lv_color_make(60, 60, 80), 0);
+    lv_obj_set_style_border_width(row, 1, 0);
+    lv_obj_set_style_radius(row, 6, 0);
+    lv_obj_set_style_pad_hor(row, 8, 0);
+    lv_obj_set_style_pad_ver(row, 2, 0);
+    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_scrollable(row, false);
+    return row;
+}
+
+void obd_settings_screen_create(lv_obj_t *parent, obd_action_cb_t on_state_changed)
+{
+    if (parent == NULL) return;
+    obd_settings_screen_destroy();
+    s_on_changed = on_state_changed;
+
+    lv_obj_t *list = ui_flex_list_create(parent);
+    lv_obj_set_size(list, 304, 114);
+    lv_obj_align(list, LV_ALIGN_TOP_MID, 0, 4);
+    lv_obj_set_style_bg_color(list, lv_color_make(22, 22, 30), 0);
+    lv_obj_set_style_border_color(list, lv_color_make(45, 47, 60), 0);
+    lv_obj_set_style_border_width(list, 1, 0);
+    lv_obj_set_style_radius(list, 6, 0);
+    lv_obj_set_style_pad_all(list, 4, 0);
+
+    /* 1. Modo Simulacao */
+    lv_obj_t *r_sim = make_row(list);
+    lv_obj_t *lbl_sim = lv_label_create(r_sim);
+    lv_label_set_text(lbl_sim, "Modo Simulacao");
+    lv_obj_set_style_text_font(lbl_sim, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_color(lbl_sim, lv_color_make(235, 238, 245), 0);
+    lv_obj_t *sw_sim = lv_switch_create(r_sim);
+    lv_obj_set_size(sw_sim, 38, 20);
+    if (obd_reader_is_sim_mode()) {
+        lv_obj_add_state(sw_sim, LV_STATE_CHECKED);
+    }
+    lv_obj_add_event_cb(sw_sim, sim_sw_cb, LV_EVENT_VALUE_CHANGED, NULL);
+
+    /* 2. Offset Tensao ATRV */
+    lv_obj_t *r_voff = make_row(list);
+    s_voff_lbl = lv_label_create(r_voff);
+    lv_obj_set_style_text_font(s_voff_lbl, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_color(s_voff_lbl, lv_color_make(235, 238, 245), 0);
+    refresh_voff_lbl();
+
+    lv_obj_t *grp = lv_obj_create(r_voff);
+    lv_obj_set_size(grp, 96, 26);
+    lv_obj_set_style_bg_opa(grp, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(grp, 0, 0);
+    lv_obj_set_style_pad_all(grp, 0, 0);
+    lv_obj_set_flex_flow(grp, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(grp, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(grp, 6, 0);
+    lv_obj_set_scrollable(grp, false);
+
+    lv_obj_t *b_minus = lv_button_create(grp);
+    lv_obj_set_size(b_minus, 40, 22);
+    lv_obj_add_event_cb(b_minus, voff_adj_cb, LV_EVENT_CLICKED, (void *)(intptr_t)-1);
+    lv_obj_t *lm = lv_label_create(b_minus);
+    lv_label_set_text(lm, "-0.1");
+    lv_obj_set_style_text_font(lm, &lv_font_montserrat_10, 0);
+    lv_obj_center(lm);
+
+    lv_obj_t *b_plus = lv_button_create(grp);
+    lv_obj_set_size(b_plus, 40, 22);
+    lv_obj_add_event_cb(b_plus, voff_adj_cb, LV_EVENT_CLICKED, (void *)(intptr_t)1);
+    lv_obj_t *lp = lv_label_create(b_plus);
+    lv_label_set_text(lp, "+0.1");
+    lv_obj_set_style_text_font(lp, &lv_font_montserrat_10, 0);
+    lv_obj_center(lp);
+
+    /* 3. MAC OBD2 */
+    lv_obj_t *row_mac = ui_flex_list_add_button(list, NULL, "");
+    lv_obj_set_clickable(row_mac, false);
+    s_mac_lbl = lv_label_create(row_mac);
+    lv_obj_set_style_text_font(s_mac_lbl, &lv_font_montserrat_10, 0);
+    lv_obj_set_style_text_color(s_mac_lbl, lv_color_make(180, 190, 220), 0);
+    refresh_mac_lbl();
+
+    lv_obj_t *b_adopt = ui_flex_list_add_button(list, LV_SYMBOL_BLUETOOTH, "Usar ultimo MAC BLE");
+    lv_obj_add_event_cb(b_adopt, mac_adopt_cb, LV_EVENT_CLICKED, NULL);
+
+    lv_obj_t *b_rst_mac = ui_flex_list_add_button(list, LV_SYMBOL_REFRESH, "Restaurar MAC padrao");
+    lv_obj_add_event_cb(b_rst_mac, mac_reset_cb, LV_EVENT_CLICKED, NULL);
+
+    lv_obj_t *b_trip = ui_flex_list_add_button(list, LV_SYMBOL_TRASH, "Zerar Viagem");
+    lv_obj_add_event_cb(b_trip, reset_trip_cb, LV_EVENT_CLICKED, NULL);
+
+    lv_obj_t *b_prio = ui_flex_list_add_button(list, LV_SYMBOL_CLOSE, "Limpar Prioridade");
+    lv_obj_add_event_cb(b_prio, clear_prio_cb, LV_EVENT_CLICKED, NULL);
+
+    lv_obj_t *b_sd = ui_flex_list_add_button(list, LV_SYMBOL_SD_CARD, "Listar Logs SD");
+    lv_obj_add_event_cb(b_sd, list_sd_cb, LV_EVENT_CLICKED, NULL);
+
+    lv_obj_t *b_up = ui_flex_list_add_button(list, LV_SYMBOL_UPLOAD, "Forcar Upload Drive");
+    lv_obj_add_event_cb(b_up, upload_cb, LV_EVENT_CLICKED, NULL);
+
+    lv_obj_t *b_ts = ui_flex_list_add_button(list, LV_SYMBOL_WIFI, "Testar Apps Script");
+    lv_obj_add_event_cb(b_ts, test_script_cb, LV_EVENT_CLICKED, NULL);
+
+    lv_obj_t *b_wk = ui_flex_list_add_button(list, LV_SYMBOL_BELL, "Testar Despertar Android");
+    lv_obj_add_event_cb(b_wk, test_wake_cb, LV_EVENT_CLICKED, NULL);
+
+    s_status_lbl = lv_label_create(parent);
+    lv_label_set_text(s_status_lbl, "");
+    lv_obj_set_style_text_font(s_status_lbl, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_color(s_status_lbl, lv_color_make(180, 190, 220), 0);
+    lv_obj_align(s_status_lbl, LV_ALIGN_BOTTOM_MID, 0, -6);
+}
+
+void obd_settings_screen_destroy(void)
+{
+    s_status_lbl = NULL;
+    s_voff_lbl = NULL;
+    s_mac_lbl = NULL;
+    s_on_changed = NULL;
+}
+
+#else
+void obd_settings_screen_create(lv_obj_t *parent, obd_action_cb_t on_state_changed)
+{
+    (void)parent; (void)on_state_changed;
+}
+void obd_settings_screen_destroy(void) {}
+#endif

@@ -1,0 +1,122 @@
+#include <math.h>
+#include <string.h>
+#include "unity.h"
+#include "phone_sync.h"
+#include "ble_service.h"
+#include "system_config_storage.h"
+#include "wifi_service.h"
+
+static void reset_all(void)
+{
+    phone_sync_reset_for_test();
+    ble_service_reset_for_test();
+    wifi_service_reset_for_test();
+    (void)system_config_save_phone_sync_boot(false);
+}
+
+TEST_CASE("phone_sync calcula velocidade Haversine, jitter e fronteiras GPS", "[phone_sync]")
+{
+    reset_all();
+    float spd = -1.0f;
+
+    TEST_ASSERT_EQUAL(PHONE_GPS_DISCONNECTED, phone_sync_get_gps_status(1000));
+    TEST_ASSERT_FALSE(phone_sync_get_speed(1000, &spd));
+
+    phone_sync_on_connection_changed(true);
+    TEST_ASSERT_EQUAL(PHONE_GPS_CONNECTED_NO_FIX, phone_sync_get_gps_status(1000));
+
+    /* Coordenadas invalidas ou (0,0) sao ignoradas */
+    phone_sync_on_gps_payload("0.0,0.0,50.0,5.0", 1000);
+    phone_sync_on_gps_payload("95.0,-46.6,50.0,5.0", 1000);
+    phone_sync_on_gps_payload("-23.5,190.0,50.0,5.0", 1000);
+    TEST_ASSERT_EQUAL(PHONE_GPS_CONNECTED_NO_FIX, phone_sync_get_gps_status(1000));
+
+    /* 4 campos com velocidade explicita */
+    phone_sync_on_gps_payload("-23.5505,-46.6333,72.5,5.0", 2000);
+    TEST_ASSERT_EQUAL(PHONE_GPS_VALID, phone_sync_get_gps_status(2500));
+    TEST_ASSERT_TRUE(phone_sync_get_speed(2500, &spd));
+    TEST_ASSERT_FLOAT_WITHIN(0.1f, 72.5f, spd);
+
+    /* Timeout de 12s derruba validade mas mantem conectado */
+    TEST_ASSERT_EQUAL(PHONE_GPS_CONNECTED_NO_FIX, phone_sync_get_gps_status(14001));
+    TEST_ASSERT_FALSE(phone_sync_get_speed(14001, &spd));
+
+    /* Reinicia para testar Haversine puro (2 campos) */
+    phone_sync_on_connection_changed(false);
+    TEST_ASSERT_EQUAL(PHONE_GPS_DISCONNECTED, phone_sync_get_gps_status(15000));
+
+    /* ~11.12m em 1s => ~40 km/h */
+    phone_sync_on_gps_payload("-23.55050,-46.63330", 20000);
+    TEST_ASSERT_EQUAL(PHONE_GPS_CONNECTED_NO_FIX, phone_sync_get_gps_status(20000)); /* 1a amostra sem delta */
+
+    /* dt < 200 ms deve ser ignorado */
+    phone_sync_on_gps_payload("-23.55040,-46.63330", 20100);
+    TEST_ASSERT_FALSE(phone_sync_get_speed(20100, &spd));
+
+    /* dt = 1000 ms, delta lat = +0.0001 deg (~11.12 m) => ~40 km/h */
+    phone_sync_on_gps_payload("-23.55040,-46.63330", 21000);
+    TEST_ASSERT_TRUE(phone_sync_get_speed(21000, &spd));
+    TEST_ASSERT_FLOAT_WITHIN(2.0f, 40.0f, spd);
+
+    /* Jitter (< 1.5m && < 2.5 km/h) deve zerar velocidade */
+    phone_sync_on_gps_payload("-23.550405,-46.63330", 25000);
+    TEST_ASSERT_TRUE(phone_sync_get_speed(25000, &spd));
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 0.0f, spd);
+
+    /* Outlier > 300 km/h deve ser rejeitado */
+    phone_sync_on_gps_payload("-23.50000,-46.63330", 26000);
+    TEST_ASSERT_TRUE(phone_sync_get_speed(26000, &spd));
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 0.0f, spd);
+
+    /* Gap > 15s reseta amostra de velocidade */
+    phone_sync_on_gps_payload("-23.50010,-46.63330", 42000);
+    TEST_ASSERT_FALSE(phone_sync_get_speed(42000, &spd));
+
+    /* Desconexao limpa coordenadas */
+    phone_sync_on_connection_changed(false);
+    char lat[32] = {0}, lon[32] = {0};
+    TEST_ASSERT_FALSE(phone_sync_get_coords(lat, sizeof(lat), lon, sizeof(lon)));
+    TEST_ASSERT_EQUAL(PHONE_GPS_DISCONNECTED, phone_sync_get_gps_status(42500));
+
+    reset_all();
+}
+
+TEST_CASE("phone_sync gerencia refcount, boot toggle e time sync", "[phone_sync]")
+{
+    reset_all();
+
+    /* Default boot OFF nao liga BLE */
+    TEST_ASSERT_FALSE(phone_sync_boot_init());
+    TEST_ASSERT_FALSE(phone_sync_is_active());
+    TEST_ASSERT_FALSE(ble_service_is_active());
+
+    /* Acquire / Release sob demanda */
+    TEST_ASSERT_TRUE(phone_sync_acquire());
+    TEST_ASSERT_TRUE(phone_sync_acquire());
+    TEST_ASSERT_EQUAL_INT(2, phone_sync_get_refcount());
+    TEST_ASSERT_TRUE(phone_sync_is_active());
+    TEST_ASSERT_TRUE(ble_service_is_active());
+
+    phone_sync_release();
+    TEST_ASSERT_TRUE(phone_sync_is_active());
+    phone_sync_release();
+    TEST_ASSERT_FALSE(phone_sync_is_active());
+    TEST_ASSERT_FALSE(ble_service_is_active());
+
+    /* Boot toggle persistente */
+    TEST_ASSERT_TRUE(phone_sync_set_boot_enabled(true));
+    TEST_ASSERT_TRUE(phone_sync_get_boot_enabled());
+    TEST_ASSERT_TRUE(phone_sync_is_active());
+    TEST_ASSERT_TRUE(ble_service_is_active());
+
+    TEST_ASSERT_TRUE(phone_sync_set_boot_enabled(false));
+    TEST_ASSERT_FALSE(phone_sync_is_active());
+    TEST_ASSERT_FALSE(ble_service_is_active());
+
+    /* Time sync notifica wifi_service */
+    TEST_ASSERT_FALSE(wifi_service_is_ble_time_synced());
+    phone_sync_on_time_sync(1735264512U);
+    TEST_ASSERT_TRUE(wifi_service_is_ble_time_synced());
+
+    reset_all();
+}
