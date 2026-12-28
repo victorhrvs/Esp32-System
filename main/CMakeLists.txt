@@ -13,6 +13,7 @@ set(MAIN_PRIV_REQUIRES
     app_example
     app_obd2
     app_trackpad
+    app_twitch
     supermini_bench
     esp_lcd_touch_axs5106
     espressif__esp_lvgl_port

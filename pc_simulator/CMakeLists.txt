@@ -25,7 +25,9 @@ set(EMBEDDED_SOURCES
     "${REPO_ROOT}/components/core/src/launcher_screen.c"
     "${REPO_ROOT}/components/core/src/system_info_screen.c"
     "${REPO_ROOT}/components/core/src/settings_screen.c"
+    "${REPO_ROOT}/components/core/src/bt_config_screen.c"
     "${REPO_ROOT}/components/core/src/rotation_screen.c"
+    "${REPO_ROOT}/components/core/src/advanced_settings_screen.c"
     "${REPO_ROOT}/components/core/src/wifi_config_screen.c"
     "${REPO_ROOT}/components/core/src/ble_scan_screen.c"
     "${REPO_ROOT}/components/core/src/ota_screen.c"
@@ -52,6 +54,11 @@ set(EMBEDDED_SOURCES
     "${REPO_ROOT}/apps/app_trackpad/src/trackpad_screen.c"
     "${REPO_ROOT}/apps/app_trackpad/src/trackpad_settings_screen.c"
     "${REPO_ROOT}/apps/app_trackpad/src/app_trackpad.c"
+    "${REPO_ROOT}/apps/app_twitch/src/twitch_irc.c"
+    "${REPO_ROOT}/apps/app_twitch/src/twitch_storage.c"
+    "${REPO_ROOT}/apps/app_twitch/src/twitch_client.c"
+    "${REPO_ROOT}/apps/app_twitch/src/twitch_screens.c"
+    "${REPO_ROOT}/apps/app_twitch/src/app_twitch.c"
 )
 
 add_executable(system_pc_sim
@@ -84,6 +91,7 @@ target_include_directories(system_pc_sim PRIVATE
     "${REPO_ROOT}/apps/app_example/include"
     "${REPO_ROOT}/apps/app_obd2/include"
     "${REPO_ROOT}/apps/app_trackpad/include"
+    "${REPO_ROOT}/apps/app_twitch/include"
 )
 
 target_compile_definitions(system_pc_sim PRIVATE
@@ -106,5 +114,6 @@ target_link_libraries(system_pc_sim PRIVATE
     comctl32
     imm32
     winmm
+    ws2_32
     m
 )

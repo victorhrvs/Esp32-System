@@ -3,7 +3,9 @@
 #include "launcher_screen.h"
 #include "system_info_screen.h"
 #include "settings_screen.h"
+#include "bt_config_screen.h"
 #include "rotation_screen.h"
+#include "advanced_settings_screen.h"
 #include "wifi_config_screen.h"
 #include "ble_scan_screen.h"
 #include "ota_screen.h"
@@ -244,6 +246,11 @@ static void on_settings_open_wifi_config(void)
     shell_ui_push_subscreen(SHELL_SUBSCREEN_WIFI_CONFIG);
 }
 
+static void on_settings_open_bt_config(void)
+{
+    shell_ui_push_subscreen(SHELL_SUBSCREEN_BT_CONFIG);
+}
+
 static void on_settings_open_ble(void)
 {
     shell_ui_push_subscreen(SHELL_SUBSCREEN_BLE_SCAN);
@@ -252,6 +259,11 @@ static void on_settings_open_ble(void)
 static void on_settings_open_rotation(void)
 {
     shell_ui_push_subscreen(SHELL_SUBSCREEN_ROTATION);
+}
+
+static void on_settings_open_advanced(void)
+{
+    shell_ui_push_subscreen(SHELL_SUBSCREEN_ADVANCED);
 }
 
 static void on_settings_open_ota(void)
@@ -352,10 +364,14 @@ static void clear_sub_overlay(void)
             settings_screen_deinit();
         } else if (cur == SHELL_SUBSCREEN_WIFI_CONFIG) {
             wifi_config_screen_deinit();
+        } else if (cur == SHELL_SUBSCREEN_BT_CONFIG) {
+            bt_config_screen_deinit();
         } else if (cur == SHELL_SUBSCREEN_BLE_SCAN) {
             ble_scan_screen_deinit();
         } else if (cur == SHELL_SUBSCREEN_ROTATION) {
             rotation_screen_deinit();
+        } else if (cur == SHELL_SUBSCREEN_ADVANCED) {
+            advanced_settings_screen_deinit();
         } else if (cur == SHELL_SUBSCREEN_OTA) {
             ota_screen_deinit();
         } else if (cur == SHELL_SUBSCREEN_WIFI_LOGS) {
@@ -462,17 +478,22 @@ static void render_top_subscreen(void)
         lv_label_set_text(title, "Configuracoes");
         settings_screen_callbacks_t scbs = {
             .on_open_wifi_config = on_settings_open_wifi_config,
-            .on_open_ble_scan = on_settings_open_ble,
+            .on_open_bt_config = on_settings_open_bt_config,
             .on_open_rotation = on_settings_open_rotation,
-            .on_open_ota = on_settings_open_ota,
-            .on_open_wifi_logs = on_settings_open_wifi_logs,
+            .on_open_advanced = on_settings_open_advanced,
         };
         settings_screen_init(body, &scbs);
     } else if (top == SHELL_SUBSCREEN_WIFI_CONFIG) {
         lv_label_set_text(title, "Configurar Wi-Fi");
         wifi_config_screen_init(body);
+    } else if (top == SHELL_SUBSCREEN_BT_CONFIG) {
+        lv_label_set_text(title, "Config. Bluetooth");
+        bt_config_screen_callbacks_t bcbs = {
+            .on_open_ble_scan = on_settings_open_ble,
+        };
+        bt_config_screen_init(body, &bcbs);
     } else if (top == SHELL_SUBSCREEN_BLE_SCAN) {
-        lv_label_set_text(title, "Sincronizar BLE");
+        lv_label_set_text(title, "Buscar Bluetooth");
         ble_scan_screen_init(body);
     } else if (top == SHELL_SUBSCREEN_ROTATION) {
         lv_label_set_text(title, "Rotacao");
@@ -484,6 +505,13 @@ static void render_top_subscreen(void)
             .on_toggle_rotation = on_settings_toggle_rotation,
         };
         rotation_screen_init(body, &rcbs);
+    } else if (top == SHELL_SUBSCREEN_ADVANCED) {
+        lv_label_set_text(title, "Config. Avancadas");
+        advanced_settings_callbacks_t acbs = {
+            .on_open_ota = on_settings_open_ota,
+            .on_open_wifi_logs = on_settings_open_wifi_logs,
+        };
+        advanced_settings_screen_init(body, &acbs);
     } else if (top == SHELL_SUBSCREEN_OTA) {
         lv_label_set_text(title, "Atualizacao OTA");
         ota_screen_init(body);

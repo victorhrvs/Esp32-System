@@ -9,7 +9,7 @@
 
 ### 1.1 `shell_ui` — [shell_ui.h](../../../../components/core/include/shell_ui.h)
 * **Constantes:** `SHELL_SWIPE_CANCEL_DIST = 12`, `SHELL_SWIPE_MIN_DX = 36`.
-* **Enums/Structs:** `shell_swipe_dir_t` (`NONE`, `LEFT`, `RIGHT`), `shell_gesture_lock_t`, `shell_swipe_tracker_t`, `shell_subscreen_t` (`NONE`, `SETTINGS`, `WIFI_CONFIG`, `BLE_SCAN`, `ROTATION`, `APP_SETTINGS`, `OTA`, `WIFI_LOGS`), `shell_ui_config_t` (inclui `has_rotation_sensor`, `get_auto_rotation`, `set_auto_rotation`).
+* **Enums/Structs:** `shell_swipe_dir_t` (`NONE`, `LEFT`, `RIGHT`), `shell_gesture_lock_t`, `shell_swipe_tracker_t`, `shell_subscreen_t` (`NONE`, `SETTINGS`, `WIFI_CONFIG`, `BT_CONFIG`, `BLE_SCAN`, `ROTATION`, `ADVANCED`, `APP_SETTINGS`, `OTA`, `WIFI_LOGS`), `shell_ui_config_t` (inclui `has_rotation_sensor`, `get_auto_rotation`, `set_auto_rotation`).
 * **Funções públicas:**
   * Ciclo de vida e navegação: `shell_ui_init()`, `shell_ui_refresh_launcher()`, `shell_ui_on_rotation_changed()`, `shell_ui_deinit()`, `shell_ui_open_app()`, `shell_ui_exit_app()`, `shell_ui_goto_col()`, `shell_ui_navigate_swipe()`, `shell_ui_push_subscreen()`, `shell_ui_pop_subscreen()`, `shell_ui_handle_home_button()`, `shell_ui_get_current_col()`, `shell_ui_get_total_cols()`, `shell_ui_get_subscreen_depth()`, `shell_ui_get_top_subscreen()`, `shell_ui_wants_keep_screen_on()`.
   * Swipe puro (host-testável): `shell_evaluate_swipe()`, `shell_swipe_tracker_reset()`, `shell_swipe_tracker_begin()`, `shell_swipe_tracker_move()`, `shell_swipe_tracker_end()`.

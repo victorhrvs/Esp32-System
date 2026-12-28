@@ -50,6 +50,7 @@ void app_main(void)
 #include "app_example.h"
 #include "app_obd2.h"
 #include "app_trackpad.h"
+#include "app_twitch.h"
 #include "esp_lcd_touch_axs5106.h"
 #include <stdlib.h>
 #include <time.h>
@@ -566,6 +567,7 @@ void app_main(void)
         (void)app_manager_register(app_obd2_get_desc());
         (void)app_manager_register(app_trackpad_get_desc());
         (void)app_manager_register(app_example_get_desc());
+        (void)app_manager_register(app_twitch_get_desc());
         shell_ui_refresh_launcher();
         lvgl_port_unlock();
     }

@@ -20,6 +20,8 @@
 #include "obd_reader.h"
 #include "app_trackpad.h"
 #include "trackpad_storage.h"
+#include "app_twitch.h"
+#include "twitch_storage.h"
 #include "phone_sync.h"
 #include "system_info_screen.h"
 #include "ui_keyboard.h"
@@ -213,6 +215,64 @@ static void send_gp_key(hid_action_t action)
         .timestamp_ms = lv_tick_get(),
     };
     shell_ui_handle_hid_event(&ev);
+}
+
+static int run_twitch_e2e_test(void)
+{
+    twitch_storage_reset_for_test();
+    shell_ui_handle_home_button();
+    run_frames(2);
+
+    if (!shell_ui_open_app("app_twitch") || !app_twitch_is_running()) {
+        fprintf(stderr, "FAIL: app_twitch failed to open\n");
+        return 1;
+    }
+    if (wifi_service_get_refcount() != 1) {
+        fprintf(stderr, "FAIL: app_twitch expected wifi refcount=1 got %d\n",
+                wifi_service_get_refcount());
+        return 1;
+    }
+    run_frames(4);
+
+    /* Vai para Pag. 2 (Chat Ao Vivo) e injeta 30 mensagens para provar teto de 24 */
+    shell_ui_goto_col(2);
+    run_frames(2);
+    for (int i = 0; i < 30; i++) {
+        char line[160];
+        snprintf(line, sizeof(line),
+                 "@color=#9146FF;display-name=User%d :u%d!u@tmi.twitch.tv PRIVMSG #gaules :Mensagem %d",
+                 i, i, i);
+        if (!app_twitch_inject_mock_irc_line(line)) {
+            fprintf(stderr, "FAIL: app_twitch_inject_mock_irc_line failed at %d\n", i);
+            return 1;
+        }
+        if ((i % 8) == 7) {
+            run_frames(8);
+        }
+    }
+    run_frames(10);
+    if (app_twitch_get_feed_count() != TWITCH_MAX_FEED_MSGS) {
+        fprintf(stderr, "FAIL: app_twitch feed count expected %d got %d\n",
+                TWITCH_MAX_FEED_MSGS, app_twitch_get_feed_count());
+        return 1;
+    }
+
+    /* Config. Twitch abre sem crash */
+    shell_ui_push_subscreen(SHELL_SUBSCREEN_APP_SETTINGS);
+    run_frames(2);
+    shell_ui_pop_subscreen();
+    run_frames(2);
+
+    /* Sai do app e valida liberacao completa de Wi-Fi */
+    shell_ui_handle_home_button();
+    run_frames(4);
+    if (app_twitch_is_running() || wifi_service_get_refcount() != 0) {
+        fprintf(stderr, "FAIL: exiting app_twitch did not release resources (run=%d wifi_ref=%d)\n",
+                (int)app_twitch_is_running(), wifi_service_get_refcount());
+        return 1;
+    }
+    twitch_storage_reset_for_test();
+    return 0;
 }
 
 static int run_rotation_screen_e2e_test(void)
@@ -836,7 +896,7 @@ static int run_hid_e2e_test(void)
         return 1;
     }
 
-    /* Settings focus order: 0=<Voltar, 1=Configurar Wi-Fi, 2=Sincronizar Bluetooth, 3=Rotacao, 4=Auto-reconectar HID switch */
+    /* Settings focus order: 0=<Voltar, 1=Config. Wi-Fi, 2=Config. Bluetooth, 3=Rotacao, 4=Config. Avancadas */
     send_hid_key(HID_ACTION_DOWN);
     run_frames(1);
     if (shell_ui_get_focus_index() != 0) {
@@ -854,11 +914,58 @@ static int run_hid_e2e_test(void)
         return 1;
     }
     send_hid_key(HID_ACTION_DOWN);
-    send_hid_key(HID_ACTION_DOWN);
-    send_hid_key(HID_ACTION_DOWN);
     run_frames(1);
-    if (shell_ui_get_focus_index() != 4) {
-        fprintf(stderr, "FAIL: Settings Auto-reconectar HID expected index 4 got %d\n",
+    if (shell_ui_get_focus_index() != 2) {
+        fprintf(stderr, "FAIL: Settings Config. Bluetooth expected index 2 got %d\n",
+                shell_ui_get_focus_index());
+        (void)ble_service_set_auto_reconnect(orig_autorec);
+        return 1;
+    }
+    send_hid_key(HID_ACTION_ENTER);
+    run_frames(2);
+    if (shell_ui_get_top_subscreen() != SHELL_SUBSCREEN_BT_CONFIG) {
+        fprintf(stderr, "FAIL: ENTER on Config. Bluetooth did not open BT subscreen (top=%d)\n",
+                (int)shell_ui_get_top_subscreen());
+        (void)ble_service_set_auto_reconnect(orig_autorec);
+        return 1;
+    }
+
+    /* Config. Bluetooth: 0=<Voltar, 1=Buscar Bluetooth, 2=Sincr. Android, 3=Auto-recon. HID */
+    bool orig_ps = phone_sync_get_boot_enabled();
+    (void)phone_sync_set_boot_enabled(false);
+    send_hid_key(HID_ACTION_DOWN); /* 0 = < Voltar */
+    send_hid_key(HID_ACTION_DOWN); /* 1 = Buscar Bluetooth */
+    send_hid_key(HID_ACTION_DOWN); /* 2 = Sincr. Android */
+    run_frames(1);
+    if (shell_ui_get_focus_index() != 2) {
+        fprintf(stderr, "FAIL: BT config Sincr. Android expected index 2 got %d\n",
+                shell_ui_get_focus_index());
+        (void)phone_sync_set_boot_enabled(orig_ps);
+        (void)ble_service_set_auto_reconnect(orig_autorec);
+        return 1;
+    }
+    send_hid_key(HID_ACTION_ENTER);
+    run_frames(1);
+    if (!phone_sync_get_boot_enabled() || !phone_sync_is_active()) {
+        fprintf(stderr, "FAIL: ENTER on Sincr. Android switch did not enable phone_sync\n");
+        (void)phone_sync_set_boot_enabled(orig_ps);
+        (void)ble_service_set_auto_reconnect(orig_autorec);
+        return 1;
+    }
+    send_hid_key(HID_ACTION_ENTER);
+    run_frames(1);
+    if (phone_sync_get_boot_enabled() || phone_sync_is_active()) {
+        fprintf(stderr, "FAIL: second ENTER on Sincr. Android switch did not disable phone_sync\n");
+        (void)phone_sync_set_boot_enabled(orig_ps);
+        (void)ble_service_set_auto_reconnect(orig_autorec);
+        return 1;
+    }
+    (void)phone_sync_set_boot_enabled(orig_ps);
+
+    send_hid_key(HID_ACTION_DOWN); /* 3 = Auto-recon. HID */
+    run_frames(1);
+    if (shell_ui_get_focus_index() != 3) {
+        fprintf(stderr, "FAIL: BT config Auto-recon. HID expected index 3 got %d\n",
                 shell_ui_get_focus_index());
         (void)ble_service_set_auto_reconnect(orig_autorec);
         return 1;
@@ -866,53 +973,51 @@ static int run_hid_e2e_test(void)
     send_hid_key(HID_ACTION_ENTER);
     run_frames(1);
     if (!ble_service_get_auto_reconnect()) {
-        fprintf(stderr, "FAIL: ENTER on Auto-reconectar HID switch did not enable auto-reconnect\n");
+        fprintf(stderr, "FAIL: ENTER on Auto-recon. HID switch did not enable auto-reconnect\n");
         (void)ble_service_set_auto_reconnect(orig_autorec);
         return 1;
     }
     send_hid_key(HID_ACTION_ENTER);
     run_frames(1);
     if (ble_service_get_auto_reconnect()) {
-        fprintf(stderr, "FAIL: second ENTER on Auto-reconectar HID switch did not disable auto-reconnect\n");
+        fprintf(stderr, "FAIL: second ENTER on Auto-recon. HID switch did not disable auto-reconnect\n");
         (void)ble_service_set_auto_reconnect(orig_autorec);
         return 1;
     }
     (void)ble_service_set_auto_reconnect(orig_autorec);
 
-    /* Index 5: Sincronizar Android switch */
-    bool orig_ps = phone_sync_get_boot_enabled();
-    (void)phone_sync_set_boot_enabled(false);
-    send_hid_key(HID_ACTION_DOWN);
-    run_frames(1);
-    if (shell_ui_get_focus_index() != 5) {
-        fprintf(stderr, "FAIL: Settings Sincronizar Android expected index 5 got %d\n",
-                shell_ui_get_focus_index());
-        (void)phone_sync_set_boot_enabled(orig_ps);
+    /* BACK para Configuracoes -> index 4 (Config. Avancadas) */
+    send_hid_key(HID_ACTION_BACK);
+    run_frames(2);
+    if (shell_ui_get_top_subscreen() != SHELL_SUBSCREEN_SETTINGS) {
+        fprintf(stderr, "FAIL: BACK from BT config did not return to Settings (top=%d)\n",
+                (int)shell_ui_get_top_subscreen());
         return 1;
     }
-    send_hid_key(HID_ACTION_ENTER);
-    run_frames(1);
-    if (!phone_sync_get_boot_enabled() || !phone_sync_is_active()) {
-        fprintf(stderr, "FAIL: ENTER on Sincronizar Android switch did not enable phone_sync\n");
-        (void)phone_sync_set_boot_enabled(orig_ps);
-        return 1;
-    }
-    send_hid_key(HID_ACTION_ENTER);
-    run_frames(1);
-    if (phone_sync_get_boot_enabled() || phone_sync_is_active()) {
-        fprintf(stderr, "FAIL: second ENTER on Sincronizar Android switch did not disable phone_sync\n");
-        (void)phone_sync_set_boot_enabled(orig_ps);
-        return 1;
-    }
-    (void)phone_sync_set_boot_enabled(orig_ps);
-
-    /* Index 8: Formatar Cartao SD -> modal lv_msgbox navegavel via HID (Cancelar/Formatar/BACK) */
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < 5; i++) {
         send_hid_key(HID_ACTION_DOWN);
     }
     run_frames(1);
-    if (shell_ui_get_focus_index() != 8) {
-        fprintf(stderr, "FAIL: Settings Formatar SD expected index 8 got %d\n",
+    if (shell_ui_get_focus_index() != 4) {
+        fprintf(stderr, "FAIL: Settings Config. Avancadas expected index 4 got %d\n",
+                shell_ui_get_focus_index());
+        return 1;
+    }
+    send_hid_key(HID_ACTION_ENTER);
+    run_frames(2);
+    if (shell_ui_get_top_subscreen() != SHELL_SUBSCREEN_ADVANCED) {
+        fprintf(stderr, "FAIL: ENTER on Config. Avancadas did not open Advanced subscreen (top=%d)\n",
+                (int)shell_ui_get_top_subscreen());
+        return 1;
+    }
+
+    /* Config. Avancadas: 0=<Voltar, 1=OTA, 2=Logs Wi-Fi, 3=Formatar SD */
+    for (int i = 0; i < 4; i++) {
+        send_hid_key(HID_ACTION_DOWN);
+    }
+    run_frames(1);
+    if (shell_ui_get_focus_index() != 3) {
+        fprintf(stderr, "FAIL: Advanced Formatar SD expected index 3 got %d\n",
                 shell_ui_get_focus_index());
         return 1;
     }
@@ -939,7 +1044,7 @@ static int run_hid_e2e_test(void)
     }
     send_hid_key(HID_ACTION_BACK);
     run_frames(2);
-    if (shell_ui_get_top_subscreen() != SHELL_SUBSCREEN_SETTINGS ||
+    if (shell_ui_get_top_subscreen() != SHELL_SUBSCREEN_ADVANCED ||
         shell_ui_get_focus_count() <= 2) {
         fprintf(stderr, "FAIL: BACK did not close Formatar SD modal cleanly (top=%d cnt=%d)\n",
                 (int)shell_ui_get_top_subscreen(), shell_ui_get_focus_count());
@@ -959,13 +1064,15 @@ static int run_hid_e2e_test(void)
     run_frames(1);
     send_hid_key(HID_ACTION_ENTER);
     run_frames(2);
-    if (shell_ui_get_top_subscreen() != SHELL_SUBSCREEN_SETTINGS ||
+    if (shell_ui_get_top_subscreen() != SHELL_SUBSCREEN_ADVANCED ||
         shell_ui_get_focus_count() <= 2) {
         fprintf(stderr, "FAIL: Confirming Formatar SD modal failed to close cleanly (top=%d cnt=%d)\n",
                 (int)shell_ui_get_top_subscreen(), shell_ui_get_focus_count());
         return 1;
     }
 
+    send_hid_key(HID_ACTION_BACK);
+    run_frames(2);
     send_hid_key(HID_ACTION_BACK);
     run_frames(2);
     if (shell_ui_get_top_subscreen() != SHELL_SUBSCREEN_NONE) {
@@ -1035,12 +1142,13 @@ static int run_hid_e2e_test(void)
         pc_mocks_set_brightness(orig_b);
         return 1;
     }
-    /* LEFT fora de edicao move de volta para o Launcher col 0 sem alterar brilho */
+    /* LEFT fora de edicao move 1 pagina para a esquerda no Launcher sem alterar brilho */
+    int expected_left_col = shell_ui_get_total_cols() - 2;
     send_hid_key(HID_ACTION_LEFT);
     run_frames(2);
-    if (shell_ui_get_current_col() != 0 || pc_mocks_get_brightness() != 50) {
-        fprintf(stderr, "FAIL: LEFT outside slider edit expected col=0 bright=50 got col=%d bright=%u\n",
-                shell_ui_get_current_col(), (unsigned)pc_mocks_get_brightness());
+    if (shell_ui_get_current_col() != expected_left_col || pc_mocks_get_brightness() != 50) {
+        fprintf(stderr, "FAIL: LEFT outside slider edit expected col=%d bright=50 got col=%d bright=%u\n",
+                expected_left_col, shell_ui_get_current_col(), (unsigned)pc_mocks_get_brightness());
         pc_mocks_set_brightness(orig_b);
         return 1;
     }
@@ -1110,11 +1218,14 @@ static int run_pointer_swipe_over_buttons_test(void)
     }
 
     /* 2. Horizontal drag on brightness slider in System Info must NOT swipe away */
+    int sys_col = shell_ui_get_total_cols() - 1;
+    shell_ui_goto_col(sys_col);
+    run_frames(2);
     uint8_t b_before = pc_mocks_get_brightness();
     sim_ptr_drag(indev, 120, 159, 230, 159, 5);
-    if (shell_ui_get_current_col() != 1) {
-        fprintf(stderr, "FAIL: dragging brightness slider triggered swipe (col=%d)\n",
-                shell_ui_get_current_col());
+    if (shell_ui_get_current_col() != sys_col) {
+        fprintf(stderr, "FAIL: dragging brightness slider triggered swipe (col=%d expected=%d)\n",
+                shell_ui_get_current_col(), sys_col);
         lv_indev_delete(indev);
         return 1;
     }
@@ -1125,14 +1236,16 @@ static int run_pointer_swipe_over_buttons_test(void)
     }
     pc_mocks_set_brightness(orig_brightness);
 
-    /* 3. Swipe right back to Launcher, then normal tap on card "Exemplo" must open app */
+    /* 3. Swipe right returns 1 col, then go to col 0 and tap card "Exemplo" */
     sim_ptr_drag(indev, 80, 89, 200, 89, 5);
-    if (shell_ui_get_current_col() != 0) {
-        fprintf(stderr, "FAIL: swipe right back to Launcher failed (col=%d)\n",
-                shell_ui_get_current_col());
+    if (shell_ui_get_current_col() != sys_col - 1) {
+        fprintf(stderr, "FAIL: swipe right from System Info failed (col=%d expected=%d)\n",
+                shell_ui_get_current_col(), sys_col - 1);
         lv_indev_delete(indev);
         return 1;
     }
+    shell_ui_goto_col(0);
+    run_frames(2);
     sim_ptr_step(indev, true, 262, 90, 2);
     sim_ptr_step(indev, true, 265, 91, 1); /* 3 px jitter: still a click */
     sim_ptr_step(indev, false, 265, 91, 3);
@@ -2077,6 +2190,10 @@ static int run_smoke_test(lv_display_t *disp, int initial_zoom)
         return 1;
     }
 
+    if (run_twitch_e2e_test() != 0) {
+        return 1;
+    }
+
     /* Valida protocolo da ponte serial SuperMini (@BRIDGE -> phone_sync -> GPS/UI) */
     uint32_t bnow = lv_tick_get();
     if (pc_ble_bridge_feed_line("I (123) supermini_bench: ignore normal log", bnow)) {
@@ -2211,6 +2328,7 @@ int main(int argc, char **argv)
     (void)app_manager_register(app_obd2_get_desc());
     (void)app_manager_register(app_trackpad_get_desc());
     (void)app_manager_register(app_example_get_desc());
+    (void)app_manager_register(app_twitch_get_desc());
     shell_ui_refresh_launcher();
     pc_mocks_init(disp);
 

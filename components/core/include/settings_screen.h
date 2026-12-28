@@ -1,7 +1,6 @@
 #ifndef SETTINGS_SCREEN_H
 #define SETTINGS_SCREEN_H
 
-#include <stdint.h>
 #include "lvgl.h"
 
 #ifdef __cplusplus
@@ -10,10 +9,9 @@ extern "C" {
 
 typedef struct {
     void (*on_open_wifi_config)(void);
-    void (*on_open_ble_scan)(void);
+    void (*on_open_bt_config)(void);
     void (*on_open_rotation)(void);
-    void (*on_open_ota)(void);
-    void (*on_open_wifi_logs)(void);
+    void (*on_open_advanced)(void);
 } settings_screen_callbacks_t;
 
 void settings_screen_init(lv_obj_t *parent, const settings_screen_callbacks_t *cbs);
