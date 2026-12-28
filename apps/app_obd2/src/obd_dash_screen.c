@@ -1,4 +1,5 @@
 #include "obd_screens.h"
+#include "ui_fonts.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -193,7 +194,7 @@ void obd_dash_screen_create(lv_obj_t *parent, obd_nav_cb_t on_goto_page, obd_act
     s_lbl_speed = lv_label_create(s_speed_pill);
     lv_label_set_text(s_lbl_speed, "-- km/h");
     s_speed_cache[0] = '\0';
-    lv_obj_set_style_text_font(s_lbl_speed, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_font(s_lbl_speed, &ui_font_12, 0);
     lv_obj_set_style_text_color(s_lbl_speed, lv_color_make(240, 240, 240), 0);
     lv_obj_center(s_lbl_speed);
 
@@ -265,7 +266,7 @@ void obd_dash_screen_create(lv_obj_t *parent, obd_nav_cb_t on_goto_page, obd_act
         /* Label vertical rotacionado */
         c->lbl_name = lv_label_create(c->hit_btn);
         lv_label_set_text(c->lbl_name, narrow ? k_names_narrow[i] : k_names[i]);
-        lv_obj_set_style_text_font(c->lbl_name, &lv_font_montserrat_10, 0);
+        lv_obj_set_style_text_font(c->lbl_name, &ui_font_10, 0);
         lv_obj_set_style_text_color(c->lbl_name, lv_color_make(89, 89, 89), 0);
         lv_obj_set_pos(c->lbl_name, narrow ? 18 : 16, narrow ? 110 : 118);
         lv_obj_set_style_transform_pivot_x(c->lbl_name, 0, 0);
@@ -277,7 +278,7 @@ void obd_dash_screen_create(lv_obj_t *parent, obd_nav_cb_t on_goto_page, obd_act
         lv_label_set_text(c->lbl_warn, "");
         lv_obj_set_width(c->lbl_warn, cell_w - 2);
         lv_obj_set_style_text_align(c->lbl_warn, LV_TEXT_ALIGN_CENTER, 0);
-        lv_obj_set_style_text_font(c->lbl_warn, &lv_font_montserrat_10, 0);
+        lv_obj_set_style_text_font(c->lbl_warn, &ui_font_10, 0);
         lv_obj_set_style_text_color(c->lbl_warn, lv_color_make(255, 50, 50), 0);
         lv_obj_align(c->lbl_warn, LV_ALIGN_TOP_MID, 0, 0);
 
@@ -286,7 +287,7 @@ void obd_dash_screen_create(lv_obj_t *parent, obd_nav_cb_t on_goto_page, obd_act
         lv_label_set_text(c->lbl_val, "--");
         lv_obj_set_width(c->lbl_val, cell_w - 2);
         lv_obj_set_style_text_align(c->lbl_val, LV_TEXT_ALIGN_CENTER, 0);
-        lv_obj_set_style_text_font(c->lbl_val, &lv_font_montserrat_12, 0);
+        lv_obj_set_style_text_font(c->lbl_val, &ui_font_12, 0);
         lv_obj_set_style_text_color(c->lbl_val, lv_color_make(220, 220, 220), 0);
         lv_obj_align(c->lbl_val, LV_ALIGN_BOTTOM_MID, 0, -2);
     }

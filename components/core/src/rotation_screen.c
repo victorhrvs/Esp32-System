@@ -1,8 +1,11 @@
 #include "rotation_screen.h"
+#include "ui_fonts.h"
 #include "ui_flex_list.h"
+#include "ui_fonts.h"
 
 #include <stdio.h>
 #include "esp_log.h"
+#include "ui_fonts.h"
 
 static const char *TAG = "rotation_screen";
 
@@ -19,7 +22,7 @@ static void update_rotation_label(void)
     }
     uint16_t rot = (s_cbs.get_rotation != NULL) ? s_cbs.get_rotation() : 90U;
     char buf[16];
-    snprintf(buf, sizeof(buf), "%u°", (unsigned)rot);
+    snprintf(buf, sizeof(buf), "%uÂ°", (unsigned)rot);
     lv_label_set_text(s_rot_val_lbl, buf);
 }
 
@@ -106,8 +109,8 @@ void rotation_screen_init(lv_obj_t *parent, const rotation_screen_callbacks_t *c
         lv_obj_set_scrollable(row_auto, false);
 
         lv_obj_t *lbl = lv_label_create(row_auto);
-        lv_label_set_text(lbl, narrow ? "Auto-rotacao" : "Rotacao automatica");
-        lv_obj_set_style_text_font(lbl, narrow ? &lv_font_montserrat_10 : &lv_font_montserrat_12, 0);
+        lv_label_set_text(lbl, narrow ? "Auto-rotação" : "Rotação automática");
+        lv_obj_set_style_text_font(lbl, narrow ? &ui_font_10 : &ui_font_12, 0);
         lv_obj_set_style_text_color(lbl, lv_color_make(235, 238, 245), 0);
 
         s_auto_sw = lv_switch_create(row_auto);
@@ -119,22 +122,22 @@ void rotation_screen_init(lv_obj_t *parent, const rotation_screen_callbacks_t *c
     lv_obj_t *btn_rot = ui_flex_list_add_button(list, LV_SYMBOL_REFRESH, "Rotacionar Tela");
     if (narrow) {
         lv_obj_set_style_pad_hor(btn_rot, 6, 0);
-        lv_obj_set_style_text_font(btn_rot, &lv_font_montserrat_10, 0);
+        lv_obj_set_style_text_font(btn_rot, &ui_font_10, 0);
     }
     lv_obj_set_flex_align(btn_rot, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     s_rot_val_lbl = lv_label_create(btn_rot);
-    lv_obj_set_style_text_font(s_rot_val_lbl, narrow ? &lv_font_montserrat_10 : &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_font(s_rot_val_lbl, narrow ? &ui_font_10 : &ui_font_12, 0);
     lv_obj_set_style_text_color(s_rot_val_lbl, lv_color_make(0, 180, 255), 0);
     update_rotation_label();
     lv_obj_add_event_cb(btn_rot, rot_btn_cb, LV_EVENT_CLICKED, NULL);
 
     if (!has_sensor) {
         lv_obj_t *note = lv_label_create(parent);
-        lv_label_set_text(note, "Sensor de rotacao nao detectado");
+        lv_label_set_text(note, "Sensor de rotação não detectado");
         lv_obj_set_width(note, dw - 16);
         lv_obj_set_style_text_align(note, LV_TEXT_ALIGN_CENTER, 0);
         lv_label_set_long_mode(note, LV_LABEL_LONG_MODE_WRAP);
-        lv_obj_set_style_text_font(note, narrow ? &lv_font_montserrat_10 : &lv_font_montserrat_12, 0);
+        lv_obj_set_style_text_font(note, narrow ? &ui_font_10 : &ui_font_12, 0);
         lv_obj_set_style_text_color(note, lv_color_make(145, 152, 175), 0);
         lv_obj_align(note, LV_ALIGN_BOTTOM_MID, 0, -8);
     }

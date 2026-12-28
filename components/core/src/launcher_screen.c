@@ -1,9 +1,15 @@
 #include "launcher_screen.h"
+#include "ui_fonts.h"
 #include "app_manager.h"
+#include "ui_fonts.h"
 #include "system_hal.h"
+#include "ui_fonts.h"
 #include "phone_sync.h"
+#include "ui_fonts.h"
 #include "ble_service.h"
+#include "ui_fonts.h"
 #include "wifi_service.h"
+#include "ui_fonts.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -224,19 +230,19 @@ static void create_status_icons(lv_obj_t *parent, launcher_page_refs_t *refs, in
 
     lv_obj_t *gps = lv_label_create(grp);
     lv_label_set_text(gps, LV_SYMBOL_GPS);
-    lv_obj_set_style_text_font(gps, &lv_font_montserrat_10, 0);
+    lv_obj_set_style_text_font(gps, &ui_font_10, 0);
     lv_obj_set_style_text_color(gps, lv_color_make(255, 255, 255), 0);
     lv_obj_set_style_text_opa(gps, LV_OPA_30, 0);
 
     lv_obj_t *bt = lv_label_create(grp);
     lv_label_set_text(bt, LV_SYMBOL_BLUETOOTH);
-    lv_obj_set_style_text_font(bt, &lv_font_montserrat_10, 0);
+    lv_obj_set_style_text_font(bt, &ui_font_10, 0);
     lv_obj_set_style_text_color(bt, lv_color_make(255, 255, 255), 0);
     lv_obj_set_style_text_opa(bt, LV_OPA_30, 0);
 
     lv_obj_t *wifi = lv_label_create(grp);
     lv_label_set_text(wifi, LV_SYMBOL_WIFI);
-    lv_obj_set_style_text_font(wifi, &lv_font_montserrat_10, 0);
+    lv_obj_set_style_text_font(wifi, &ui_font_10, 0);
     lv_obj_set_style_text_color(wifi, lv_color_make(255, 255, 255), 0);
     lv_obj_set_style_text_opa(wifi, LV_OPA_30, 0);
 
@@ -274,7 +280,7 @@ static void create_status_icons(lv_obj_t *parent, launcher_page_refs_t *refs, in
 
     lv_obj_t *bat_lbl = lv_label_create(bat_pill);
     lv_label_set_text(bat_lbl, "--%");
-    lv_obj_set_style_text_font(bat_lbl, &lv_font_montserrat_10, 0);
+    lv_obj_set_style_text_font(bat_lbl, &ui_font_10, 0);
     lv_obj_set_style_text_color(bat_lbl, lv_color_make(220, 226, 240), 0);
 
     if (refs != NULL) {
@@ -341,7 +347,7 @@ static void create_featured_card(lv_obj_t *parent, const app_desc_t *app, int32_
     lv_label_set_text(name_lbl, app->name);
     lv_obj_set_width(name_lbl, LV_PCT(100));
     lv_label_set_long_mode(name_lbl, LV_LABEL_LONG_MODE_DOTS);
-    lv_obj_set_style_text_font(name_lbl, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_font(name_lbl, &ui_font_12, 0);
     lv_obj_set_style_text_color(name_lbl, lv_color_make(248, 250, 255), 0);
 
     if (app->subtitle != NULL && app->subtitle[0] != '\0') {
@@ -349,13 +355,13 @@ static void create_featured_card(lv_obj_t *parent, const app_desc_t *app, int32_
         lv_label_set_text(sub_lbl, app->subtitle);
         lv_obj_set_width(sub_lbl, LV_PCT(100));
         lv_label_set_long_mode(sub_lbl, LV_LABEL_LONG_MODE_DOTS);
-        lv_obj_set_style_text_font(sub_lbl, &lv_font_montserrat_10, 0);
+        lv_obj_set_style_text_font(sub_lbl, &ui_font_10, 0);
         lv_obj_set_style_text_color(sub_lbl, lv_color_make(145, 155, 175), 0);
     }
 
     lv_obj_t *chev = lv_label_create(card);
     lv_label_set_text(chev, LV_SYMBOL_RIGHT);
-    lv_obj_set_style_text_font(chev, &lv_font_montserrat_10, 0);
+    lv_obj_set_style_text_font(chev, &ui_font_10, 0);
     lv_obj_set_style_text_color(chev, lv_color_make(115, 125, 145), 0);
 }
 
@@ -395,7 +401,7 @@ static void create_vertical_card(lv_obj_t *parent,
     lv_obj_set_width(name_lbl, w - 10);
     lv_obj_set_style_text_align(name_lbl, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_long_mode(name_lbl, LV_LABEL_LONG_MODE_DOTS);
-    lv_obj_set_style_text_font(name_lbl, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_font(name_lbl, &ui_font_12, 0);
     lv_obj_set_style_text_color(name_lbl, lv_color_make(248, 250, 255), 0);
 
     if (app->subtitle != NULL && app->subtitle[0] != '\0') {
@@ -404,7 +410,7 @@ static void create_vertical_card(lv_obj_t *parent,
         lv_obj_set_width(sub_lbl, w - 10);
         lv_obj_set_style_text_align(sub_lbl, LV_TEXT_ALIGN_CENTER, 0);
         lv_label_set_long_mode(sub_lbl, LV_LABEL_LONG_MODE_DOTS);
-        lv_obj_set_style_text_font(sub_lbl, &lv_font_montserrat_10, 0);
+        lv_obj_set_style_text_font(sub_lbl, &ui_font_10, 0);
         lv_obj_set_style_text_color(sub_lbl, lv_color_make(145, 155, 175), 0);
     }
 }
@@ -476,7 +482,7 @@ void launcher_screen_create_page(lv_obj_t *parent,
 
         lv_obj_t *date_lbl = lv_label_create(status);
         lv_label_set_text(date_lbl, "-- --");
-        lv_obj_set_style_text_font(date_lbl, &lv_font_montserrat_10, 0);
+        lv_obj_set_style_text_font(date_lbl, &ui_font_10, 0);
         lv_obj_set_style_text_color(date_lbl, lv_color_make(145, 155, 175), 0);
         lv_obj_align(date_lbl, LV_ALIGN_LEFT_MID, 0, 0);
         if (refs != NULL) refs->date = date_lbl;
@@ -500,7 +506,7 @@ void launcher_screen_create_page(lv_obj_t *parent,
         lv_obj_align(clock_lbl, LV_ALIGN_LEFT_MID, 0, 0);
         if (refs != NULL) refs->clock = clock_lbl;
 
-        lv_obj_t *cfg_btn = create_settings_pill(hero, 38, 26, &lv_font_montserrat_14, 8);
+        lv_obj_t *cfg_btn = create_settings_pill(hero, 38, 26, &ui_font_14, 8);
         lv_obj_align(cfg_btn, LV_ALIGN_RIGHT_MID, 0, 0);
     } else {
         /* Horizontal (320x28): relogio + data a esquerda; status + engrenagem a direita */
@@ -530,13 +536,13 @@ void launcher_screen_create_page(lv_obj_t *parent,
 
         lv_obj_t *clock_lbl = lv_label_create(left);
         lv_label_set_text(clock_lbl, "--:--");
-        lv_obj_set_style_text_font(clock_lbl, &lv_font_montserrat_14, 0);
+        lv_obj_set_style_text_font(clock_lbl, &ui_font_14, 0);
         lv_obj_set_style_text_color(clock_lbl, lv_color_make(255, 255, 255), 0);
         if (refs != NULL) refs->clock = clock_lbl;
 
         lv_obj_t *date_lbl = lv_label_create(left);
         lv_label_set_text(date_lbl, "-- --");
-        lv_obj_set_style_text_font(date_lbl, &lv_font_montserrat_10, 0);
+        lv_obj_set_style_text_font(date_lbl, &ui_font_10, 0);
         lv_obj_set_style_text_color(date_lbl, lv_color_make(140, 150, 170), 0);
         if (refs != NULL) refs->date = date_lbl;
 
@@ -552,7 +558,7 @@ void launcher_screen_create_page(lv_obj_t *parent,
         lv_obj_align(right, LV_ALIGN_RIGHT_MID, 0, 0);
 
         create_status_icons(right, refs, 6);
-        (void)create_settings_pill(right, 26, 20, &lv_font_montserrat_10, 6);
+        (void)create_settings_pill(right, 26, 20, &ui_font_10, 6);
     }
 
     /* Area de cards (Bento 1+2 / 2x2 vertical ou 3x1 horizontal) */
@@ -591,7 +597,7 @@ void launcher_screen_create_page(lv_obj_t *parent,
         lv_obj_set_width(empty, dw - 24);
         lv_obj_set_style_text_align(empty, LV_TEXT_ALIGN_CENTER, 0);
         lv_label_set_long_mode(empty, LV_LABEL_LONG_MODE_WRAP);
-        lv_obj_set_style_text_font(empty, &lv_font_montserrat_12, 0);
+        lv_obj_set_style_text_font(empty, &ui_font_12, 0);
         lv_obj_set_style_text_color(empty, lv_color_make(140, 145, 165), 0);
     } else if (narrow) {
         for (int slot = 0; slot < page_apps; slot++) {

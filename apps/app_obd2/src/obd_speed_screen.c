@@ -1,4 +1,5 @@
 #include "obd_screens.h"
+#include "ui_fonts.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -63,7 +64,7 @@ void obd_speed_screen_create(lv_obj_t *parent, obd_nav_cb_t on_goto_page)
     if (s_narrow) {
         lv_obj_t *unit = lv_label_create(s_speed_btn);
         lv_label_set_text(unit, "km/h");
-        lv_obj_set_style_text_font(unit, &lv_font_montserrat_14, 0);
+        lv_obj_set_style_text_font(unit, &ui_font_14, 0);
         lv_obj_set_style_text_color(unit, lv_color_make(130, 140, 160), 0);
         lv_obj_align(unit, LV_ALIGN_BOTTOM_MID, 0, -14);
     }
@@ -103,7 +104,7 @@ void obd_speed_screen_create(lv_obj_t *parent, obd_nav_cb_t on_goto_page)
         lv_obj_set_width(val, s_narrow ? 42 : 76);
         lv_obj_set_style_text_align(val, LV_TEXT_ALIGN_CENTER, 0);
         lv_obj_set_style_text_color(val, lv_color_make(220, 220, 220), 0);
-        lv_obj_set_style_text_font(val, s_narrow ? &lv_font_montserrat_10 : &lv_font_montserrat_12, 0);
+        lv_obj_set_style_text_font(val, s_narrow ? &ui_font_10 : &ui_font_12, 0);
         lv_obj_align_to(val, ring, LV_ALIGN_OUT_BOTTOM_MID, 0, 4);
         s_vals[i] = val;
 
@@ -113,7 +114,7 @@ void obd_speed_screen_create(lv_obj_t *parent, obd_nav_cb_t on_goto_page)
             lv_obj_set_width(sub, 42);
             lv_obj_set_style_text_align(sub, LV_TEXT_ALIGN_CENTER, 0);
             lv_obj_set_style_text_color(sub, lv_color_make(105, 110, 125), 0);
-            lv_obj_set_style_text_font(sub, &lv_font_montserrat_10, 0);
+            lv_obj_set_style_text_font(sub, &ui_font_10, 0);
             lv_obj_align_to(sub, val, LV_ALIGN_OUT_BOTTOM_MID, 0, 1);
         }
     }

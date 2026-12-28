@@ -1,4 +1,5 @@
 #include "ui_keyboard.h"
+#include "ui_fonts.h"
 
 #include <string.h>
 
@@ -66,6 +67,7 @@ size_t ui_keyboard_sanitize_text(ui_keyboard_mode_t mode,
 
 #ifndef HOST_TESTING
 #include "lvgl.h"
+#include "ui_fonts.h"
 
 typedef enum {
     KBD_PAGE_LOWER = 0,
@@ -378,7 +380,7 @@ bool ui_keyboard_open(const ui_keyboard_opts_t *opts, ui_keyboard_cb_t cb, void 
     lv_obj_add_event_cb(s_btn_cancel, cancel_btn_cb, LV_EVENT_CLICKED, NULL);
     lv_obj_t *xlbl = lv_label_create(s_btn_cancel);
     lv_label_set_text(xlbl, LV_SYMBOL_CLOSE);
-    lv_obj_set_style_text_font(xlbl, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_font(xlbl, &ui_font_12, 0);
     lv_obj_center(xlbl);
 
     s_ta = lv_textarea_create(bar);
@@ -393,7 +395,7 @@ bool ui_keyboard_open(const ui_keyboard_opts_t *opts, ui_keyboard_cb_t cb, void 
     lv_obj_set_style_radius(s_ta, 6, 0);
     lv_obj_set_style_pad_hor(s_ta, 6, 0);
     lv_obj_set_style_pad_ver(s_ta, 4, 0);
-    lv_obj_set_style_text_font(s_ta, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_font(s_ta, &ui_font_12, 0);
     lv_obj_set_style_text_color(s_ta, lv_color_make(245, 248, 255), 0);
 
     const char *ph = (opts->placeholder != NULL && opts->placeholder[0] != '\0')
@@ -420,7 +422,7 @@ bool ui_keyboard_open(const ui_keyboard_opts_t *opts, ui_keyboard_cb_t cb, void 
         lv_obj_add_event_cb(s_btn_eye, eye_btn_cb, LV_EVENT_CLICKED, NULL);
         s_eye_lbl = lv_label_create(s_btn_eye);
         lv_label_set_text(s_eye_lbl, LV_SYMBOL_EYE_CLOSE);
-        lv_obj_set_style_text_font(s_eye_lbl, &lv_font_montserrat_12, 0);
+        lv_obj_set_style_text_font(s_eye_lbl, &ui_font_12, 0);
         lv_obj_center(s_eye_lbl);
     } else {
         s_btn_eye = NULL;
@@ -441,8 +443,8 @@ bool ui_keyboard_open(const ui_keyboard_opts_t *opts, ui_keyboard_cb_t cb, void 
     lv_obj_set_style_text_color(s_btnm, lv_color_make(240, 244, 252), LV_PART_ITEMS);
     lv_obj_set_style_text_font(s_btnm,
                                (s_mode == UI_KBD_MODE_NUMBER || s_mode == UI_KBD_MODE_HEX_MAC)
-                                   ? &lv_font_montserrat_16
-                                   : &lv_font_montserrat_12,
+                                   ? &ui_font_16
+                                   : &ui_font_12,
                                LV_PART_ITEMS);
     lv_obj_set_style_radius(s_btnm, 5, LV_PART_ITEMS);
     lv_obj_set_style_border_width(s_btnm, 1, LV_PART_ITEMS);

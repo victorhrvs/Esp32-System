@@ -1,4 +1,5 @@
 #include "trackpad_screens.h"
+#include "ui_fonts.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -433,7 +434,7 @@ static lv_obj_t *make_bar_btn(lv_obj_t *parent, lv_style_t *style, int32_t w, in
 
     lv_obj_t *lbl = lv_label_create(btn);
     lv_label_set_text(lbl, txt);
-    lv_obj_set_style_text_font(lbl, &lv_font_montserrat_10, 0);
+    lv_obj_set_style_text_font(lbl, &ui_font_10, 0);
     lv_obj_set_style_text_color(lbl, lv_color_make(240, 240, 240), 0);
     lv_obj_center(lbl);
     return btn;
@@ -607,7 +608,7 @@ void trackpad_screen_create(app_trackpad_ctx_t *ctx, lv_obj_t *parent)
 #ifdef PC_SIMULATOR
     ctx->hud_lbl = lv_label_create(ctx->pad_card);
     lv_label_set_text(ctx->hud_lbl, "dx:0 dy:0 wh:0 bt:0");
-    lv_obj_set_style_text_font(ctx->hud_lbl, &lv_font_montserrat_10, 0);
+    lv_obj_set_style_text_font(ctx->hud_lbl, &ui_font_10, 0);
     lv_obj_set_style_text_color(ctx->hud_lbl, lv_color_make(100, 112, 138), 0);
     lv_obj_align(ctx->hud_lbl, LV_ALIGN_BOTTOM_LEFT, 6, -4);
 #endif
@@ -652,7 +653,7 @@ void trackpad_screen_create(app_trackpad_ctx_t *ctx, lv_obj_t *parent)
     lv_obj_set_style_radius(ctx->ble_dot, LV_RADIUS_CIRCLE, 0);
 
     ctx->ble_lbl = lv_label_create(ctx->top_bar);
-    lv_obj_set_style_text_font(ctx->ble_lbl, &lv_font_montserrat_10, 0);
+    lv_obj_set_style_text_font(ctx->ble_lbl, &ui_font_10, 0);
     lv_obj_set_style_text_color(ctx->ble_lbl, lv_color_make(240, 240, 240), 0);
     lv_label_set_text(ctx->ble_lbl, LV_SYMBOL_BLUETOOTH);
 

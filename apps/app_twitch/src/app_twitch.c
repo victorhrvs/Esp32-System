@@ -24,6 +24,7 @@ static bool twitch_on_start(const app_runtime_api_t *api)
 
     s_ctx->api = api;
     (void)twitch_storage_load(&s_ctx->channels);
+    s_ctx->font_size = twitch_storage_load_font_size();
     s_ctx->wifi_acquired = wifi_service_acquire();
     if (!s_ctx->wifi_acquired) {
         ESP_LOGW(TAG, "wifi_service_acquire failed; running offline");
@@ -139,6 +140,14 @@ int app_twitch_get_feed_count(void)
         return 0;
     }
     return (int)s_ctx->feed_count;
+}
+
+twitch_font_size_t app_twitch_get_font_size(void)
+{
+    if (s_ctx == NULL) {
+        return TWITCH_FONT_MEDIUM;
+    }
+    return s_ctx->font_size;
 }
 
 bool app_twitch_inject_mock_irc_line(const char *line)

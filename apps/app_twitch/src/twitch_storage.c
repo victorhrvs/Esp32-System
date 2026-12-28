@@ -10,6 +10,14 @@ static const char *TAG = "twitch_storage";
 
 #define TWITCH_NVS_NS       "app_twitch"
 #define TWITCH_NVS_KEY_LIST "channels"
+#define TWITCH_NVS_KEY_FONT "font_sz"
+
+twitch_font_size_t twitch_storage_sanitize_font_size(int val)
+{
+    if (val == (int)TWITCH_FONT_SMALL) return TWITCH_FONT_SMALL;
+    if (val == (int)TWITCH_FONT_LARGE) return TWITCH_FONT_LARGE;
+    return TWITCH_FONT_MEDIUM;
+}
 
 void twitch_storage_reset_defaults(twitch_channel_list_t *list)
 {
@@ -117,10 +125,48 @@ bool twitch_storage_save(const twitch_channel_list_t *list)
 
 void twitch_storage_reset_for_test(void) {}
 
+twitch_font_size_t twitch_storage_load_font_size(void)
+{
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(TWITCH_NVS_NS, NVS_READONLY, &handle);
+    if (err != ESP_OK) {
+        return TWITCH_FONT_MEDIUM;
+    }
+    uint8_t val = (uint8_t)TWITCH_FONT_MEDIUM;
+    err = nvs_get_u8(handle, TWITCH_NVS_KEY_FONT, &val);
+    nvs_close(handle);
+    if (err != ESP_OK) {
+        return TWITCH_FONT_MEDIUM;
+    }
+    return twitch_storage_sanitize_font_size((int)val);
+}
+
+bool twitch_storage_save_font_size(twitch_font_size_t sz)
+{
+    uint8_t val = (uint8_t)twitch_storage_sanitize_font_size((int)sz);
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(TWITCH_NVS_NS, NVS_READWRITE, &handle);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "nvs_open failed: %s", esp_err_to_name(err));
+        return false;
+    }
+    err = nvs_set_u8(handle, TWITCH_NVS_KEY_FONT, val);
+    if (err == ESP_OK) {
+        err = nvs_commit(handle);
+    }
+    nvs_close(handle);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Failed saving twitch font size: %s", esp_err_to_name(err));
+        return false;
+    }
+    return true;
+}
+
 #else
 
 static twitch_channel_list_t s_mock_list = {0};
 static bool s_mock_saved = false;
+static twitch_font_size_t s_mock_font_sz = TWITCH_FONT_MEDIUM;
 
 bool twitch_storage_load(twitch_channel_list_t *out_list)
 {
@@ -149,6 +195,18 @@ void twitch_storage_reset_for_test(void)
 {
     memset(&s_mock_list, 0, sizeof(s_mock_list));
     s_mock_saved = false;
+    s_mock_font_sz = TWITCH_FONT_MEDIUM;
+}
+
+twitch_font_size_t twitch_storage_load_font_size(void)
+{
+    return s_mock_font_sz;
+}
+
+bool twitch_storage_save_font_size(twitch_font_size_t sz)
+{
+    s_mock_font_sz = twitch_storage_sanitize_font_size((int)sz);
+    return true;
 }
 
 #endif

@@ -43,6 +43,11 @@ typedef struct {
     uint8_t q_tail;
     uint8_t q_count;
 
+    /* Historico das ultimas mensagens exibidas (preservado ao rotacionar a tela) */
+    twitch_chat_msg_t history[TWITCH_MAX_FEED_MSGS];
+    uint8_t hist_head;
+    uint8_t hist_count;
+
     /* UI pagina 0: Lista de Canais */
     lv_obj_t *list_root;
     lv_obj_t *chan_list;
@@ -58,7 +63,9 @@ typedef struct {
     char rendered_channel[TWITCH_MAX_CHANNEL_LEN];
 
     /* Configuracoes do app */
+    twitch_font_size_t font_size;
     lv_obj_t *settings_list;
+    lv_obj_t *lbl_font_val;
     lv_timer_t *timer;
 } app_twitch_ctx_t;
 

@@ -1,5 +1,7 @@
 #include "trackpad_screens.h"
+#include "ui_fonts.h"
 #include "ui_flex_list.h"
+#include "ui_fonts.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -261,7 +263,7 @@ static lv_obj_t *create_switch_row(lv_obj_t *list, bool narrow,
 
     lv_obj_t *lbl = lv_label_create(row);
     lv_label_set_text(lbl, label_txt);
-    lv_obj_set_style_text_font(lbl, narrow ? &lv_font_montserrat_10 : &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_font(lbl, narrow ? &ui_font_10 : &ui_font_12, 0);
     lv_obj_set_style_text_color(lbl, lv_color_make(240, 240, 240), 0);
 
     lv_obj_t *sw = lv_switch_create(row);
@@ -296,11 +298,11 @@ static lv_obj_t *create_slider_row(lv_obj_t *list, bool narrow,
 
         lv_obj_t *lbl = lv_label_create(top);
         lv_label_set_text(lbl, label_txt);
-        lv_obj_set_style_text_font(lbl, &lv_font_montserrat_10, 0);
+        lv_obj_set_style_text_font(lbl, &ui_font_10, 0);
         lv_obj_set_style_text_color(lbl, lv_color_make(240, 240, 240), 0);
 
         lv_obj_t *val = lv_label_create(top);
-        lv_obj_set_style_text_font(val, &lv_font_montserrat_10, 0);
+        lv_obj_set_style_text_font(val, &ui_font_10, 0);
         lv_obj_set_style_text_color(val, lv_color_make(180, 190, 220), 0);
         *out_val_lbl = val;
 
@@ -317,7 +319,7 @@ static lv_obj_t *create_slider_row(lv_obj_t *list, bool narrow,
 
     lv_obj_t *lbl = lv_label_create(row);
     lv_label_set_text(lbl, label_txt);
-    lv_obj_set_style_text_font(lbl, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_font(lbl, &ui_font_12, 0);
     lv_obj_set_style_text_color(lbl, lv_color_make(240, 240, 240), 0);
     lv_obj_set_width(lbl, 94);
 
@@ -330,7 +332,7 @@ static lv_obj_t *create_slider_row(lv_obj_t *list, bool narrow,
     lv_obj_t *val = lv_label_create(row);
     lv_obj_set_width(val, 36);
     lv_obj_set_style_text_align(val, LV_TEXT_ALIGN_RIGHT, 0);
-    lv_obj_set_style_text_font(val, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_font(val, &ui_font_12, 0);
     lv_obj_set_style_text_color(val, lv_color_make(180, 190, 220), 0);
     *out_val_lbl = val;
     return sl;
@@ -367,11 +369,11 @@ void trackpad_settings_create(app_trackpad_ctx_t *ctx, lv_obj_t *parent)
     lv_obj_add_event_cb(btn_orient, on_orient_click, LV_EVENT_CLICKED, ctx);
     if (narrow) {
         lv_obj_set_style_pad_hor(btn_orient, 6, 0);
-        lv_obj_set_style_text_font(btn_orient, &lv_font_montserrat_10, 0);
+        lv_obj_set_style_text_font(btn_orient, &ui_font_10, 0);
     }
     lv_obj_set_flex_align(btn_orient, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_t *lbl_o = lv_label_create(btn_orient);
-    lv_obj_set_style_text_font(lbl_o, narrow ? &lv_font_montserrat_10 : &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_font(lbl_o, narrow ? &ui_font_10 : &ui_font_12, 0);
     lv_obj_set_style_text_color(lbl_o, lv_color_make(0, 180, 255), 0);
     ctx->lbl_orient_val = lbl_o;
     refresh_orient_label(ctx);
@@ -418,12 +420,12 @@ void trackpad_settings_create(app_trackpad_ctx_t *ctx, lv_obj_t *parent)
     lv_obj_add_event_cb(btn_pair, on_pair_new_click, LV_EVENT_CLICKED, ctx);
     if (narrow) {
         lv_obj_set_style_pad_hor(btn_pair, 6, 0);
-        lv_obj_set_style_text_font(btn_pair, &lv_font_montserrat_10, 0);
+        lv_obj_set_style_text_font(btn_pair, &ui_font_10, 0);
     }
     lv_obj_set_flex_align(btn_pair, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_t *lbl_ps = lv_label_create(btn_pair);
     lv_label_set_text(lbl_ps, "");
-    lv_obj_set_style_text_font(lbl_ps, &lv_font_montserrat_10, 0);
+    lv_obj_set_style_text_font(lbl_ps, &ui_font_10, 0);
     lv_obj_set_style_text_color(lbl_ps, lv_color_make(255, 200, 0), 0);
     ctx->lbl_pair_status = lbl_ps;
 
@@ -433,7 +435,7 @@ void trackpad_settings_create(app_trackpad_ctx_t *ctx, lv_obj_t *parent)
     lv_obj_add_event_cb(btn_forget, on_forget_click, LV_EVENT_CLICKED, ctx);
     if (narrow) {
         lv_obj_set_style_pad_hor(btn_forget, 6, 0);
-        lv_obj_set_style_text_font(btn_forget, &lv_font_montserrat_10, 0);
+        lv_obj_set_style_text_font(btn_forget, &ui_font_10, 0);
     }
     lv_obj_set_style_border_color(btn_forget, lv_color_make(140, 50, 50), 0);
 }

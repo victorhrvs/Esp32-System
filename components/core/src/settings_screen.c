@@ -1,5 +1,7 @@
 #include "settings_screen.h"
+#include "ui_fonts.h"
 #include "ui_flex_list.h"
+#include "ui_fonts.h"
 
 #ifndef HOST_TESTING
 
@@ -37,7 +39,7 @@ static void style_settings_btn(lv_obj_t *btn, bool narrow)
 {
     if (narrow) {
         lv_obj_set_style_pad_hor(btn, 6, 0);
-        lv_obj_set_style_text_font(btn, &lv_font_montserrat_10, 0);
+        lv_obj_set_style_text_font(btn, &ui_font_10, 0);
     }
 }
 
@@ -79,11 +81,11 @@ void settings_screen_init(lv_obj_t *parent, const settings_screen_callbacks_t *c
     style_settings_btn(btn_bt, narrow);
     lv_obj_add_event_cb(btn_bt, bt_cfg_btn_cb, LV_EVENT_CLICKED, NULL);
 
-    lv_obj_t *btn_rot = ui_flex_list_add_button(list, LV_SYMBOL_REFRESH, "Rotacao");
+    lv_obj_t *btn_rot = ui_flex_list_add_button(list, LV_SYMBOL_REFRESH, "Rotação");
     style_settings_btn(btn_rot, narrow);
     lv_obj_add_event_cb(btn_rot, rotation_btn_cb, LV_EVENT_CLICKED, NULL);
 
-    lv_obj_t *btn_adv = ui_flex_list_add_button(list, LV_SYMBOL_SETTINGS, "Config. Avancadas");
+    lv_obj_t *btn_adv = ui_flex_list_add_button(list, LV_SYMBOL_SETTINGS, "Config. Avançadas");
     style_settings_btn(btn_adv, narrow);
     lv_obj_add_event_cb(btn_adv, advanced_btn_cb, LV_EVENT_CLICKED, NULL);
 }

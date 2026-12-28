@@ -1,9 +1,15 @@
 #include "obd_screens.h"
+#include "ui_fonts.h"
 #include "obd_storage.h"
+#include "ui_fonts.h"
 #include "obd_logger.h"
+#include "ui_fonts.h"
 #include "phone_sync.h"
+#include "ui_fonts.h"
 #include "ble_service.h"
+#include "ui_fonts.h"
 #include "ui_flex_list.h"
+#include "ui_fonts.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -153,7 +159,7 @@ static void style_obd_btn(lv_obj_t *btn, bool narrow)
 {
     if (narrow) {
         lv_obj_set_style_pad_hor(btn, 6, 0);
-        lv_obj_set_style_text_font(btn, &lv_font_montserrat_10, 0);
+        lv_obj_set_style_text_font(btn, &ui_font_10, 0);
     }
 }
 
@@ -185,7 +191,7 @@ void obd_settings_screen_create(lv_obj_t *parent, obd_action_cb_t on_state_chang
     lv_obj_t *r_sim = make_row(list, narrow, narrow ? 30 : 34);
     lv_obj_t *lbl_sim = lv_label_create(r_sim);
     lv_label_set_text(lbl_sim, narrow ? "Simulacao" : "Modo Simulacao");
-    lv_obj_set_style_text_font(lbl_sim, narrow ? &lv_font_montserrat_10 : &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_font(lbl_sim, narrow ? &ui_font_10 : &ui_font_12, 0);
     lv_obj_set_style_text_color(lbl_sim, lv_color_make(235, 238, 245), 0);
     lv_obj_t *sw_sim = lv_switch_create(r_sim);
     lv_obj_set_size(sw_sim, narrow ? 34 : 38, narrow ? 18 : 20);
@@ -202,7 +208,7 @@ void obd_settings_screen_create(lv_obj_t *parent, obd_action_cb_t on_state_chang
         lv_obj_set_style_pad_row(r_voff, 4, 0);
     }
     s_voff_lbl = lv_label_create(r_voff);
-    lv_obj_set_style_text_font(s_voff_lbl, narrow ? &lv_font_montserrat_10 : &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_font(s_voff_lbl, narrow ? &ui_font_10 : &ui_font_12, 0);
     lv_obj_set_style_text_color(s_voff_lbl, lv_color_make(235, 238, 245), 0);
     refresh_voff_lbl();
 
@@ -222,7 +228,7 @@ void obd_settings_screen_create(lv_obj_t *parent, obd_action_cb_t on_state_chang
     lv_obj_add_event_cb(b_minus, voff_adj_cb, LV_EVENT_CLICKED, (void *)(intptr_t)-1);
     lv_obj_t *lm = lv_label_create(b_minus);
     lv_label_set_text(lm, "-0.1");
-    lv_obj_set_style_text_font(lm, &lv_font_montserrat_10, 0);
+    lv_obj_set_style_text_font(lm, &ui_font_10, 0);
     lv_obj_center(lm);
 
     lv_obj_t *b_plus = lv_button_create(grp);
@@ -230,7 +236,7 @@ void obd_settings_screen_create(lv_obj_t *parent, obd_action_cb_t on_state_chang
     lv_obj_add_event_cb(b_plus, voff_adj_cb, LV_EVENT_CLICKED, (void *)(intptr_t)1);
     lv_obj_t *lp = lv_label_create(b_plus);
     lv_label_set_text(lp, "+0.1");
-    lv_obj_set_style_text_font(lp, &lv_font_montserrat_10, 0);
+    lv_obj_set_style_text_font(lp, &ui_font_10, 0);
     lv_obj_center(lp);
 
     /* 3. MAC OBD2 */
@@ -245,7 +251,7 @@ void obd_settings_screen_create(lv_obj_t *parent, obd_action_cb_t on_state_chang
         lv_obj_set_width(s_mac_lbl, LV_PCT(100));
         lv_obj_set_style_text_align(s_mac_lbl, LV_TEXT_ALIGN_CENTER, 0);
     }
-    lv_obj_set_style_text_font(s_mac_lbl, &lv_font_montserrat_10, 0);
+    lv_obj_set_style_text_font(s_mac_lbl, &ui_font_10, 0);
     lv_obj_set_style_text_color(s_mac_lbl, lv_color_make(180, 190, 220), 0);
     refresh_mac_lbl();
 
@@ -292,7 +298,7 @@ void obd_settings_screen_create(lv_obj_t *parent, obd_action_cb_t on_state_chang
     lv_obj_set_width(s_status_lbl, dw - 12);
     lv_obj_set_style_text_align(s_status_lbl, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_long_mode(s_status_lbl, LV_LABEL_LONG_MODE_DOTS);
-    lv_obj_set_style_text_font(s_status_lbl, narrow ? &lv_font_montserrat_10 : &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_font(s_status_lbl, narrow ? &ui_font_10 : &ui_font_12, 0);
     lv_obj_set_style_text_color(s_status_lbl, lv_color_make(180, 190, 220), 0);
     lv_obj_align(s_status_lbl, LV_ALIGN_BOTTOM_MID, 0, -4);
 }

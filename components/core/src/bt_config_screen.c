@@ -1,9 +1,14 @@
 #include "bt_config_screen.h"
+#include "ui_fonts.h"
 #include "ui_flex_list.h"
+#include "ui_fonts.h"
 #include "ble_service.h"
+#include "ui_fonts.h"
 #include "phone_sync.h"
+#include "ui_fonts.h"
 
 #include "esp_log.h"
+#include "ui_fonts.h"
 
 static const char *TAG = "bt_config_screen";
 
@@ -55,7 +60,7 @@ static lv_obj_t *add_switch_row(lv_obj_t *list, bool narrow, const char *txt,
 
     lv_obj_t *lbl = lv_label_create(row);
     lv_label_set_text(lbl, txt);
-    lv_obj_set_style_text_font(lbl, narrow ? &lv_font_montserrat_10 : &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_font(lbl, narrow ? &ui_font_10 : &ui_font_12, 0);
     lv_obj_set_style_text_color(lbl, lv_color_make(235, 238, 245), 0);
 
     lv_obj_t *sw = lv_switch_create(row);
@@ -99,7 +104,7 @@ void bt_config_screen_init(lv_obj_t *parent, const bt_config_screen_callbacks_t 
     lv_obj_t *btn_ble = ui_flex_list_add_button(list, LV_SYMBOL_BLUETOOTH, "Buscar Bluetooth");
     if (narrow) {
         lv_obj_set_style_pad_hor(btn_ble, 6, 0);
-        lv_obj_set_style_text_font(btn_ble, &lv_font_montserrat_10, 0);
+        lv_obj_set_style_text_font(btn_ble, &ui_font_10, 0);
     }
     lv_obj_add_event_cb(btn_ble, ble_btn_cb, LV_EVENT_CLICKED, NULL);
 

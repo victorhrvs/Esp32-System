@@ -102,6 +102,29 @@ TEST_CASE("twitch_storage defaults, limite de 8 canais e remocao", "[app_twitch]
     twitch_storage_reset_for_test();
 }
 
+TEST_CASE("twitch_storage persiste e faz clamp de tamanho de fonte e preserva UTF-8", "[app_twitch]")
+{
+    twitch_storage_reset_for_test();
+    TEST_ASSERT_EQUAL_INT(TWITCH_FONT_MEDIUM, twitch_storage_load_font_size());
+    TEST_ASSERT_EQUAL_INT(TWITCH_FONT_SMALL, twitch_storage_sanitize_font_size(TWITCH_FONT_SMALL));
+    TEST_ASSERT_EQUAL_INT(TWITCH_FONT_LARGE, twitch_storage_sanitize_font_size(TWITCH_FONT_LARGE));
+    TEST_ASSERT_EQUAL_INT(TWITCH_FONT_MEDIUM, twitch_storage_sanitize_font_size(99));
+    TEST_ASSERT_EQUAL_INT(TWITCH_FONT_MEDIUM, twitch_storage_sanitize_font_size(-1));
+
+    TEST_ASSERT_TRUE(twitch_storage_save_font_size(TWITCH_FONT_LARGE));
+    TEST_ASSERT_EQUAL_INT(TWITCH_FONT_LARGE, twitch_storage_load_font_size());
+    TEST_ASSERT_TRUE(twitch_storage_save_font_size(TWITCH_FONT_SMALL));
+    TEST_ASSERT_EQUAL_INT(TWITCH_FONT_SMALL, twitch_storage_load_font_size());
+    twitch_storage_reset_for_test();
+
+    twitch_irc_event_t ev;
+    TEST_ASSERT_TRUE(twitch_parse_line(
+        "@color=#00E676;display-name=Ação :acao!u@tmi.twitch.tv PRIVMSG #gaules :Ação: já está funcionando, é ótimo! çÇ",
+        &ev));
+    TEST_ASSERT_EQUAL_STRING("Ação", ev.chat.user);
+    TEST_ASSERT_EQUAL_STRING("Ação: já está funcionando, é ótimo! çÇ", ev.chat.text);
+}
+
 TEST_CASE("app_twitch ciclo de vida adquire e libera Wi-Fi", "[app_twitch]")
 {
     wifi_service_reset_for_test();

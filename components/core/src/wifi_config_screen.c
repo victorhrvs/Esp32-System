@@ -1,12 +1,18 @@
 #include "wifi_config_screen.h"
+#include "ui_fonts.h"
 #include "shell_ui.h"
+#include "ui_fonts.h"
 #include "ui_flex_list.h"
+#include "ui_fonts.h"
 #include "wifi_service.h"
+#include "ui_fonts.h"
 #include "system_config_storage.h"
+#include "ui_fonts.h"
 
 #include <stdio.h>
 #include <string.h>
 #include "esp_log.h"
+#include "ui_fonts.h"
 
 static const char *TAG = "wifi_config_screen";
 
@@ -14,7 +20,9 @@ static const char *TAG = "wifi_config_screen";
 
 #if !defined(PC_SIMULATOR)
 #include "freertos/FreeRTOS.h"
+#include "ui_fonts.h"
 #include "freertos/task.h"
+#include "ui_fonts.h"
 #endif
 
 static lv_obj_t *s_list = NULL;
@@ -307,7 +315,7 @@ static void add_section_header(const char *text)
     lv_obj_t *lbl = lv_label_create(s_list);
     lv_label_set_text(lbl, text);
     lv_obj_set_width(lbl, lv_pct(100));
-    lv_obj_set_style_text_font(lbl, &lv_font_montserrat_10, 0);
+    lv_obj_set_style_text_font(lbl, &ui_font_10, 0);
     lv_obj_set_style_text_color(lbl, lv_color_make(120, 165, 220), 0);
     lv_obj_set_style_pad_hor(lbl, 4, 0);
     lv_obj_set_style_pad_top(lbl, 3, 0);
@@ -330,7 +338,7 @@ static void rebuild_list(void)
     if (s_saved_count == 0) {
         lv_obj_t *empty = lv_label_create(s_list);
         lv_label_set_text(empty, "Nenhuma rede cadastrada");
-        lv_obj_set_style_text_font(empty, &lv_font_montserrat_10, 0);
+        lv_obj_set_style_text_font(empty, &ui_font_10, 0);
         lv_obj_set_style_text_color(empty, lv_color_make(135, 142, 160), 0);
         lv_obj_set_style_pad_hor(empty, 6, 0);
         lv_obj_set_style_pad_ver(empty, 2, 0);
@@ -353,7 +361,7 @@ static void rebuild_list(void)
             lv_label_set_text(ssid_lbl, s_saved[i].ssid);
             lv_obj_set_flex_grow(ssid_lbl, 1);
             lv_label_set_long_mode(ssid_lbl, LV_LABEL_LONG_MODE_DOTS);
-            lv_obj_set_style_text_font(ssid_lbl, s_narrow ? &lv_font_montserrat_10 : &lv_font_montserrat_12, 0);
+            lv_obj_set_style_text_font(ssid_lbl, s_narrow ? &ui_font_10 : &ui_font_12, 0);
             lv_obj_set_style_text_color(ssid_lbl, lv_color_make(235, 240, 250), 0);
 
             lv_obj_t *btn_test = lv_button_create(row);
@@ -366,7 +374,7 @@ static void rebuild_list(void)
             lv_obj_add_event_cb(btn_test, saved_test_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
             lv_obj_t *tl = lv_label_create(btn_test);
             lv_label_set_text(tl, s_narrow ? "Test" : "Testar");
-            lv_obj_set_style_text_font(tl, &lv_font_montserrat_10, 0);
+            lv_obj_set_style_text_font(tl, &ui_font_10, 0);
             lv_obj_center(tl);
 
             lv_obj_t *btn_del = lv_button_create(row);
@@ -379,7 +387,7 @@ static void rebuild_list(void)
             lv_obj_add_event_cb(btn_del, saved_remove_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
             lv_obj_t *dl = lv_label_create(btn_del);
             lv_label_set_text(dl, LV_SYMBOL_CLOSE);
-            lv_obj_set_style_text_font(dl, &lv_font_montserrat_10, 0);
+            lv_obj_set_style_text_font(dl, &ui_font_10, 0);
             lv_obj_center(dl);
         }
     }
@@ -389,7 +397,7 @@ static void rebuild_list(void)
     if (!s_scanning && s_scan_count == 0) {
         lv_obj_t *none = lv_label_create(s_list);
         lv_label_set_text(none, "Nenhuma rede encontrada");
-        lv_obj_set_style_text_font(none, &lv_font_montserrat_10, 0);
+        lv_obj_set_style_text_font(none, &ui_font_10, 0);
         lv_obj_set_style_text_color(none, lv_color_make(135, 142, 160), 0);
         lv_obj_set_style_pad_hor(none, 6, 0);
         lv_obj_set_style_pad_ver(none, 2, 0);
@@ -409,7 +417,7 @@ static void rebuild_list(void)
             }
             lv_obj_t *btn = ui_flex_list_add_button(s_list, LV_SYMBOL_WIFI, line);
             lv_obj_set_style_pad_hor(btn, s_narrow ? 4 : 6, 0);
-            lv_obj_set_style_text_font(btn, s_narrow ? &lv_font_montserrat_10 : &lv_font_montserrat_12, 0);
+            lv_obj_set_style_text_font(btn, s_narrow ? &ui_font_10 : &ui_font_12, 0);
             lv_obj_add_event_cb(btn, scan_ap_click_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
         }
     }
@@ -483,7 +491,7 @@ void wifi_config_screen_init(lv_obj_t *parent)
     lv_obj_add_event_cb(btn_scan, scan_btn_cb, LV_EVENT_CLICKED, NULL);
     lv_obj_t *scan_lbl = lv_label_create(btn_scan);
     lv_label_set_text(scan_lbl, LV_SYMBOL_REFRESH " Buscar");
-    lv_obj_set_style_text_font(scan_lbl, s_narrow ? &lv_font_montserrat_10 : &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_font(scan_lbl, s_narrow ? &ui_font_10 : &ui_font_12, 0);
     lv_obj_center(scan_lbl);
 
     lv_obj_t *btn_manual = lv_button_create(act_bar);
@@ -497,7 +505,7 @@ void wifi_config_screen_init(lv_obj_t *parent)
     lv_obj_add_event_cb(btn_manual, manual_btn_cb, LV_EVENT_CLICKED, NULL);
     lv_obj_t *man_lbl = lv_label_create(btn_manual);
     lv_label_set_text(man_lbl, s_narrow ? (LV_SYMBOL_PLUS " Manual") : (LV_SYMBOL_PLUS " Rede manual"));
-    lv_obj_set_style_text_font(man_lbl, s_narrow ? &lv_font_montserrat_10 : &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_font(man_lbl, s_narrow ? &ui_font_10 : &ui_font_12, 0);
     lv_obj_center(man_lbl);
 
     int32_t status_h = 18;
@@ -518,7 +526,7 @@ void wifi_config_screen_init(lv_obj_t *parent)
     lv_obj_set_width(s_status_lbl, dw - 12);
     lv_obj_set_style_text_align(s_status_lbl, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_long_mode(s_status_lbl, LV_LABEL_LONG_MODE_DOTS);
-    lv_obj_set_style_text_font(s_status_lbl, &lv_font_montserrat_10, 0);
+    lv_obj_set_style_text_font(s_status_lbl, &ui_font_10, 0);
     lv_obj_set_style_text_color(s_status_lbl, lv_color_make(180, 195, 225), 0);
     lv_obj_align(s_status_lbl, LV_ALIGN_BOTTOM_MID, 0, -2);
 

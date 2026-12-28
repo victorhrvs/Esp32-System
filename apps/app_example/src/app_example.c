@@ -1,9 +1,11 @@
 #include "app_example.h"
+#include "ui_fonts.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "esp_log.h"
+#include "ui_fonts.h"
 
 static const char *TAG = "app_example";
 
@@ -154,7 +156,7 @@ static void ex_create_page(uint8_t page_index, lv_obj_t *parent)
     if (page_index == 0) {
         lv_obj_t *badge = lv_label_create(parent);
         lv_label_set_text(badge, "EXEMPLO  |  PAG 1/2");
-        lv_obj_set_style_text_font(badge, &lv_font_montserrat_10, 0);
+        lv_obj_set_style_text_font(badge, &ui_font_10, 0);
         lv_obj_set_style_text_color(badge, lv_color_make(120, 140, 160), 0);
         lv_obj_align(badge, LV_ALIGN_TOP_MID, 0, narrow ? 14 : 8);
 
@@ -165,7 +167,7 @@ static void ex_create_page(uint8_t page_index, lv_obj_t *parent)
         lv_obj_align(s_ctx->lbl_counter, LV_ALIGN_CENTER, 0, narrow ? -26 : -6);
 
         s_ctx->lbl_step = lv_label_create(parent);
-        lv_obj_set_style_text_font(s_ctx->lbl_step, &lv_font_montserrat_12, 0);
+        lv_obj_set_style_text_font(s_ctx->lbl_step, &ui_font_12, 0);
         lv_obj_set_style_text_color(s_ctx->lbl_step, lv_color_make(180, 190, 210), 0);
         lv_obj_align(s_ctx->lbl_step, LV_ALIGN_CENTER, 0, narrow ? 16 : 28);
 
@@ -187,7 +189,7 @@ static void ex_create_page(uint8_t page_index, lv_obj_t *parent)
         lv_obj_add_event_cb(btn_rst, reset_btn_cb, LV_EVENT_CLICKED, NULL);
         lv_obj_t *lbl_rst = lv_label_create(btn_rst);
         lv_label_set_text(lbl_rst, "Zerar");
-        lv_obj_set_style_text_font(lbl_rst, &lv_font_montserrat_12, 0);
+        lv_obj_set_style_text_font(lbl_rst, &ui_font_12, 0);
         lv_obj_center(lbl_rst);
 
         lv_obj_t *btn_inc = lv_button_create(btn_row);
@@ -197,7 +199,7 @@ static void ex_create_page(uint8_t page_index, lv_obj_t *parent)
         lv_obj_add_event_cb(btn_inc, inc_btn_cb, LV_EVENT_CLICKED, NULL);
         lv_obj_t *lbl_inc = lv_label_create(btn_inc);
         lv_label_set_text(lbl_inc, "+Passo");
-        lv_obj_set_style_text_font(lbl_inc, &lv_font_montserrat_12, 0);
+        lv_obj_set_style_text_font(lbl_inc, &ui_font_12, 0);
         lv_obj_center(lbl_inc);
 
         refresh_labels();
@@ -205,7 +207,7 @@ static void ex_create_page(uint8_t page_index, lv_obj_t *parent)
         int32_t panel_w = narrow ? (dw - 16) : 280;
         lv_obj_t *badge = lv_label_create(parent);
         lv_label_set_text(badge, "STATUS  |  PAG 2/2");
-        lv_obj_set_style_text_font(badge, &lv_font_montserrat_10, 0);
+        lv_obj_set_style_text_font(badge, &ui_font_10, 0);
         lv_obj_set_style_text_color(badge, lv_color_make(120, 140, 160), 0);
         lv_obj_align(badge, LV_ALIGN_TOP_MID, 0, narrow ? 14 : 10);
 
@@ -227,7 +229,7 @@ static void ex_create_page(uint8_t page_index, lv_obj_t *parent)
         lv_obj_set_width(s_ctx->lbl_keep_state, panel_w - 16);
         lv_obj_set_style_text_align(s_ctx->lbl_keep_state, LV_TEXT_ALIGN_CENTER, 0);
         lv_label_set_long_mode(s_ctx->lbl_keep_state, LV_LABEL_LONG_MODE_WRAP);
-        lv_obj_set_style_text_font(s_ctx->lbl_keep_state, narrow ? &lv_font_montserrat_12 : &lv_font_montserrat_14, 0);
+        lv_obj_set_style_text_font(s_ctx->lbl_keep_state, narrow ? &ui_font_12 : &ui_font_14, 0);
         lv_obj_set_style_text_color(s_ctx->lbl_keep_state, lv_color_make(240, 240, 240), 0);
 
         lv_obj_t *sw = lv_switch_create(panel);
@@ -243,7 +245,7 @@ static void ex_create_page(uint8_t page_index, lv_obj_t *parent)
         lv_obj_set_width(hint, panel_w - 16);
         lv_obj_set_style_text_align(hint, LV_TEXT_ALIGN_CENTER, 0);
         lv_label_set_long_mode(hint, LV_LABEL_LONG_MODE_WRAP);
-        lv_obj_set_style_text_font(hint, &lv_font_montserrat_10, 0);
+        lv_obj_set_style_text_font(hint, &ui_font_10, 0);
         lv_obj_set_style_text_color(hint, lv_color_make(160, 170, 190), 0);
 
         refresh_labels();
@@ -295,7 +297,7 @@ static void ex_open_settings(lv_obj_t *parent)
     s_ctx->lbl_cfg_step = lv_label_create(wrap);
     lv_obj_set_width(s_ctx->lbl_cfg_step, wrap_w - 16);
     lv_obj_set_style_text_align(s_ctx->lbl_cfg_step, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_style_text_font(s_ctx->lbl_cfg_step, narrow ? &lv_font_montserrat_12 : &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_font(s_ctx->lbl_cfg_step, narrow ? &ui_font_12 : &ui_font_14, 0);
     lv_obj_set_style_text_color(s_ctx->lbl_cfg_step, lv_color_make(240, 240, 240), 0);
 
     lv_obj_t *row = lv_obj_create(wrap);
@@ -316,7 +318,7 @@ static void ex_open_settings(lv_obj_t *parent)
         lv_obj_add_event_cb(b, step_btn_cb, LV_EVENT_CLICKED, (void *)(intptr_t)steps[i]);
         lv_obj_t *l = lv_label_create(b);
         lv_label_set_text_fmt(l, "+%lu", (unsigned long)steps[i]);
-        lv_obj_set_style_text_font(l, &lv_font_montserrat_12, 0);
+        lv_obj_set_style_text_font(l, &ui_font_12, 0);
         lv_obj_center(l);
     }
 
@@ -326,7 +328,7 @@ static void ex_open_settings(lv_obj_t *parent)
     lv_obj_add_event_cb(rst, reset_btn_cb, LV_EVENT_CLICKED, NULL);
     lv_obj_t *rl = lv_label_create(rst);
     lv_label_set_text(rl, "Zerar Contador");
-    lv_obj_set_style_text_font(rl, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_font(rl, &ui_font_12, 0);
     lv_obj_center(rl);
 
     refresh_labels();

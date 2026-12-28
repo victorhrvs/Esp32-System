@@ -1,4 +1,5 @@
 #include "ui_flex_list.h"
+#include "ui_fonts.h"
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -29,7 +30,7 @@ lv_obj_t *ui_flex_list_add_button(lv_obj_t *list, const char *symbol_icon, const
         lv_style_set_border_width(&s_style_btn_base, 1);
         lv_style_set_radius(&s_style_btn_base, 6);
         lv_style_set_text_color(&s_style_btn_base, lv_color_make(240, 240, 240));
-        lv_style_set_text_font(&s_style_btn_base, &lv_font_montserrat_12);
+        lv_style_set_text_font(&s_style_btn_base, &ui_font_12);
         s_style_inited = true;
     }
 
@@ -43,7 +44,7 @@ lv_obj_t *ui_flex_list_add_button(lv_obj_t *list, const char *symbol_icon, const
     if (symbol_icon != NULL && symbol_icon[0] != '\0') {
         lv_obj_t *icon_lbl = lv_label_create(btn);
         lv_label_set_text(icon_lbl, symbol_icon);
-        lv_obj_set_style_text_font(icon_lbl, &lv_font_montserrat_12, 0);
+        lv_obj_set_style_text_font(icon_lbl, &ui_font_12, 0);
     }
 
     if (txt != NULL) {

@@ -1,4 +1,5 @@
 #include "obd_screens.h"
+#include "ui_fonts.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -124,7 +125,7 @@ static void chart_draw_cb(lv_event_t *e)
 
     lv_draw_label_dsc_t tl;
     lv_draw_label_dsc_init(&tl);
-    tl.font = &lv_font_montserrat_10;
+    tl.font = &ui_font_10;
     tl.color = lv_color_make(89, 89, 89);
     tl.opa = LV_OPA_COVER;
 
@@ -237,7 +238,7 @@ static void chart_draw_cb(lv_event_t *e)
         snprintf(s_chart_delta_str, sizeof(s_chart_delta_str), "%+.1f", s_snap.delta_kml);
         lv_draw_label_dsc_t dl;
         lv_draw_label_dsc_init(&dl);
-        dl.font = &lv_font_montserrat_10;
+        dl.font = &ui_font_10;
         dl.color = lv_color_make(lr, lg, lb);
         dl.text = s_chart_delta_str;
         lv_area_t da;
@@ -375,7 +376,7 @@ void obd_efficiency_screen_create(lv_obj_t *parent, obd_nav_cb_t on_goto_page)
 
     s_lbl_cons = lv_label_create(parent);
     lv_label_set_text(s_lbl_cons, "-- km/L");
-    lv_obj_set_style_text_font(s_lbl_cons, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_font(s_lbl_cons, &ui_font_14, 0);
     lv_obj_set_style_text_color(s_lbl_cons, lv_color_make(89, 89, 89), 0);
     lv_obj_set_pos(s_lbl_cons, 4, s_narrow ? 4 : 5);
 
@@ -391,13 +392,13 @@ void obd_efficiency_screen_create(lv_obj_t *parent, obd_nav_cb_t on_goto_page)
 
     s_lbl_delta = lv_label_create(s_pill_delta);
     lv_label_set_text(s_lbl_delta, "+0.0");
-    lv_obj_set_style_text_font(s_lbl_delta, &lv_font_montserrat_10, 0);
+    lv_obj_set_style_text_font(s_lbl_delta, &ui_font_10, 0);
     lv_obj_set_style_text_color(s_lbl_delta, lv_color_make(0, 0, 0), 0);
     lv_obj_center(s_lbl_delta);
 
     s_lbl_10s = lv_label_create(parent);
     lv_label_set_text(s_lbl_10s, "10s");
-    lv_obj_set_style_text_font(s_lbl_10s, &lv_font_montserrat_10, 0);
+    lv_obj_set_style_text_font(s_lbl_10s, &ui_font_10, 0);
     lv_obj_set_style_text_color(s_lbl_10s, lv_color_make(120, 125, 138), 0);
     if (s_narrow) {
         lv_obj_set_pos(s_lbl_10s, 4, 26);
@@ -422,13 +423,13 @@ void obd_efficiency_screen_create(lv_obj_t *parent, obd_nav_cb_t on_goto_page)
 
     s_lbl_speed = lv_label_create(s_speed_pill);
     lv_label_set_text(s_lbl_speed, "--");
-    lv_obj_set_style_text_font(s_lbl_speed, s_narrow ? &lv_font_montserrat_10 : &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_font(s_lbl_speed, s_narrow ? &ui_font_10 : &ui_font_12, 0);
     lv_obj_set_style_text_color(s_lbl_speed, lv_color_make(255, 255, 255), 0);
     lv_obj_center(s_lbl_speed);
 
     s_lbl_trip = lv_label_create(parent);
     lv_label_set_text(s_lbl_trip, "VIAG --");
-    lv_obj_set_style_text_font(s_lbl_trip, s_narrow ? &lv_font_montserrat_10 : &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_font(s_lbl_trip, s_narrow ? &ui_font_10 : &ui_font_12, 0);
     lv_obj_set_style_text_color(s_lbl_trip, lv_color_make(180, 190, 220), 0);
     lv_obj_align(s_lbl_trip, LV_ALIGN_TOP_RIGHT, s_narrow ? -4 : -6, s_narrow ? 26 : 6);
 
@@ -450,7 +451,7 @@ void obd_efficiency_screen_create(lv_obj_t *parent, obd_nav_cb_t on_goto_page)
 
     lv_obj_t *lbl_tps_name = lv_label_create(parent);
     lv_label_set_text(lbl_tps_name, "Borboleta");
-    lv_obj_set_style_text_font(lbl_tps_name, &lv_font_montserrat_10, 0);
+    lv_obj_set_style_text_font(lbl_tps_name, &ui_font_10, 0);
     lv_obj_set_style_text_color(lbl_tps_name, lv_color_make(89, 89, 89), 0);
     if (s_narrow) {
         lv_obj_set_pos(lbl_tps_name, 8, 234);
@@ -491,7 +492,7 @@ void obd_efficiency_screen_create(lv_obj_t *parent, obd_nav_cb_t on_goto_page)
 
     s_lbl_ideal = lv_label_create(parent);
     lv_label_set_text(s_lbl_ideal, "IDEAL --");
-    lv_obj_set_style_text_font(s_lbl_ideal, &lv_font_montserrat_10, 0);
+    lv_obj_set_style_text_font(s_lbl_ideal, &ui_font_10, 0);
     lv_obj_set_style_text_color(s_lbl_ideal, lv_color_make(0, 168, 89), 0);
     if (s_narrow) {
         lv_obj_align(s_lbl_ideal, LV_ALIGN_TOP_RIGHT, -8, 234);
@@ -503,7 +504,7 @@ void obd_efficiency_screen_create(lv_obj_t *parent, obd_nav_cb_t on_goto_page)
     lv_label_set_text(s_lbl_tps_val, "--");
     lv_obj_set_width(s_lbl_tps_val, s_narrow ? (dw - 20) : 52);
     lv_obj_set_style_text_align(s_lbl_tps_val, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_style_text_font(s_lbl_tps_val, s_narrow ? &lv_font_montserrat_14 : &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_font(s_lbl_tps_val, s_narrow ? &ui_font_14 : &ui_font_12, 0);
     lv_obj_set_style_text_color(s_lbl_tps_val, lv_color_make(220, 220, 220), 0);
     lv_obj_align_to(s_lbl_tps_val, s_bar_tps, LV_ALIGN_OUT_BOTTOM_MID, 0, s_narrow ? 8 : 4);
 

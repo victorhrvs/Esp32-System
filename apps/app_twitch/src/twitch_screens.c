@@ -1,6 +1,9 @@
 #include "twitch_screens.h"
+#include "ui_fonts.h"
 #include "shell_ui.h"
+#include "ui_fonts.h"
 #include "ui_flex_list.h"
+#include "ui_fonts.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -200,7 +203,7 @@ static void rebuild_channel_cards(app_twitch_ctx_t *ctx)
 
         lv_obj_t *lbl_name = lv_label_create(left);
         lv_label_set_text_fmt(lbl_name, "#%s", snap.names[i]);
-        lv_obj_set_style_text_font(lbl_name, narrow ? &lv_font_montserrat_10 : &lv_font_montserrat_12, 0);
+        lv_obj_set_style_text_font(lbl_name, narrow ? &ui_font_10 : &ui_font_12, 0);
         lv_obj_set_style_text_color(lbl_name, TWITCH_COL_TEXT, 0);
         lv_label_set_long_mode(lbl_name, LV_LABEL_LONG_MODE_DOTS);
         lv_obj_set_width(lbl_name, lv_pct(100));
@@ -224,7 +227,7 @@ static void rebuild_channel_cards(app_twitch_ctx_t *ctx)
 
         lv_obj_t *lbl_st = lv_label_create(st_row);
         lv_label_set_text(lbl_st, status_text(st_snap[i]));
-        lv_obj_set_style_text_font(lbl_st, &lv_font_montserrat_10, 0);
+        lv_obj_set_style_text_font(lbl_st, &ui_font_10, 0);
         lv_obj_set_style_text_color(lbl_st, status_color(st_snap[i]), 0);
 
         lv_obj_t *right = lv_obj_create(card);
@@ -248,7 +251,7 @@ static void rebuild_channel_cards(app_twitch_ctx_t *ctx)
 
         lv_obj_t *lbl_ent = lv_label_create(btn_enter);
         lv_label_set_text(lbl_ent, narrow ? "IR" : "ENTRAR");
-        lv_obj_set_style_text_font(lbl_ent, &lv_font_montserrat_10, 0);
+        lv_obj_set_style_text_font(lbl_ent, &ui_font_10, 0);
         lv_obj_set_style_text_color(lbl_ent, lv_color_make(255, 255, 255), 0);
         lv_obj_center(lbl_ent);
 
@@ -264,7 +267,7 @@ static void rebuild_channel_cards(app_twitch_ctx_t *ctx)
 
         lv_obj_t *lbl_del = lv_label_create(btn_del);
         lv_label_set_text(lbl_del, LV_SYMBOL_CLOSE);
-        lv_obj_set_style_text_font(lbl_del, &lv_font_montserrat_10, 0);
+        lv_obj_set_style_text_font(lbl_del, &ui_font_10, 0);
         lv_obj_set_style_text_color(lbl_del, lv_color_make(235, 130, 135), 0);
         lv_obj_center(lbl_del);
     }
@@ -275,13 +278,67 @@ static void rebuild_channel_cards(app_twitch_ctx_t *ctx)
         lv_obj_set_style_border_color(btn_add, TWITCH_COL_ACCENT, 0);
         lv_obj_set_style_border_width(btn_add, 1, 0);
         if (narrow) {
-            lv_obj_set_style_text_font(btn_add, &lv_font_montserrat_10, 0);
+            lv_obj_set_style_text_font(btn_add, &ui_font_10, 0);
         }
         lv_obj_add_event_cb(btn_add, on_add_chan_click, LV_EVENT_CLICKED, ctx);
     }
 }
 
-static void append_chat_message(app_twitch_ctx_t *ctx, const twitch_chat_msg_t *msg)
+static const lv_font_t *font_for_chat_size(twitch_font_size_t sz)
+{
+    if (sz == TWITCH_FONT_SMALL) return &ui_font_10;
+    if (sz == TWITCH_FONT_LARGE) return &ui_font_14;
+    return &ui_font_12;
+}
+
+static const char *label_for_chat_size(twitch_font_size_t sz, bool narrow)
+{
+    if (sz == TWITCH_FONT_SMALL) return narrow ? "Peq. 10" : "Pequena (10)";
+    if (sz == TWITCH_FONT_LARGE) return narrow ? "Grd. 14" : "Grande (14)";
+    return narrow ? "Méd. 12" : "Média (12)";
+}
+
+static void apply_feed_font_size(app_twitch_ctx_t *ctx)
+{
+    if (ctx == NULL || ctx->chat_feed == NULL) {
+        return;
+    }
+    const lv_font_t *font = font_for_chat_size(ctx->font_size);
+    uint32_t cnt = lv_obj_get_child_count(ctx->chat_feed);
+    for (uint32_t i = 0; i < cnt; i++) {
+        lv_obj_t *child = lv_obj_get_child(ctx->chat_feed, (int32_t)i);
+        if (child != NULL) {
+            lv_obj_set_style_text_font(child, font, 0);
+        }
+    }
+    lv_obj_scroll_to_y(ctx->chat_feed, LV_COORD_MAX, LV_ANIM_OFF);
+}
+
+static void history_clear(app_twitch_ctx_t *ctx)
+{
+    if (ctx == NULL) {
+        return;
+    }
+    ctx->hist_head = 0;
+    ctx->hist_count = 0;
+}
+
+static void history_push(app_twitch_ctx_t *ctx, const twitch_chat_msg_t *msg)
+{
+    if (ctx == NULL || msg == NULL) {
+        return;
+    }
+    if (ctx->hist_count < TWITCH_MAX_FEED_MSGS) {
+        uint8_t idx = (uint8_t)((ctx->hist_head + ctx->hist_count) % TWITCH_MAX_FEED_MSGS);
+        ctx->history[idx] = *msg;
+        ctx->hist_count++;
+    } else {
+        ctx->history[ctx->hist_head] = *msg;
+        ctx->hist_head = (uint8_t)((ctx->hist_head + 1U) % TWITCH_MAX_FEED_MSGS);
+    }
+}
+
+static void append_chat_label(app_twitch_ctx_t *ctx, const twitch_chat_msg_t *msg)
 {
     if (ctx == NULL || ctx->chat_feed == NULL || msg == NULL) {
         return;
@@ -300,17 +357,27 @@ static void append_chat_message(app_twitch_ctx_t *ctx, const twitch_chat_msg_t *
         return;
     }
 
-    bool narrow = (disp_w() < 240);
     lv_obj_t *lbl = lv_label_create(ctx->chat_feed);
     lv_obj_set_width(lbl, lv_pct(100));
     lv_label_set_long_mode(lbl, LV_LABEL_LONG_MODE_WRAP);
     lv_label_set_recolor(lbl, true);
-    lv_obj_set_style_text_font(lbl, narrow ? &lv_font_montserrat_10 : &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_font(lbl, font_for_chat_size(ctx->font_size), 0);
     lv_obj_set_style_text_color(lbl, TWITCH_COL_TEXT, 0);
     lv_label_set_text(lbl, formatted);
 
     ctx->feed_count = (int32_t)lv_obj_get_child_count(ctx->chat_feed);
     lv_obj_scroll_to_y(ctx->chat_feed, LV_COORD_MAX, LV_ANIM_OFF);
+}
+
+static void append_chat_message(app_twitch_ctx_t *ctx, const twitch_chat_msg_t *msg)
+{
+    if (ctx == NULL || msg == NULL) {
+        return;
+    }
+    history_push(ctx, msg);
+    if (ctx->chat_feed != NULL) {
+        append_chat_label(ctx, msg);
+    }
 }
 
 static void update_chat_header(app_twitch_ctx_t *ctx)
@@ -366,9 +433,12 @@ static void twitch_timer_cb(lv_timer_t *t)
         rebuild_channel_cards(ctx);
     }
 
-    if (need_clear_feed && ctx->chat_feed != NULL) {
-        lv_obj_clean(ctx->chat_feed);
-        ctx->feed_count = 0;
+    if (need_clear_feed) {
+        history_clear(ctx);
+        if (ctx->chat_feed != NULL) {
+            lv_obj_clean(ctx->chat_feed);
+            ctx->feed_count = 0;
+        }
     }
 
     update_chat_header(ctx);
@@ -427,7 +497,7 @@ void twitch_list_screen_create(app_twitch_ctx_t *ctx, lv_obj_t *parent)
 
     lv_obj_t *title = lv_label_create(hdr);
     lv_label_set_text(title, narrow ? "Canais" : "Canais Twitch");
-    lv_obj_set_style_text_font(title, narrow ? &lv_font_montserrat_12 : &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_font(title, narrow ? &ui_font_12 : &ui_font_14, 0);
     lv_obj_set_style_text_color(title, TWITCH_COL_ACCENT, 0);
 
     lv_obj_t *btn_ref = lv_button_create(hdr);
@@ -440,7 +510,7 @@ void twitch_list_screen_create(app_twitch_ctx_t *ctx, lv_obj_t *parent)
 
     lv_obj_t *lbl_ref = lv_label_create(btn_ref);
     lv_label_set_text(lbl_ref, LV_SYMBOL_REFRESH);
-    lv_obj_set_style_text_font(lbl_ref, &lv_font_montserrat_10, 0);
+    lv_obj_set_style_text_font(lbl_ref, &ui_font_10, 0);
     lv_obj_set_style_text_color(lbl_ref, TWITCH_COL_TEXT, 0);
     lv_obj_center(lbl_ref);
 
@@ -516,14 +586,14 @@ void twitch_chat_screen_create(app_twitch_ctx_t *ctx, lv_obj_t *parent)
 
     ctx->chat_header_lbl = lv_label_create(left);
     lv_label_set_text(ctx->chat_header_lbl, "Escolha um canal");
-    lv_obj_set_style_text_font(ctx->chat_header_lbl, narrow ? &lv_font_montserrat_10 : &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_font(ctx->chat_header_lbl, narrow ? &ui_font_10 : &ui_font_12, 0);
     lv_obj_set_style_text_color(ctx->chat_header_lbl, TWITCH_COL_TEXT, 0);
     lv_label_set_long_mode(ctx->chat_header_lbl, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_set_flex_grow(ctx->chat_header_lbl, 1);
 
     ctx->chat_status_lbl = lv_label_create(hdr);
     lv_label_set_text(ctx->chat_status_lbl, "Pronto");
-    lv_obj_set_style_text_font(ctx->chat_status_lbl, &lv_font_montserrat_10, 0);
+    lv_obj_set_style_text_font(ctx->chat_status_lbl, &ui_font_10, 0);
     lv_obj_set_style_text_color(ctx->chat_status_lbl, TWITCH_COL_MUTED, 0);
 
     ctx->chat_feed = lv_obj_create(parent);
@@ -541,6 +611,13 @@ void twitch_chat_screen_create(app_twitch_ctx_t *ctx, lv_obj_t *parent)
     lv_obj_set_scroll_dir(ctx->chat_feed, LV_DIR_VER);
 
     ctx->feed_count = 0;
+    for (uint8_t i = 0; i < ctx->hist_count; i++) {
+        uint8_t idx = (uint8_t)((ctx->hist_head + i) % TWITCH_MAX_FEED_MSGS);
+        append_chat_label(ctx, &ctx->history[idx]);
+    }
+    if (ctx->hist_count > 0) {
+        lv_obj_scroll_to_y(ctx->chat_feed, LV_COORD_MAX, LV_ANIM_OFF);
+    }
     ctx->rendered_conn_state = (twitch_conn_state_t)(-1);
     ctx->rendered_channel[0] = '\0';
     update_chat_header(ctx);
@@ -593,6 +670,19 @@ static void on_settings_pc_real_irc(lv_event_t *e)
 }
 #endif
 
+static void on_settings_font_size(lv_event_t *e)
+{
+    if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
+    app_twitch_ctx_t *ctx = (app_twitch_ctx_t *)lv_event_get_user_data(e);
+    if (ctx == NULL) return;
+    ctx->font_size = (twitch_font_size_t)(((int)ctx->font_size + 1) % 3);
+    (void)twitch_storage_save_font_size(ctx->font_size);
+    apply_feed_font_size(ctx);
+    if (ctx->lbl_font_val != NULL) {
+        lv_label_set_text(ctx->lbl_font_val, label_for_chat_size(ctx->font_size, disp_w() < 240));
+    }
+}
+
 void twitch_settings_create(app_twitch_ctx_t *ctx, lv_obj_t *parent)
 {
     if (ctx == NULL || parent == NULL) {
@@ -610,12 +700,22 @@ void twitch_settings_create(app_twitch_ctx_t *ctx, lv_obj_t *parent)
     lv_obj_set_style_radius(ctx->settings_list, 6, 0);
     lv_obj_set_style_pad_all(ctx->settings_list, 4, 0);
 
+    lv_obj_t *btn_font = ui_flex_list_add_button(ctx->settings_list, LV_SYMBOL_EDIT,
+                                                 narrow ? "Fonte chat" : "Tamanho da fonte");
+    if (narrow) lv_obj_set_style_text_font(btn_font, &ui_font_10, 0);
+    lv_obj_set_flex_align(btn_font, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    ctx->lbl_font_val = lv_label_create(btn_font);
+    lv_label_set_text(ctx->lbl_font_val, label_for_chat_size(ctx->font_size, narrow));
+    lv_obj_set_style_text_font(ctx->lbl_font_val, narrow ? &ui_font_10 : &ui_font_12, 0);
+    lv_obj_set_style_text_color(ctx->lbl_font_val, lv_color_make(0, 180, 255), 0);
+    lv_obj_add_event_cb(btn_font, on_settings_font_size, LV_EVENT_CLICKED, ctx);
+
     lv_obj_t *btn_ref = ui_flex_list_add_button(ctx->settings_list, LV_SYMBOL_REFRESH, "Atualizar status");
-    if (narrow) lv_obj_set_style_text_font(btn_ref, &lv_font_montserrat_10, 0);
+    if (narrow) lv_obj_set_style_text_font(btn_ref, &ui_font_10, 0);
     lv_obj_add_event_cb(btn_ref, on_settings_refresh, LV_EVENT_CLICKED, ctx);
 
-    lv_obj_t *btn_def = ui_flex_list_add_button(ctx->settings_list, LV_SYMBOL_LIST, "Restaurar padrao");
-    if (narrow) lv_obj_set_style_text_font(btn_def, &lv_font_montserrat_10, 0);
+    lv_obj_t *btn_def = ui_flex_list_add_button(ctx->settings_list, LV_SYMBOL_LIST, "Restaurar padrão");
+    if (narrow) lv_obj_set_style_text_font(btn_def, &ui_font_10, 0);
     lv_obj_add_event_cb(btn_def, on_settings_reset_defaults, LV_EVENT_CLICKED, ctx);
 
 #ifdef PC_SIMULATOR
@@ -633,7 +733,7 @@ void twitch_settings_create(app_twitch_ctx_t *ctx, lv_obj_t *parent)
 
     lv_obj_t *lbl = lv_label_create(row);
     lv_label_set_text(lbl, narrow ? "IRC Winsock" : "IRC Real (Winsock)");
-    lv_obj_set_style_text_font(lbl, narrow ? &lv_font_montserrat_10 : &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_font(lbl, narrow ? &ui_font_10 : &ui_font_12, 0);
     lv_obj_set_style_text_color(lbl, TWITCH_COL_TEXT, 0);
 
     lv_obj_t *sw = lv_switch_create(row);
@@ -649,4 +749,5 @@ void twitch_settings_destroy(app_twitch_ctx_t *ctx)
 {
     if (ctx == NULL) return;
     ctx->settings_list = NULL;
+    ctx->lbl_font_val = NULL;
 }

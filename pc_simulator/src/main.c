@@ -234,13 +234,13 @@ static int run_twitch_e2e_test(void)
     }
     run_frames(4);
 
-    /* Vai para Pag. 2 (Chat Ao Vivo) e injeta 30 mensagens para provar teto de 24 */
+    /* Vai para Pag. 2 (Chat Ao Vivo) e injeta 30 mensagens (incluindo acentos PT-BR) para provar teto de 24 */
     shell_ui_goto_col(2);
     run_frames(2);
     for (int i = 0; i < 30; i++) {
-        char line[160];
+        char line[180];
         snprintf(line, sizeof(line),
-                 "@color=#9146FF;display-name=User%d :u%d!u@tmi.twitch.tv PRIVMSG #gaules :Mensagem %d",
+                 "@color=#9146FF;display-name=Ação%d :u%d!u@tmi.twitch.tv PRIVMSG #gaules :Olá çÇ áàãâéèêíìóòôõúù %d",
                  i, i, i);
         if (!app_twitch_inject_mock_irc_line(line)) {
             fprintf(stderr, "FAIL: app_twitch_inject_mock_irc_line failed at %d\n", i);
@@ -257,9 +257,54 @@ static int run_twitch_e2e_test(void)
         return 1;
     }
 
-    /* Config. Twitch abre sem crash */
+    /* Rotacao (0° e 90°) deve preservar as ultimas 24 mensagens no chat ativo */
+    pc_mocks_set_rotation(0U);
+    run_frames(4);
+    if (app_twitch_get_feed_count() != TWITCH_MAX_FEED_MSGS) {
+        fprintf(stderr, "FAIL: app_twitch lost messages after rotating to portrait (got %d)\n",
+                app_twitch_get_feed_count());
+        pc_mocks_set_rotation(90U);
+        return 1;
+    }
+    pc_mocks_set_rotation(90U);
+    run_frames(4);
+    if (app_twitch_get_feed_count() != TWITCH_MAX_FEED_MSGS) {
+        fprintf(stderr, "FAIL: app_twitch lost messages after rotating back to landscape (got %d)\n",
+                app_twitch_get_feed_count());
+        return 1;
+    }
+
+    /* Config. Twitch: cicla Tamanho da fonte (MEDIUM -> LARGE -> SMALL -> MEDIUM) e valida persistencia */
     shell_ui_push_subscreen(SHELL_SUBSCREEN_APP_SETTINGS);
     run_frames(2);
+    if (app_twitch_get_font_size() != TWITCH_FONT_MEDIUM) {
+        fprintf(stderr, "FAIL: expected default Twitch font MEDIUM got %d\n",
+                (int)app_twitch_get_font_size());
+        return 1;
+    }
+    send_hid_key(HID_ACTION_DOWN); /* 0 = < Voltar */
+    send_hid_key(HID_ACTION_DOWN); /* 1 = Tamanho da fonte */
+    send_hid_key(HID_ACTION_ENTER);
+    run_frames(2);
+    if (app_twitch_get_font_size() != TWITCH_FONT_LARGE ||
+        twitch_storage_load_font_size() != TWITCH_FONT_LARGE) {
+        fprintf(stderr, "FAIL: Twitch font expected LARGE got %d\n", (int)app_twitch_get_font_size());
+        return 1;
+    }
+    send_hid_key(HID_ACTION_ENTER);
+    run_frames(2);
+    if (app_twitch_get_font_size() != TWITCH_FONT_SMALL ||
+        twitch_storage_load_font_size() != TWITCH_FONT_SMALL) {
+        fprintf(stderr, "FAIL: Twitch font expected SMALL got %d\n", (int)app_twitch_get_font_size());
+        return 1;
+    }
+    send_hid_key(HID_ACTION_ENTER);
+    run_frames(2);
+    if (app_twitch_get_font_size() != TWITCH_FONT_MEDIUM ||
+        twitch_storage_load_font_size() != TWITCH_FONT_MEDIUM) {
+        fprintf(stderr, "FAIL: Twitch font expected MEDIUM got %d\n", (int)app_twitch_get_font_size());
+        return 1;
+    }
     shell_ui_pop_subscreen();
     run_frames(2);
 

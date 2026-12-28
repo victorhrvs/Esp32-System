@@ -1,11 +1,15 @@
 #include "ble_scan_screen.h"
+#include "ui_fonts.h"
 #include "ui_flex_list.h"
+#include "ui_fonts.h"
 #include "ble_service.h"
+#include "ui_fonts.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "esp_log.h"
+#include "ui_fonts.h"
 
 static const char *TAG = "ble_scan_screen";
 
@@ -141,7 +145,7 @@ static void rebuild_list(void)
     if (s_paired_count > 0) {
         lv_obj_t *hdr = lv_label_create(s_list);
         lv_label_set_text(hdr, "HID Pareados");
-        lv_obj_set_style_text_font(hdr, &lv_font_montserrat_10, 0);
+        lv_obj_set_style_text_font(hdr, &ui_font_10, 0);
         lv_obj_set_style_text_color(hdr, lv_color_make(0, 180, 255), 0);
 
         for (int i = 0; i < s_paired_count; i++) {
@@ -165,7 +169,7 @@ static void rebuild_list(void)
             lv_obj_t *btn = ui_flex_list_add_button(row, LV_SYMBOL_KEYBOARD, text);
             if (s_narrow) {
                 lv_obj_set_style_pad_hor(btn, 5, 0);
-                lv_obj_set_style_text_font(btn, &lv_font_montserrat_10, 0);
+                lv_obj_set_style_text_font(btn, &ui_font_10, 0);
             }
             lv_obj_set_flex_grow(btn, 1);
             lv_obj_set_style_border_color(btn, conn ? lv_color_make(0, 168, 89) : lv_color_make(0, 100, 180), 0);
@@ -179,7 +183,7 @@ static void rebuild_list(void)
             lv_obj_add_event_cb(del, paired_forget_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
             lv_obj_t *dl = lv_label_create(del);
             lv_label_set_text(dl, LV_SYMBOL_TRASH);
-            lv_obj_set_style_text_font(dl, &lv_font_montserrat_10, 0);
+            lv_obj_set_style_text_font(dl, &ui_font_10, 0);
             lv_obj_center(dl);
         }
     }
@@ -212,7 +216,7 @@ static void rebuild_list(void)
         lv_obj_t *btn = ui_flex_list_add_button(s_list, LV_SYMBOL_BLUETOOTH, text);
         if (s_narrow) {
             lv_obj_set_style_pad_hor(btn, 5, 0);
-            lv_obj_set_style_text_font(btn, &lv_font_montserrat_10, 0);
+            lv_obj_set_style_text_font(btn, &ui_font_10, 0);
         }
         if (s_sorted[i].is_hid) {
             lv_obj_set_style_border_color(btn, lv_color_make(0, 140, 255), 0);
@@ -235,7 +239,7 @@ static void rebuild_list(void)
         lv_obj_set_width(empty, s_disp_w - 28);
         lv_obj_set_style_text_align(empty, LV_TEXT_ALIGN_CENTER, 0);
         lv_label_set_long_mode(empty, LV_LABEL_LONG_MODE_WRAP);
-        lv_obj_set_style_text_font(empty, s_narrow ? &lv_font_montserrat_10 : &lv_font_montserrat_12, 0);
+        lv_obj_set_style_text_font(empty, s_narrow ? &ui_font_10 : &ui_font_12, 0);
         lv_obj_set_style_text_color(empty, lv_color_make(150, 160, 180), 0);
     }
 }
@@ -286,7 +290,7 @@ void ble_scan_screen_init(lv_obj_t *parent)
 
     s_status_lbl = lv_label_create(parent);
     lv_label_set_text(s_status_lbl, "Iniciando busca...");
-    lv_obj_set_style_text_font(s_status_lbl, &lv_font_montserrat_10, 0);
+    lv_obj_set_style_text_font(s_status_lbl, &ui_font_10, 0);
     lv_obj_set_style_text_color(s_status_lbl, lv_color_make(180, 190, 220), 0);
     if (s_narrow) {
         lv_obj_set_width(s_status_lbl, dw - 12);
@@ -309,7 +313,7 @@ void ble_scan_screen_init(lv_obj_t *parent)
     lv_obj_add_event_cb(filter, filter_click_cb, LV_EVENT_CLICKED, NULL);
     s_filter_lbl = lv_label_create(filter);
     lv_label_set_text(s_filter_lbl, s_filter_hid_only ? "So HID" : "Todos");
-    lv_obj_set_style_text_font(s_filter_lbl, &lv_font_montserrat_10, 0);
+    lv_obj_set_style_text_font(s_filter_lbl, &ui_font_10, 0);
     lv_obj_center(s_filter_lbl);
 
     lv_obj_t *rescan = lv_button_create(parent);
@@ -322,7 +326,7 @@ void ble_scan_screen_init(lv_obj_t *parent)
 
     lv_obj_t *ico = lv_label_create(rescan);
     lv_label_set_text(ico, s_narrow ? (LV_SYMBOL_REFRESH " Buscar") : LV_SYMBOL_REFRESH);
-    lv_obj_set_style_text_font(ico, s_narrow ? &lv_font_montserrat_10 : &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_font(ico, s_narrow ? &ui_font_10 : &ui_font_12, 0);
     lv_obj_center(ico);
 
     ble_service_set_scan_callbacks(on_ble_list_update, on_ble_status_update);

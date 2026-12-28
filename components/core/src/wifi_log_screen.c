@@ -1,9 +1,12 @@
 #include "wifi_log_screen.h"
+#include "ui_fonts.h"
 #include "ota_service.h"
+#include "ui_fonts.h"
 
 #include <stdio.h>
 #include <string.h>
 #include "esp_log.h"
+#include "ui_fonts.h"
 
 static const char *TAG = "wifi_log_screen";
 
@@ -140,28 +143,28 @@ void wifi_log_screen_init(lv_obj_t *parent)
     lv_obj_set_width(s_lbl_ssid, lbl_w);
     lv_obj_set_style_text_align(s_lbl_ssid, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_long_mode(s_lbl_ssid, LV_LABEL_LONG_MODE_WRAP);
-    lv_obj_set_style_text_font(s_lbl_ssid, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_font(s_lbl_ssid, &ui_font_12, 0);
     lv_obj_set_style_text_color(s_lbl_ssid, lv_color_make(240, 240, 240), 0);
 
     s_lbl_pass = lv_label_create(card);
     lv_obj_set_width(s_lbl_pass, lbl_w);
     lv_obj_set_style_text_align(s_lbl_pass, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_long_mode(s_lbl_pass, LV_LABEL_LONG_MODE_WRAP);
-    lv_obj_set_style_text_font(s_lbl_pass, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_font(s_lbl_pass, &ui_font_12, 0);
     lv_obj_set_style_text_color(s_lbl_pass, lv_color_make(180, 190, 220), 0);
 
     s_lbl_pin = lv_label_create(card);
     lv_obj_set_width(s_lbl_pin, lbl_w);
     lv_obj_set_style_text_align(s_lbl_pin, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_long_mode(s_lbl_pin, LV_LABEL_LONG_MODE_WRAP);
-    lv_obj_set_style_text_font(s_lbl_pin, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_font(s_lbl_pin, &ui_font_12, 0);
     lv_obj_set_style_text_color(s_lbl_pin, lv_color_make(0, 168, 89), 0);
 
     s_lbl_status = lv_label_create(card);
     lv_obj_set_width(s_lbl_status, lbl_w);
     lv_obj_set_style_text_align(s_lbl_status, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_long_mode(s_lbl_status, LV_LABEL_LONG_MODE_WRAP);
-    lv_obj_set_style_text_font(s_lbl_status, &lv_font_montserrat_10, 0);
+    lv_obj_set_style_text_font(s_lbl_status, &ui_font_10, 0);
     lv_obj_set_style_text_color(s_lbl_status, lv_color_make(255, 200, 0), 0);
 
     s_btn_action = lv_button_create(card);
@@ -171,7 +174,7 @@ void wifi_log_screen_init(lv_obj_t *parent)
     lv_obj_add_event_cb(s_btn_action, action_btn_cb, LV_EVENT_CLICKED, NULL);
 
     s_lbl_btn = lv_label_create(s_btn_action);
-    lv_obj_set_style_text_font(s_lbl_btn, s_narrow ? &lv_font_montserrat_10 : &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_font(s_lbl_btn, s_narrow ? &ui_font_10 : &ui_font_12, 0);
     lv_obj_center(s_lbl_btn);
 
     if (!ota_service_is_log_active()) {

@@ -1,8 +1,13 @@
 #include "system_info_screen.h"
+#include "ui_fonts.h"
 #include "ui_flex_list.h"
+#include "ui_fonts.h"
 #include "system_hal.h"
+#include "ui_fonts.h"
 #include "ble_service.h"
+#include "ui_fonts.h"
 #include "wifi_service.h"
+#include "ui_fonts.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -141,12 +146,12 @@ static lv_obj_t *add_info_row(lv_obj_t *list, const char *key, const char *val_i
     lv_obj_set_style_pad_ver(row, narrow ? 3 : 4, 0);
     if (narrow) {
         lv_obj_set_style_pad_hor(row, 6, 0);
-        lv_obj_set_style_text_font(row, &lv_font_montserrat_10, 0);
+        lv_obj_set_style_text_font(row, &ui_font_10, 0);
     }
 
     lv_obj_t *val = lv_label_create(row);
     lv_label_set_text(val, val_init);
-    lv_obj_set_style_text_font(val, narrow ? &lv_font_montserrat_10 : &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_font(val, narrow ? &ui_font_10 : &ui_font_12, 0);
     lv_obj_set_style_text_color(val, lv_color_make(180, 190, 220), 0);
     return val;
 }
@@ -217,7 +222,7 @@ void system_info_screen_init(lv_obj_t *parent, const system_info_callbacks_t *cb
     lv_obj_set_style_border_width(parent, 0, 0);
     lv_obj_set_scrollable(parent, false);
 
-    /* Cabeçalho */
+    /* CabeÃ§alho */
     lv_obj_t *bar = lv_obj_create(parent);
     lv_obj_set_size(bar, dw, 26);
     lv_obj_align(bar, LV_ALIGN_TOP_MID, 0, 0);
@@ -230,7 +235,7 @@ void system_info_screen_init(lv_obj_t *parent, const system_info_callbacks_t *cb
 
     lv_obj_t *title = lv_label_create(bar);
     lv_label_set_text(title, "System Info");
-    lv_obj_set_style_text_font(title, narrow ? &lv_font_montserrat_12 : &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_font(title, narrow ? &ui_font_12 : &ui_font_14, 0);
     lv_obj_set_style_text_color(title, lv_color_make(255, 255, 255), 0);
     lv_obj_align(title, LV_ALIGN_LEFT_MID, 0, 0);
 
@@ -244,7 +249,7 @@ void system_info_screen_init(lv_obj_t *parent, const system_info_callbacks_t *cb
     lv_obj_set_flex_flow(icons, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(icons, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
-    const lv_font_t *icon_font = narrow ? &lv_font_montserrat_10 : &lv_font_montserrat_12;
+    const lv_font_t *icon_font = narrow ? &ui_font_10 : &ui_font_12;
     s_gps_icon = lv_label_create(icons);
     lv_label_set_text(s_gps_icon, LV_SYMBOL_GPS);
     lv_obj_set_style_text_font(s_gps_icon, icon_font, 0);
@@ -266,7 +271,7 @@ void system_info_screen_init(lv_obj_t *parent, const system_info_callbacks_t *cb
     lv_obj_set_style_text_font(s_wifi_icon, icon_font, 0);
     lv_obj_set_style_text_color(s_wifi_icon, lv_color_make(255, 255, 255), 0);
 
-    /* Lista rolável */
+    /* Lista rolÃ¡vel */
     lv_obj_t *list = ui_flex_list_create(parent);
     lv_obj_set_size(list, narrow ? (dw - 8) : 304, narrow ? (dh - 56) : 118);
     lv_obj_align(list, LV_ALIGN_TOP_MID, 0, 30);
@@ -277,7 +282,7 @@ void system_info_screen_init(lv_obj_t *parent, const system_info_callbacks_t *cb
     lv_obj_set_style_radius(list, 6, 0);
     lv_obj_set_style_pad_all(list, 4, 0);
 
-    /* Botões de ação no topo da lista (sistema e apps) */
+    /* BotÃµes de aÃ§Ã£o no topo da lista (sistema e apps) */
     if (s_cbs.has_active_app && s_cbs.has_app_settings) {
         char app_cfg_txt[64];
         snprintf(app_cfg_txt, sizeof(app_cfg_txt), "Config. %s",
@@ -285,7 +290,7 @@ void system_info_screen_init(lv_obj_t *parent, const system_info_callbacks_t *cb
         lv_obj_t *btn_app_cfg = ui_flex_list_add_button(list, LV_SYMBOL_EDIT, app_cfg_txt);
         if (narrow) {
             lv_obj_set_style_pad_hor(btn_app_cfg, 6, 0);
-            lv_obj_set_style_text_font(btn_app_cfg, &lv_font_montserrat_10, 0);
+            lv_obj_set_style_text_font(btn_app_cfg, &ui_font_10, 0);
         }
         lv_obj_set_style_bg_color(btn_app_cfg, lv_color_make(24, 52, 84), 0);
         lv_obj_set_style_border_color(btn_app_cfg, lv_color_make(0, 86, 165), 0);
@@ -295,7 +300,7 @@ void system_info_screen_init(lv_obj_t *parent, const system_info_callbacks_t *cb
     lv_obj_t *btn_cfg = ui_flex_list_add_button(list, LV_SYMBOL_SETTINGS, "Configuracoes");
     if (narrow) {
         lv_obj_set_style_pad_hor(btn_cfg, 6, 0);
-        lv_obj_set_style_text_font(btn_cfg, &lv_font_montserrat_10, 0);
+        lv_obj_set_style_text_font(btn_cfg, &ui_font_10, 0);
     }
     lv_obj_set_style_bg_color(btn_cfg, lv_color_make(32, 46, 68), 0);
     lv_obj_add_event_cb(btn_cfg, open_settings_cb, LV_EVENT_CLICKED, NULL);
@@ -305,7 +310,7 @@ void system_info_screen_init(lv_obj_t *parent, const system_info_callbacks_t *cb
                                                      narrow ? "Sair p/ Launcher" : "Voltar ao Launcher");
         if (narrow) {
             lv_obj_set_style_pad_hor(btn_exit, 6, 0);
-            lv_obj_set_style_text_font(btn_exit, &lv_font_montserrat_10, 0);
+            lv_obj_set_style_text_font(btn_exit, &ui_font_10, 0);
         }
         lv_obj_set_style_bg_color(btn_exit, lv_color_make(72, 26, 30), 0);
         lv_obj_set_style_border_color(btn_exit, lv_color_make(160, 40, 40), 0);

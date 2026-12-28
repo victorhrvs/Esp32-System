@@ -1,12 +1,16 @@
 #include "ota_screen.h"
+#include "ui_fonts.h"
 #include "ota_service.h"
+#include "ui_fonts.h"
 
 #include <stdio.h>
 #include <string.h>
 #include "esp_log.h"
+#include "ui_fonts.h"
 
 #if !defined(HOST_TESTING) && !defined(PC_SIMULATOR)
 #include "esp_timer.h"
+#include "ui_fonts.h"
 #endif
 
 static const char *TAG = "ota_screen";
@@ -182,20 +186,20 @@ void ota_screen_init(lv_obj_t *parent)
     lv_obj_set_width(s_lbl_ssid, lbl_w);
     lv_obj_set_style_text_align(s_lbl_ssid, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_long_mode(s_lbl_ssid, LV_LABEL_LONG_MODE_WRAP);
-    lv_obj_set_style_text_font(s_lbl_ssid, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_font(s_lbl_ssid, &ui_font_12, 0);
     lv_obj_set_style_text_color(s_lbl_ssid, lv_color_make(240, 240, 240), 0);
 
     s_lbl_pass = lv_label_create(s_card_ready);
     lv_obj_set_width(s_lbl_pass, lbl_w);
     lv_obj_set_style_text_align(s_lbl_pass, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_long_mode(s_lbl_pass, LV_LABEL_LONG_MODE_WRAP);
-    lv_obj_set_style_text_font(s_lbl_pass, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_font(s_lbl_pass, &ui_font_12, 0);
     lv_obj_set_style_text_color(s_lbl_pass, lv_color_make(180, 190, 220), 0);
 
     s_lbl_pin = lv_label_create(s_card_ready);
     lv_obj_set_width(s_lbl_pin, lbl_w);
     lv_obj_set_style_text_align(s_lbl_pin, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_style_text_font(s_lbl_pin, &lv_font_montserrat_16, 0);
+    lv_obj_set_style_text_font(s_lbl_pin, &ui_font_16, 0);
     lv_obj_set_style_text_color(s_lbl_pin, lv_color_make(0, 168, 89), 0);
 
     s_lbl_url = lv_label_create(s_card_ready);
@@ -205,14 +209,14 @@ void ota_screen_init(lv_obj_t *parent)
     lv_obj_set_width(s_lbl_url, lbl_w);
     lv_obj_set_style_text_align(s_lbl_url, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_long_mode(s_lbl_url, LV_LABEL_LONG_MODE_WRAP);
-    lv_obj_set_style_text_font(s_lbl_url, &lv_font_montserrat_10, 0);
+    lv_obj_set_style_text_font(s_lbl_url, &ui_font_10, 0);
     lv_obj_set_style_text_color(s_lbl_url, lv_color_make(150, 160, 185), 0);
 
     s_lbl_timer = lv_label_create(s_card_ready);
     lv_obj_set_width(s_lbl_timer, lbl_w);
     lv_obj_set_style_text_align(s_lbl_timer, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_long_mode(s_lbl_timer, LV_LABEL_LONG_MODE_WRAP);
-    lv_obj_set_style_text_font(s_lbl_timer, &lv_font_montserrat_10, 0);
+    lv_obj_set_style_text_font(s_lbl_timer, &ui_font_10, 0);
     lv_obj_set_style_text_color(s_lbl_timer, lv_color_make(255, 200, 0), 0);
 
     /* Card STATUS (uploading / success / error / locked / expired) */
@@ -231,7 +235,7 @@ void ota_screen_init(lv_obj_t *parent)
     lv_obj_set_hidden(s_card_status, true);
 
     s_lbl_status = lv_label_create(s_card_status);
-    lv_obj_set_style_text_font(s_lbl_status, s_narrow ? &lv_font_montserrat_12 : &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_font(s_lbl_status, s_narrow ? &ui_font_12 : &ui_font_14, 0);
     lv_obj_set_width(s_lbl_status, s_narrow ? (card_w - 20) : 276);
     lv_label_set_long_mode(s_lbl_status, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_style_text_align(s_lbl_status, LV_TEXT_ALIGN_CENTER, 0);
@@ -244,7 +248,7 @@ void ota_screen_init(lv_obj_t *parent)
     lv_obj_set_style_bg_color(s_bar, lv_color_make(0, 168, 89), LV_PART_INDICATOR);
 
     s_lbl_prog = lv_label_create(s_card_status);
-    lv_obj_set_style_text_font(s_lbl_prog, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_font(s_lbl_prog, &ui_font_12, 0);
     lv_obj_set_style_text_color(s_lbl_prog, lv_color_make(180, 190, 220), 0);
 
     s_btn_restart = lv_button_create(s_card_status);
@@ -254,7 +258,7 @@ void ota_screen_init(lv_obj_t *parent)
     lv_obj_add_event_cb(s_btn_restart, restart_btn_cb, LV_EVENT_CLICKED, NULL);
     lv_obj_t *r_lbl = lv_label_create(s_btn_restart);
     lv_label_set_text(r_lbl, "Reiniciar Sessao");
-    lv_obj_set_style_text_font(r_lbl, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_font(r_lbl, &ui_font_12, 0);
     lv_obj_center(r_lbl);
 
     (void)ota_service_start_ota();

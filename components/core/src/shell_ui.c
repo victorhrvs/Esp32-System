@@ -1,21 +1,36 @@
 #include "shell_ui.h"
+#include "ui_fonts.h"
 #include "app_manager.h"
+#include "ui_fonts.h"
 #include "launcher_screen.h"
+#include "ui_fonts.h"
 #include "system_info_screen.h"
+#include "ui_fonts.h"
 #include "settings_screen.h"
+#include "ui_fonts.h"
 #include "bt_config_screen.h"
+#include "ui_fonts.h"
 #include "rotation_screen.h"
+#include "ui_fonts.h"
 #include "advanced_settings_screen.h"
+#include "ui_fonts.h"
 #include "wifi_config_screen.h"
+#include "ui_fonts.h"
 #include "ble_scan_screen.h"
+#include "ui_fonts.h"
 #include "ota_screen.h"
+#include "ui_fonts.h"
 #include "wifi_log_screen.h"
+#include "ui_fonts.h"
 #include "ui_flex_list.h"
+#include "ui_fonts.h"
 #include "ota_service.h"
+#include "ui_fonts.h"
 
 #include <stdio.h>
 #include <string.h>
 #include "esp_log.h"
+#include "ui_fonts.h"
 
 static const char *TAG = "shell_ui";
 
@@ -125,7 +140,7 @@ static int s_sub_depth = 0;
 static lv_obj_t *s_sub_overlay = NULL;
 static lv_obj_t *s_back_btn = NULL;
 
-/* Rastreamento síncrono de swipe no indev (cancela clique de botão sem brigar com slider/lista) */
+/* Rastreamento sÃ­ncrono de swipe no indev (cancela clique de botÃ£o sem brigar com slider/lista) */
 static shell_swipe_tracker_t s_tracker = {0};
 static lv_indev_t *s_active_indev = NULL;
 static lv_indev_t *s_hooked_indevs[MAX_HOOKED_INDEVS] = {0};
@@ -335,7 +350,7 @@ static void build_exit_warning_page(lv_obj_t *parent, const app_desc_t *app)
     lv_obj_set_width(title, card_w - 16);
     lv_obj_set_style_text_align(title, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_long_mode(title, LV_LABEL_LONG_MODE_WRAP);
-    lv_obj_set_style_text_font(title, narrow ? &lv_font_montserrat_14 : &lv_font_montserrat_16, 0);
+    lv_obj_set_style_text_font(title, narrow ? &ui_font_14 : &ui_font_16, 0);
     lv_obj_set_style_text_color(title, lv_color_make(255, 255, 255), 0);
 
     lv_obj_t *desc = lv_label_create(card);
@@ -343,7 +358,7 @@ static void build_exit_warning_page(lv_obj_t *parent, const app_desc_t *app)
     lv_obj_set_width(desc, card_w - 16);
     lv_obj_set_style_text_align(desc, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_long_mode(desc, LV_LABEL_LONG_MODE_WRAP);
-    lv_obj_set_style_text_font(desc, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_font(desc, &ui_font_12, 0);
     lv_obj_set_style_text_color(desc, lv_color_make(235, 210, 210), 0);
 
     lv_obj_t *hint = lv_label_create(card);
@@ -351,7 +366,7 @@ static void build_exit_warning_page(lv_obj_t *parent, const app_desc_t *app)
     lv_obj_set_width(hint, card_w - 16);
     lv_obj_set_style_text_align(hint, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_long_mode(hint, LV_LABEL_LONG_MODE_WRAP);
-    lv_obj_set_style_text_font(hint, &lv_font_montserrat_10, 0);
+    lv_obj_set_style_text_font(hint, &ui_font_10, 0);
     lv_obj_set_style_text_color(hint, lv_color_make(190, 170, 175), 0);
 }
 
@@ -423,7 +438,7 @@ static void render_top_subscreen(void)
     lv_obj_set_style_pad_all(s_sub_overlay, 0, 0);
     lv_obj_set_scrollable(s_sub_overlay, false);
 
-    /* Barra de título com botão < Voltar */
+    /* Barra de tÃ­tulo com botÃ£o < Voltar */
     lv_obj_t *bar = lv_obj_create(s_sub_overlay);
     lv_obj_set_size(bar, dw, 30);
     lv_obj_align(bar, LV_ALIGN_TOP_MID, 0, 0);
@@ -451,11 +466,11 @@ static void render_top_subscreen(void)
 
     lv_obj_t *back_lbl = lv_label_create(back);
     lv_label_set_text(back_lbl, narrow ? LV_SYMBOL_LEFT : (LV_SYMBOL_LEFT " Voltar"));
-    lv_obj_set_style_text_font(back_lbl, &lv_font_montserrat_10, 0);
+    lv_obj_set_style_text_font(back_lbl, &ui_font_10, 0);
     lv_obj_center(back_lbl);
 
     lv_obj_t *title = lv_label_create(bar);
-    lv_obj_set_style_text_font(title, narrow ? &lv_font_montserrat_12 : &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_font(title, narrow ? &ui_font_12 : &ui_font_14, 0);
     lv_obj_set_style_text_color(title, lv_color_make(255, 255, 255), 0);
     if (narrow) {
         lv_obj_set_width(title, dw - 44);
@@ -475,7 +490,7 @@ static void render_top_subscreen(void)
     lv_obj_set_scrollable(body, false);
 
     if (top == SHELL_SUBSCREEN_SETTINGS) {
-        lv_label_set_text(title, "Configuracoes");
+        lv_label_set_text(title, "Configurações");
         settings_screen_callbacks_t scbs = {
             .on_open_wifi_config = on_settings_open_wifi_config,
             .on_open_bt_config = on_settings_open_bt_config,
@@ -496,7 +511,7 @@ static void render_top_subscreen(void)
         lv_label_set_text(title, "Buscar Bluetooth");
         ble_scan_screen_init(body);
     } else if (top == SHELL_SUBSCREEN_ROTATION) {
-        lv_label_set_text(title, "Rotacao");
+        lv_label_set_text(title, "Rotação");
         rotation_screen_callbacks_t rcbs = {
             .has_sensor = s_cfg.has_rotation_sensor,
             .get_auto_rotation = s_cfg.get_auto_rotation,
@@ -506,7 +521,7 @@ static void render_top_subscreen(void)
         };
         rotation_screen_init(body, &rcbs);
     } else if (top == SHELL_SUBSCREEN_ADVANCED) {
-        lv_label_set_text(title, "Config. Avancadas");
+        lv_label_set_text(title, "Config. Avançadas");
         advanced_settings_callbacks_t acbs = {
             .on_open_ota = on_settings_open_ota,
             .on_open_wifi_logs = on_settings_open_wifi_logs,
@@ -567,7 +582,7 @@ static void rebuild_strip_at_col(int desired_col)
     lv_obj_set_style_pad_all(s_tileview, 0, 0);
     lv_obj_set_style_border_width(s_tileview, 0, 0);
     lv_obj_set_scrollbar_mode(s_tileview, LV_SCROLLBAR_MODE_OFF);
-    /* Navegação horizontal controlada exclusivamente pelo detector de swipe (zero tearing) */
+    /* NavegaÃ§Ã£o horizontal controlada exclusivamente pelo detector de swipe (zero tearing) */
     lv_obj_set_scrollable(s_tileview, false);
 
     system_info_callbacks_t sys_cbs = {
@@ -627,7 +642,7 @@ static void rebuild_strip_at_col(int desired_col)
         s_tiles[n + 1] = lv_tileview_add_tile(s_tileview, (uint8_t)(n + 1), 0, LV_DIR_NONE);
         system_info_screen_init(s_tiles[n + 1], &sys_cbs);
 
-        /* Abre sempre na página 1 do app (Col 1) ou preserva desired_col */
+        /* Abre sempre na pÃ¡gina 1 do app (Col 1) ou preserva desired_col */
         int col = (desired_col < 0) ? 1 : desired_col;
         if (col >= s_total_cols) col = s_total_cols - 1;
         s_current_col = col;
@@ -951,6 +966,16 @@ static bool hook_get_multitouch(app_multitouch_state_t *out)
 
 void shell_ui_init(const shell_ui_config_t *cfg)
 {
+    ui_fonts_init();
+    lv_display_t *default_disp = lv_display_get_default();
+    if (default_disp != NULL) {
+        lv_theme_t *th = lv_theme_default_init(default_disp,
+                                               lv_palette_main(LV_PALETTE_BLUE),
+                                               lv_palette_main(LV_PALETTE_RED),
+                                               true,
+                                               &ui_font_12);
+        lv_display_set_theme(default_disp, th);
+    }
     if (cfg != NULL) {
         s_cfg = *cfg;
     } else {
@@ -1618,7 +1643,7 @@ void shell_ui_set_mouse_visible(bool visible)
         if (s_mouse_cursor == NULL) {
             s_mouse_cursor = lv_label_create(lv_layer_sys());
             lv_label_set_text(s_mouse_cursor, LV_SYMBOL_GPS);
-            lv_obj_set_style_text_font(s_mouse_cursor, &lv_font_montserrat_12, 0);
+            lv_obj_set_style_text_font(s_mouse_cursor, &ui_font_12, 0);
             lv_obj_set_style_text_color(s_mouse_cursor, lv_color_make(0, 220, 255), 0);
             lv_obj_set_pos(s_mouse_cursor, s_mouse_x, s_mouse_y);
         }
@@ -1732,7 +1757,7 @@ void shell_ui_show_passkey_popup(uint32_t passkey, const uint8_t mac[6])
     lv_obj_set_width(t, popup_w - 16);
     lv_obj_set_style_text_align(t, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_long_mode(t, LV_LABEL_LONG_MODE_WRAP);
-    lv_obj_set_style_text_font(t, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_font(t, &ui_font_14, 0);
     lv_obj_set_style_text_color(t, lv_color_make(255, 255, 255), 0);
 
     lv_obj_t *code = lv_label_create(s_passkey_popup);
@@ -1752,7 +1777,7 @@ void shell_ui_show_passkey_popup(uint32_t passkey, const uint8_t mac[6])
     lv_obj_set_width(hint, popup_w - 16);
     lv_obj_set_style_text_align(hint, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_long_mode(hint, LV_LABEL_LONG_MODE_WRAP);
-    lv_obj_set_style_text_font(hint, &lv_font_montserrat_10, 0);
+    lv_obj_set_style_text_font(hint, &ui_font_10, 0);
     lv_obj_set_style_text_color(hint, lv_color_make(190, 200, 220), 0);
 
     lv_obj_t *btn = lv_button_create(s_passkey_popup);
@@ -1762,7 +1787,7 @@ void shell_ui_show_passkey_popup(uint32_t passkey, const uint8_t mac[6])
     lv_obj_add_event_cb(btn, passkey_cancel_cb, LV_EVENT_CLICKED, NULL);
     lv_obj_t *bl = lv_label_create(btn);
     lv_label_set_text(bl, "Fechar");
-    lv_obj_set_style_text_font(bl, &lv_font_montserrat_10, 0);
+    lv_obj_set_style_text_font(bl, &ui_font_10, 0);
     lv_obj_center(bl);
 }
 

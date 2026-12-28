@@ -30,6 +30,11 @@
 * **Funções públicas:** `ui_flex_list_create(lv_obj_t *parent)`, `ui_flex_list_add_button(lv_obj_t *list, const char *symbol_icon, const char *txt)`, `ui_flex_list_is_item(lv_obj_t *obj)`.
 * **Notas:** Substitui `lv_list_*`. Itens criados com `ui_flex_list_add_button()` participam da navegação HID (inclusive quando `LV_OBJ_FLAG_CLICKABLE` é removido para itens somente-leitura).
 
+### 1.3b `ui_fonts` — [ui_fonts.h](../../../../components/core/include/ui_fonts.h)
+* **Fontes globais:** `ui_font_10`, `ui_font_12`, `ui_font_14`, `ui_font_16` (cópias de `lv_font_montserrat_*` com `.fallback = &ui_font_latin1_*` para `U+00A0..U+00FF`).
+* **Inicialização:** `ui_fonts_init()` (idempotente; chamado em `shell_ui_init()`).
+* **Gerador:** `tools/gen_ptbr_fonts.c` (Win32 GDI a partir do `Montserrat-Medium.ttf` embutido do LVGL).
+
 ### 1.4 `app_manager` — [app_manager.h](../../../../components/core/include/app_manager.h)
 * **Constantes:** `APP_MAX_COUNT = 12`, `APP_MAX_TRIGGERS = 8`, `APP_MAX_PAGES = 6`.
 * **Enums/Structs:**
