@@ -24,6 +24,7 @@ typedef struct {
     bool pin_bars;
     uint8_t cursor_sens_x10;
     bool natural_scroll;
+    bool edge_scroll;
     uint8_t scroll_speed;
     app_orientation_t orientation;
 } trackpad_config_t;

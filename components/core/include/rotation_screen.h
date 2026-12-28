@@ -1,0 +1,27 @@
+#ifndef ROTATION_SCREEN_H
+#define ROTATION_SCREEN_H
+
+#include <stdbool.h>
+#include <stdint.h>
+#include "lvgl.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct {
+    bool (*has_sensor)(void);
+    bool (*get_auto_rotation)(void);
+    void (*set_auto_rotation)(bool enabled);
+    uint16_t (*get_rotation)(void);
+    uint16_t (*on_toggle_rotation)(void);
+} rotation_screen_callbacks_t;
+
+void rotation_screen_init(lv_obj_t *parent, const rotation_screen_callbacks_t *cbs);
+void rotation_screen_deinit(void);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* ROTATION_SCREEN_H */

@@ -36,6 +36,16 @@ TEST_CASE("system_config persiste rotacao e brilho", "[storage_service]")
     TEST_ASSERT_EQUAL_UINT8(73, system_config_load_brightness(50));
 }
 
+TEST_CASE("system_config persiste auto_rotation", "[storage_service]")
+{
+    TEST_ASSERT_TRUE(system_config_save_auto_rotation(false));
+    TEST_ASSERT_FALSE(system_config_load_auto_rotation(true));
+    TEST_ASSERT_TRUE(system_config_save_auto_rotation(true));
+    TEST_ASSERT_TRUE(system_config_load_auto_rotation(false));
+    TEST_ASSERT_TRUE(system_config_save_auto_rotation(false));
+    TEST_ASSERT_FALSE(system_config_load_auto_rotation(true));
+}
+
 TEST_CASE("system_config persiste auto-reconnect HID", "[storage_service]")
 {
     TEST_ASSERT_TRUE(system_config_save_hid_auto_reconnect(true));

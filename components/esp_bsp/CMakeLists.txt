@@ -1,4 +1,9 @@
 if(NOT IDF_TARGET STREQUAL "linux")
+set(BSP_SD_REQUIRES esp_driver_sdmmc)
+if(IDF_TARGET STREQUAL "esp32c6")
+    set(BSP_SD_REQUIRES esp_driver_sdspi)
+endif()
+
 idf_component_register(
     SRCS
         "bsp_spi.c"
@@ -8,13 +13,14 @@ idf_component_register(
         "bsp_sdcard.c"
         "bsp_battery.c"
         "bsp_button.c"
+        "bsp_qmi8658.c"
     INCLUDE_DIRS "."
     REQUIRES
         esp_driver_gpio
         esp_driver_spi
         esp_driver_i2c
         esp_driver_ledc
-        esp_driver_sdmmc
+        ${BSP_SD_REQUIRES}
         esp_adc
         esp_lcd
         fatfs

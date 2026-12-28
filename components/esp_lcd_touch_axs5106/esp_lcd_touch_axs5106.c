@@ -6,6 +6,7 @@
 #include "esp_err.h"
 #include "esp_log.h"
 #include "esp_check.h"
+#include "esp_timer.h"
 #include "driver/gpio.h"
 
 static const char *TAG = "esp_lcd_touch_axs5106";
@@ -18,6 +19,7 @@ static i2c_master_dev_handle_t s_dev_handle = NULL;
 static uint8_t s_last_points = 0;
 static uint16_t s_last_x[2] = {0, 0};
 static uint16_t s_last_y[2] = {0, 0};
+static int64_t s_last_read_us = 0;
 
 static esp_err_t esp_lcd_touch_axs5106_read_data(esp_lcd_touch_handle_t tp);
 static bool esp_lcd_touch_axs5106_get_xy(esp_lcd_touch_handle_t tp,
@@ -89,21 +91,28 @@ static esp_err_t esp_lcd_touch_axs5106_read_data(esp_lcd_touch_handle_t tp)
 {
     ESP_RETURN_ON_FALSE(tp != NULL, ESP_ERR_INVALID_ARG, TAG, "tp is NULL");
 
+    static esp_err_t s_last_i2c_err = ESP_OK;
     uint8_t data[TOUCH_AXS5106_READ_LEN] = {0};
     esp_err_t err = touch_axs5106_i2c_read(TOUCH_AXS5106_TOUCH_POINTS_REG, data, sizeof(data));
     if (err != ESP_OK) {
+        if (err != s_last_i2c_err) {
+            ESP_LOGW(TAG, "AXS5106 I2C read error: %s", esp_err_to_name(err));
+            s_last_i2c_err = err;
+        }
         portENTER_CRITICAL(&tp->data.lock);
         tp->data.points = 0;
         s_last_points = 0;
         portEXIT_CRITICAL(&tp->data.lock);
         return err;
     }
+    s_last_i2c_err = ESP_OK;
 
     uint8_t points = data[1] & 0x0F;
     if (points == 0) {
         portENTER_CRITICAL(&tp->data.lock);
         tp->data.points = 0;
         s_last_points = 0;
+        s_last_read_us = esp_timer_get_time();
         portEXIT_CRITICAL(&tp->data.lock);
         return ESP_OK;
     }
@@ -115,6 +124,7 @@ static esp_err_t esp_lcd_touch_axs5106_read_data(esp_lcd_touch_handle_t tp)
     portENTER_CRITICAL(&tp->data.lock);
     tp->data.points = points;
     s_last_points = points;
+    s_last_read_us = esp_timer_get_time();
     for (size_t i = 0; i < points; i++) {
         uint16_t rx = (uint16_t)(((uint16_t)(data[2 + i * 6] & 0x0F) << 8) | data[3 + i * 6]);
         uint16_t ry = (uint16_t)(((uint16_t)(data[4 + i * 6] & 0x0F) << 8) | data[5 + i * 6]);
@@ -173,6 +183,29 @@ uint8_t esp_lcd_touch_axs5106_get_last_points(esp_lcd_touch_handle_t tp,
     return count;
 }
 
+uint8_t esp_lcd_touch_axs5106_poll_points(esp_lcd_touch_handle_t tp,
+                                          uint16_t out_x[2],
+                                          uint16_t out_y[2],
+                                          uint32_t max_age_us)
+{
+    if (tp == NULL || out_x == NULL || out_y == NULL) {
+        return 0;
+    }
+
+    uint8_t active_points = 0;
+    int64_t last_us = 0;
+    portENTER_CRITICAL(&tp->data.lock);
+    active_points = s_last_points;
+    last_us = s_last_read_us;
+    portEXIT_CRITICAL(&tp->data.lock);
+
+    if (active_points > 0 && (esp_timer_get_time() - last_us) >= (int64_t)max_age_us) {
+        (void)esp_lcd_touch_axs5106_read_data(tp);
+    }
+
+    return esp_lcd_touch_axs5106_get_last_points(tp, out_x, out_y);
+}
+
 static bool esp_lcd_touch_axs5106_get_xy(esp_lcd_touch_handle_t tp,
                                          uint16_t *x,
                                          uint16_t *y,
@@ -224,7 +257,11 @@ static esp_err_t touch_axs5106_i2c_read(uint8_t reg, uint8_t *data, size_t len)
 {
     ESP_RETURN_ON_FALSE(s_dev_handle != NULL && data != NULL && len > 0,
                         ESP_ERR_INVALID_ARG, TAG, "invalid i2c read arg");
-    return i2c_master_transmit_receive(s_dev_handle, &reg, 1, data, len, TOUCH_AXS5106_I2C_TIMEOUT_MS);
+    esp_err_t ret = i2c_master_transmit(s_dev_handle, &reg, 1, TOUCH_AXS5106_I2C_TIMEOUT_MS);
+    if (ret != ESP_OK) {
+        return ret;
+    }
+    return i2c_master_receive(s_dev_handle, data, len, TOUCH_AXS5106_I2C_TIMEOUT_MS);
 }
 
 static esp_err_t touch_axs5106_reset(esp_lcd_touch_handle_t tp)
@@ -233,7 +270,7 @@ static esp_err_t touch_axs5106_reset(esp_lcd_touch_handle_t tp)
         ESP_RETURN_ON_ERROR(gpio_set_level(tp->config.rst_gpio_num, tp->config.levels.reset), TAG, "RST assert failed");
         vTaskDelay(pdMS_TO_TICKS(10));
         ESP_RETURN_ON_ERROR(gpio_set_level(tp->config.rst_gpio_num, !tp->config.levels.reset), TAG, "RST release failed");
-        vTaskDelay(pdMS_TO_TICKS(20));
+        vTaskDelay(pdMS_TO_TICKS(50));
     }
     return ESP_OK;
 }

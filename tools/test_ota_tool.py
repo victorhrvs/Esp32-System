@@ -289,6 +289,23 @@ class TestOtaTool(unittest.TestCase):
         with self.assertRaises(ota_tool.OtaToolError):
             ota_tool.validate_firmware_bin(too_big, max_size_bytes=2031616)
 
+    def test_validate_firmware_bin_esp32c6_and_s3_chip_id(self) -> None:
+        args = ota_tool.build_arg_parser().parse_args(["--chip", "esp32c6", "--flash"])
+        self.assertEqual("esp32c6", args.chip)
+
+        c6_bin = self._write_tmp(make_fake_bin(size=512, chip_id=0x000D))
+        s3_bin = self._write_tmp(make_fake_bin(size=512, chip_id=0x0009))
+
+        info_c6 = ota_tool.validate_firmware_bin(c6_bin, max_size_bytes=3670016, expected_chip="esp32c6")
+        self.assertEqual(512, info_c6.size_bytes)
+        with self.assertRaises(ota_tool.OtaToolError):
+            ota_tool.validate_firmware_bin(s3_bin, max_size_bytes=3670016, expected_chip="esp32c6")
+
+        info_s3 = ota_tool.validate_firmware_bin(s3_bin, max_size_bytes=4194304, expected_chip="esp32s3")
+        self.assertEqual(512, info_s3.size_bytes)
+        with self.assertRaises(ota_tool.OtaToolError):
+            ota_tool.validate_firmware_bin(c6_bin, max_size_bytes=4194304, expected_chip="esp32s3")
+
 
 if __name__ == "__main__":
     unittest.main()

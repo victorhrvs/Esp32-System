@@ -20,6 +20,11 @@ import requests
 
 EXPECTED_PROJECT_NAME = "esp32s3_system"
 EXPECTED_CHIP_ID_ESP32S3 = 0x0009
+EXPECTED_CHIP_ID_ESP32C6 = 0x000D
+CHIP_IDS = {
+    "esp32s3": EXPECTED_CHIP_ID_ESP32S3,
+    "esp32c6": EXPECTED_CHIP_ID_ESP32C6,
+}
 ESP_IMAGE_MAGIC = 0xE9
 ESP_APP_DESC_MAGIC = 0xABCD5432
 MIN_HEADER_LEN = 288
@@ -63,7 +68,13 @@ def validate_firmware_bin(
     bin_path: str,
     max_size_bytes: int = DEFAULT_MAX_OTA_BYTES,
     expected_project: str = EXPECTED_PROJECT_NAME,
+    expected_chip: str = "esp32s3",
 ) -> FirmwareInfo:
+    if expected_chip not in CHIP_IDS:
+        raise OtaToolError(
+            f"Target desconhecido: '{expected_chip}' (suportados: {', '.join(CHIP_IDS)})."
+        )
+    expected_chip_id = CHIP_IDS[expected_chip]
     if not bin_path or not os.path.isfile(bin_path):
         raise OtaToolError(f"Arquivo .bin nao encontrado: {bin_path}")
 
@@ -91,9 +102,9 @@ def validate_firmware_bin(
         raise OtaToolError(f"Magic byte invalido: 0x{magic:02X} (esperado 0xE9).")
 
     (chip_id,) = struct.unpack_from("<H", header, 12)
-    if chip_id != EXPECTED_CHIP_ID_ESP32S3:
+    if chip_id != expected_chip_id:
         raise OtaToolError(
-            f"Chip ID invalido: 0x{chip_id:04X} (esperado ESP32-S3 0x0009)."
+            f"Chip ID invalido: 0x{chip_id:04X} (esperado {expected_chip} 0x{expected_chip_id:04X})."
         )
 
     (app_magic,) = struct.unpack_from("<I", header, 32)
@@ -535,6 +546,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--bin", dest="bin_path", default="build/esp32s3_system.bin", help="Caminho do .bin")
     p.add_argument("--max-size", dest="max_size", type=int, default=DEFAULT_MAX_OTA_BYTES,
                    help="Tamanho maximo da particao OTA em bytes (padrao: 4194304)")
+    p.add_argument("--chip", choices=sorted(CHIP_IDS.keys()), default="esp32s3",
+                   help="Chip alvo esperado no header do .bin (padrao: esp32s3)")
     p.add_argument("--host", default=DEFAULT_HOST, help="IP do SoftAP (padrao: 192.168.4.1)")
     p.add_argument("--ssid", default="", help="SSID exibido na tela do ESP32-S3 (ESP32-OTA-XXXX)")
     p.add_argument("--password", default="", help="Senha WPA2 de 8 chars exibida na tela")
@@ -551,7 +564,11 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     fw: Optional[FirmwareInfo] = None
     if args.flash:
-        fw = validate_firmware_bin(args.bin_path, max_size_bytes=args.max_size)
+        fw = validate_firmware_bin(
+            args.bin_path,
+            max_size_bytes=args.max_size,
+            expected_chip=args.chip,
+        )
         print(
             f"[BIN] OK: project={fw.project_name} ver={fw.version} "
             f"size={fw.size_bytes} B ({fw.size_bytes / 1024:.1f} KB) "

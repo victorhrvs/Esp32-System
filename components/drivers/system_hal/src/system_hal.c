@@ -89,7 +89,14 @@ bool system_hal_get_info(system_hal_info_t *out)
 
     esp_chip_info_t chip_info;
     esp_chip_info(&chip_info);
-    snprintf(out->chip_name, sizeof(out->chip_name), "ESP32-S3 (%d cores)", chip_info.cores);
+    const char *model_str = "ESP32";
+    switch (chip_info.model) {
+        case CHIP_ESP32S3: model_str = "ESP32-S3"; break;
+        case CHIP_ESP32C6: model_str = "ESP32-C6"; break;
+        default: break;
+    }
+    snprintf(out->chip_name, sizeof(out->chip_name), "%s (%d %s)",
+             model_str, chip_info.cores, (chip_info.cores == 1) ? "core" : "cores");
     out->cpu_freq_mhz = (uint32_t)(esp_clk_cpu_freq() / 1000000);
 
     if (s_temp_handle != NULL) {

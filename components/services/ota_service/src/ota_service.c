@@ -818,8 +818,8 @@ ota_image_check_result_t ota_service_validate_image_header(const uint8_t *buf,
     if (buf[0] != 0xE9U) {
         return OTA_IMG_ERR_MAGIC;
     }
-    /* ESP-IDF esp_image_header_t: chip_id @ offset 12 (ESP32-S3 = 0x0009) */
-    if (read_le16(buf + 12) != 0x0009U) {
+    /* ESP-IDF esp_image_header_t: chip_id @ offset 12 (S3 = 0x0009, C6 = 0x000D) */
+    if (read_le16(buf + 12) != OTA_EXPECTED_CHIP_ID) {
         return OTA_IMG_ERR_CHIP;
     }
     /* esp_image_header_t (24 B) + esp_image_segment_header_t (8 B) = 32 B */
@@ -1312,7 +1312,11 @@ static const char *img_err_msg(ota_image_check_result_t res)
         case OTA_IMG_ERR_TOO_SHORT: return "Cabecalho incompleto";
         case OTA_IMG_ERR_SIZE:      return "Tamanho de imagem invalido";
         case OTA_IMG_ERR_MAGIC:     return "Magic byte != 0xE9";
+#if defined(CONFIG_IDF_TARGET_ESP32C6)
+        case OTA_IMG_ERR_CHIP:      return "Chip != ESP32-C6";
+#else
         case OTA_IMG_ERR_CHIP:      return "Chip != ESP32-S3";
+#endif
         case OTA_IMG_ERR_APP_DESC:  return "esp_app_desc invalido";
         case OTA_IMG_ERR_PROJECT:   return "Projeto != esp32s3_system";
         default:                    return "Imagem invalida";

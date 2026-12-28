@@ -2,6 +2,7 @@ idf_component_register(
     SRCS
         "src/app_manager.c"
         "src/screen_power.c"
+        "src/auto_rotate.c"
         "src/hid_input.c"
         "src/ui_flex_list.c"
         "src/ui_keyboard.c"
@@ -9,6 +10,7 @@ idf_component_register(
         "src/launcher_screen.c"
         "src/system_info_screen.c"
         "src/settings_screen.c"
+        "src/rotation_screen.c"
         "src/wifi_config_screen.c"
         "src/ble_scan_screen.c"
         "src/ota_screen.c"

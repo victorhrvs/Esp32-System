@@ -14,6 +14,8 @@
 
 static lv_display_t *s_disp = NULL;
 static uint16_t s_cur_rot = 90U;
+static bool s_has_rot_sensor = true;
+static bool s_auto_rot = false;
 static uint8_t s_brightness = 65U;
 static bool s_trigger_pending = false;
 
@@ -69,6 +71,7 @@ void pc_mocks_init(lv_display_t *disp)
     s_disp = disp;
     (void)s_disp;
     s_cur_rot = system_config_load_rotation(90U);
+    s_auto_rot = s_has_rot_sensor && system_config_load_auto_rotation(false);
     s_brightness = system_config_load_brightness(65U);
     system_hal_set_provider(mock_sys_hal_provider);
     if (s_cur_rot != 90U) {
@@ -103,9 +106,41 @@ void pc_mocks_set_rotation(uint16_t deg)
 
 uint16_t pc_mocks_toggle_rotation(void)
 {
+    if (s_auto_rot) {
+        s_auto_rot = false;
+        (void)system_config_save_auto_rotation(false);
+    }
     uint16_t next = (uint16_t)((s_cur_rot + 90U) % 360U);
     pc_mocks_set_rotation(next);
     return s_cur_rot;
+}
+
+bool pc_mocks_has_rotation_sensor(void)
+{
+    return s_has_rot_sensor;
+}
+
+void pc_mocks_set_has_rotation_sensor(bool has_sensor)
+{
+    s_has_rot_sensor = has_sensor;
+    if (!has_sensor) {
+        s_auto_rot = false;
+    }
+}
+
+bool pc_mocks_get_auto_rotation(void)
+{
+    return (s_has_rot_sensor && s_auto_rot);
+}
+
+void pc_mocks_set_auto_rotation(bool enabled)
+{
+    if (!s_has_rot_sensor) {
+        s_auto_rot = false;
+        return;
+    }
+    s_auto_rot = enabled;
+    (void)system_config_save_auto_rotation(enabled);
 }
 
 uint8_t pc_mocks_get_brightness(void)

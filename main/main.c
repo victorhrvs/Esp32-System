@@ -36,6 +36,7 @@ void app_main(void)
 #include "bsp_display.h"
 #include "bsp_touch.h"
 #include "bsp_battery.h"
+#include "bsp_qmi8658.h"
 #include "storage_service.h"
 #include "system_config_storage.h"
 #include "ble_service.h"
@@ -45,6 +46,7 @@ void app_main(void)
 #include "app_manager.h"
 #include "shell_ui.h"
 #include "screen_power.h"
+#include "auto_rotate.h"
 #include "app_example.h"
 #include "app_obd2.h"
 #include "app_trackpad.h"
@@ -67,6 +69,12 @@ static lv_display_t *s_disp = NULL;
 static uint16_t s_boot_rotation = 90U;
 static uint16_t s_current_rotation = 90U;
 static uint8_t s_brightness = 60U;
+static bool s_has_imu = false;
+static bool s_auto_rotation = false;
+static bool s_imu_hw_enabled = false;
+static app_orientation_t s_orientation_override = APP_ORIENTATION_SYSTEM;
+static auto_rotate_state_t s_auto_rotate = {0};
+static uint32_t s_last_imu_poll_ms = 0;
 
 static volatile uint32_t s_last_activity_ms = 0;
 static volatile bool s_screen_on = true;
@@ -233,18 +241,52 @@ static uint16_t cb_get_rotation(void)
     return s_current_rotation;
 }
 
+static bool cb_has_rotation_sensor(void)
+{
+    return s_has_imu;
+}
+
+static bool cb_get_auto_rotation(void)
+{
+    return (s_has_imu && s_auto_rotation);
+}
+
+static void cb_set_auto_rotation(bool enabled)
+{
+    if (!s_has_imu) {
+        s_auto_rotation = false;
+        return;
+    }
+    s_auto_rotation = enabled;
+    (void)system_config_save_auto_rotation(enabled);
+    auto_rotate_reset(&s_auto_rotate, s_current_rotation);
+    bool want_imu = enabled && s_screen_on &&
+                    (s_orientation_override == APP_ORIENTATION_SYSTEM) &&
+                    !shell_ui_is_keyboard_open();
+    bsp_qmi8658_set_enabled(want_imu);
+    s_imu_hw_enabled = want_imu;
+}
+
 static uint16_t cb_toggle_rotation(void)
 {
+    if (s_auto_rotation) {
+        s_auto_rotation = false;
+        (void)system_config_save_auto_rotation(false);
+        bsp_qmi8658_set_enabled(false);
+        s_imu_hw_enabled = false;
+    }
     uint16_t next = (uint16_t)((s_current_rotation + 90U) % 360U);
     s_current_rotation = next;
     (void)system_config_save_rotation(next);
     apply_display_rotation_deg(next);
+    auto_rotate_reset(&s_auto_rotate, s_current_rotation);
     on_user_activity();
     return s_current_rotation;
 }
 
 static void cb_set_orientation(app_orientation_t orient)
 {
+    s_orientation_override = orient;
     if (orient == APP_ORIENTATION_PORTRAIT_0) {
         apply_display_rotation_deg(0U);
     } else if (orient == APP_ORIENTATION_PORTRAIT_180) {
@@ -253,6 +295,7 @@ static void cb_set_orientation(app_orientation_t orient)
         apply_display_rotation_deg(90U);
     } else {
         apply_display_rotation_deg(s_current_rotation);
+        auto_rotate_reset(&s_auto_rotate, s_current_rotation);
     }
     on_user_activity();
 }
@@ -265,9 +308,12 @@ static bool cb_get_multitouch(app_multitouch_state_t *out)
     memset(out, 0, sizeof(*out));
     uint16_t raw_x[2] = {0, 0};
     uint16_t raw_y[2] = {0, 0};
-    uint8_t cnt = esp_lcd_touch_axs5106_get_last_points(s_touch_handle, raw_x, raw_y);
+    uint8_t cnt = esp_lcd_touch_axs5106_poll_points(s_touch_handle, raw_x, raw_y, 8000U);
     if (cnt > 2U) {
         cnt = 2U;
+    }
+    if (cnt > 0U) {
+        on_user_activity();
     }
     out->count = cnt;
     for (uint8_t i = 0; i < cnt; i++) {
@@ -350,8 +396,10 @@ static void screen_power_task(void *arg)
         ota_service_tick(t);
 
         bool keep_on = app_manager_wants_keep_screen_on() || shell_ui_wants_keep_screen_on();
-        bool desired = screen_power_evaluate(t,
-                                             s_last_activity_ms,
+        uint32_t last_act = s_last_activity_ms;
+        uint32_t eval_now = now_ms();
+        bool desired = screen_power_evaluate(eval_now,
+                                             last_act,
                                              SCREEN_POWER_DEFAULT_TIMEOUT_MS,
                                              keep_on,
                                              s_screen_on);
@@ -361,6 +409,41 @@ static void screen_power_task(void *arg)
             ESP_LOGI(TAG, "Backlight -> %s", desired ? "ON" : "OFF");
         }
 
+        bool want_imu = s_has_imu && s_auto_rotation && s_screen_on &&
+                        (s_orientation_override == APP_ORIENTATION_SYSTEM) &&
+                        !shell_ui_is_keyboard_open();
+        if (want_imu != s_imu_hw_enabled) {
+            bsp_qmi8658_set_enabled(want_imu);
+            s_imu_hw_enabled = want_imu;
+            if (want_imu) {
+                auto_rotate_reset(&s_auto_rotate, s_current_rotation);
+                s_last_imu_poll_ms = eval_now;
+            }
+        }
+        if (want_imu && (uint32_t)(eval_now - s_last_imu_poll_ms) >= 100U) {
+            s_last_imu_poll_ms = eval_now;
+            float ax = 0.0f, ay = 0.0f, az = 0.0f;
+            if (bsp_qmi8658_read_accel_g(&ax, &ay, &az)) {
+                uint16_t new_deg = s_current_rotation;
+                if (auto_rotate_step(&s_auto_rotate, ax, ay, az, eval_now, &new_deg)) {
+                    if (lvgl_port_lock(100)) {
+                        if (s_auto_rotation &&
+                            s_orientation_override == APP_ORIENTATION_SYSTEM &&
+                            !shell_ui_is_keyboard_open()) {
+                            uint16_t prev_deg = s_current_rotation;
+                            s_current_rotation = new_deg;
+                            apply_display_rotation_deg(new_deg);
+                            shell_ui_on_rotation_changed();
+                            on_user_activity();
+                            ESP_LOGI(TAG, "Auto-rotate: %u -> %u deg (ax=%.2f ay=%.2f az=%.2f)",
+                                     (unsigned)prev_deg, (unsigned)new_deg, ax, ay, az);
+                        }
+                        lvgl_port_unlock();
+                    }
+                }
+            }
+        }
+
         (void)esp_task_wdt_reset();
         vTaskDelay(pdMS_TO_TICKS(50));
     }
@@ -368,7 +451,11 @@ static void screen_power_task(void *arg)
 
 void app_main(void)
 {
+#if CONFIG_IDF_TARGET_ESP32C6
+    ESP_LOGI(TAG, "Booting Waveshare ESP32-C6-Touch-LCD-1.47 Modular System");
+#else
     ESP_LOGI(TAG, "Booting Waveshare ESP32-S3-Touch-LCD-1.47 Modular System");
+#endif
 
     (void)setenv("TZ", SYS_TIMEZONE, 1);
     tzset();
@@ -393,6 +480,11 @@ void app_main(void)
     bsp_display_brightness_init();
     bsp_display_set_brightness(s_brightness);
     bsp_touch_init(&s_touch_handle, i2c_bus, BSP_LCD_H_RES, BSP_LCD_V_RES, s_boot_rotation);
+    s_has_imu = bsp_qmi8658_init(i2c_bus);
+    s_auto_rotation = s_has_imu && system_config_load_auto_rotation(false);
+    auto_rotate_init(&s_auto_rotate, s_current_rotation, AUTO_ROTATE_DEFAULT_DEBOUNCE_MS);
+    bsp_qmi8658_set_enabled(s_auto_rotation);
+    s_imu_hw_enabled = s_auto_rotation;
     (void)storage_service_sdcard_init();
     bsp_battery_init();
     bsp_button_init();
@@ -407,10 +499,15 @@ void app_main(void)
     };
     ESP_ERROR_CHECK(lvgl_port_init(&lvgl_cfg));
 
+#if CONFIG_IDF_TARGET_ESP32C6
+    #define MAIN_LVGL_BUF_LINES 20
+#else
+    #define MAIN_LVGL_BUF_LINES 43
+#endif
     const lvgl_port_display_cfg_t disp_cfg = {
         .io_handle = s_io_handle,
         .panel_handle = s_panel_handle,
-        .buffer_size = BSP_LCD_V_RES * 43,
+        .buffer_size = BSP_LCD_V_RES * MAIN_LVGL_BUF_LINES,
         .double_buffer = true,
         .hres = BSP_LCD_V_RES,
         .vres = BSP_LCD_H_RES,
@@ -418,8 +515,8 @@ void app_main(void)
         .color_format = LV_COLOR_FORMAT_RGB565_SWAPPED,
         .rotation = {
             .swap_xy = true,
-            .mirror_x = (s_boot_rotation == 270U),
-            .mirror_y = (s_boot_rotation == 90U),
+            .mirror_x = (s_boot_rotation == 90U),
+            .mirror_y = (s_boot_rotation == 270U),
         },
         .flags = {
             .buff_dma = true,
@@ -454,6 +551,9 @@ void app_main(void)
         shell_ui_config_t ui_cfg = {
             .get_rotation = cb_get_rotation,
             .on_toggle_rotation = cb_toggle_rotation,
+            .has_rotation_sensor = cb_has_rotation_sensor,
+            .get_auto_rotation = cb_get_auto_rotation,
+            .set_auto_rotation = cb_set_auto_rotation,
             .get_brightness = cb_get_brightness,
             .on_set_brightness = cb_set_brightness,
             .on_user_activity = on_user_activity,

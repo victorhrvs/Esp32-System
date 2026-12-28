@@ -13,6 +13,7 @@ static const char *TAG = "trackpad_storage";
 #define TRK_KEY_PIN       "pin_bars"
 #define TRK_KEY_SENS      "sens_x10"
 #define TRK_KEY_NAT_SCR   "nat_scr"
+#define TRK_KEY_EDGE_SCR  "edge_scr"
 #define TRK_KEY_SCR_SPD   "scr_spd"
 #define TRK_KEY_ORIENT    "orient"
 #define TRK_KEY_ADDR      "ble_addr"
@@ -64,6 +65,7 @@ void trackpad_storage_defaults(trackpad_config_t *out_cfg)
     out_cfg->pin_bars = false;
     out_cfg->cursor_sens_x10 = TRACKPAD_SENS_DEFAULT_X10;
     out_cfg->natural_scroll = true;
+    out_cfg->edge_scroll = true;
     out_cfg->scroll_speed = TRACKPAD_SCROLL_SPD_DEFAULT;
     out_cfg->orientation = APP_ORIENTATION_SYSTEM;
 }
@@ -126,6 +128,9 @@ bool trackpad_storage_load_config(trackpad_config_t *out_cfg)
     if (nvs_get_u8(h, TRK_KEY_NAT_SCR, &v) == ESP_OK) {
         out_cfg->natural_scroll = (v != 0U);
     }
+    if (nvs_get_u8(h, TRK_KEY_EDGE_SCR, &v) == ESP_OK) {
+        out_cfg->edge_scroll = (v != 0U);
+    }
     if (nvs_get_u8(h, TRK_KEY_SCR_SPD, &v) == ESP_OK) {
         out_cfg->scroll_speed = trackpad_storage_clamp_scroll_speed((int)v);
     }
@@ -150,6 +155,7 @@ bool trackpad_storage_save_config(const trackpad_config_t *cfg)
         .pin_bars = cfg->pin_bars,
         .cursor_sens_x10 = trackpad_storage_clamp_sens((int)cfg->cursor_sens_x10),
         .natural_scroll = cfg->natural_scroll,
+        .edge_scroll = cfg->edge_scroll,
         .scroll_speed = trackpad_storage_clamp_scroll_speed((int)cfg->scroll_speed),
         .orientation = trackpad_storage_sanitize_orientation((int)cfg->orientation),
     };
@@ -164,6 +170,7 @@ bool trackpad_storage_save_config(const trackpad_config_t *cfg)
     err |= nvs_set_u8(h, TRK_KEY_PIN, clean.pin_bars ? 1U : 0U);
     err |= nvs_set_u8(h, TRK_KEY_SENS, clean.cursor_sens_x10);
     err |= nvs_set_u8(h, TRK_KEY_NAT_SCR, clean.natural_scroll ? 1U : 0U);
+    err |= nvs_set_u8(h, TRK_KEY_EDGE_SCR, clean.edge_scroll ? 1U : 0U);
     err |= nvs_set_u8(h, TRK_KEY_SCR_SPD, clean.scroll_speed);
     err |= nvs_set_u8(h, TRK_KEY_ORIENT, (uint8_t)clean.orientation);
     if (err == ESP_OK) {

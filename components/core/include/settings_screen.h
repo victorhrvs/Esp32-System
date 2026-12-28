@@ -9,10 +9,9 @@ extern "C" {
 #endif
 
 typedef struct {
-    uint16_t (*get_rotation)(void);
-    uint16_t (*on_toggle_rotation)(void);
     void (*on_open_wifi_config)(void);
     void (*on_open_ble_scan)(void);
+    void (*on_open_rotation)(void);
     void (*on_open_ota)(void);
     void (*on_open_wifi_logs)(void);
 } settings_screen_callbacks_t;

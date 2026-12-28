@@ -63,8 +63,8 @@ static void build_valid_header(uint8_t *buf, const char *proj_name, const char *
 {
     memset(buf, 0, OTA_IMG_HEADER_MIN_LEN);
     buf[0] = 0xE9U;
-    buf[12] = 0x09U; /* ESP32-S3 LE16 */
-    buf[13] = 0x00U;
+    buf[12] = (uint8_t)(OTA_EXPECTED_CHIP_ID & 0xFFU);
+    buf[13] = (uint8_t)((OTA_EXPECTED_CHIP_ID >> 8) & 0xFFU);
     /* ESP_APP_DESC_MAGIC_WORD = 0xABCD5432 LE32 */
     buf[32] = 0x32U; buf[33] = 0x54U; buf[34] = 0xCDU; buf[35] = 0xABU;
     if (ver != NULL) {

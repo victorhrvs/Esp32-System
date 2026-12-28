@@ -12,8 +12,11 @@ bool screen_power_evaluate(uint32_t now_ms,
     if (timeout_ms == 0U) {
         return is_currently_on;
     }
-    uint32_t elapsed = (uint32_t)(now_ms - last_activity_ms);
-    if (elapsed >= timeout_ms) {
+    int32_t delta = (int32_t)(now_ms - last_activity_ms);
+    if (delta < 0) {
+        return true;
+    }
+    if ((uint32_t)delta >= timeout_ms) {
         return false;
     }
     return true;

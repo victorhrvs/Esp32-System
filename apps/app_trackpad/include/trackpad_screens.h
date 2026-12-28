@@ -21,6 +21,8 @@ typedef struct {
     uint8_t ble_addr[6];
 
     lv_obj_t *pad_card;
+    lv_obj_t *touch_halo;
+    lv_obj_t *touch_core;
     lv_obj_t *top_bar;
     lv_obj_t *bottom_bar;
     lv_obj_t *top_progress_line;
@@ -41,11 +43,18 @@ typedef struct {
     int16_t prev_touch_x;
     int16_t prev_touch_y;
     bool two_finger_active;
+    bool edge_scroll_active;
     bool prev_pinned_layout;
     ble_hid_mouse_state_t rendered_ble_state;
     bool rendered_pin_state;
     bool rendered_top_vis;
     bool rendered_bottom_vis;
+    uint32_t last_halo_update_ms;
+    bool rendered_touch_active;
+    bool rendered_two_finger;
+    bool rendered_edge_scroll;
+    int16_t rendered_halo_x;
+    int16_t rendered_halo_y;
     int32_t last_dx;
     int32_t last_dy;
     int32_t last_wheel;
@@ -63,6 +72,7 @@ typedef struct {
     lv_obj_t *sw_pin;
     lv_obj_t *sl_sens;
     lv_obj_t *lbl_sens_val;
+    lv_obj_t *sw_edge_scroll;
     lv_obj_t *sw_nat_scroll;
     lv_obj_t *sl_scroll_spd;
     lv_obj_t *lbl_scroll_spd_val;

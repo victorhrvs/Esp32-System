@@ -287,3 +287,92 @@ TEST_CASE("app_trackpad ciclo de vida inicia e encerra modo BLE exclusivo", "[ap
     trackpad_storage_reset_for_test();
     ble_service_reset_for_test();
 }
+
+TEST_CASE("trackpad_engine edge scroll funciona em paisagem e retrato e respeita toggle", "[app_trackpad]")
+{
+    trackpad_engine_t eng;
+    trackpad_engine_out_t out;
+
+    /* 1. Paisagem 320x172: faixa direita = 28px (x >= 292) */
+    TEST_ASSERT_EQUAL_INT(28, trackpad_engine_edge_scroll_width(320, true));
+    TEST_ASSERT_EQUAL_INT(24, trackpad_engine_edge_scroll_width(172, true));
+    TEST_ASSERT_EQUAL_INT(0, trackpad_engine_edge_scroll_width(320, false));
+
+    trackpad_engine_cfg_t cfg = {
+        .disp_w = 320,
+        .disp_h = 172,
+        .pin_bars = false,
+        .cursor_sens_x10 = 15U,
+        .natural_scroll = true,
+        .edge_scroll = true,
+        .scroll_speed = 3U,
+    };
+    trackpad_engine_init(&eng, &cfg);
+
+    app_multitouch_state_t edge_down = {.count = 1, .x = {305, 0}, .y = {120, 0}};
+    app_multitouch_state_t up = {.count = 0};
+    trackpad_engine_step(&eng, &edge_down, 100, &out);
+    TEST_ASSERT_TRUE(out.edge_scroll_active);
+    TEST_ASSERT_FALSE(out.has_report);
+
+    /* Arrastar p/ cima com natural_scroll=true -> wheel < 0 e dx==dy==0 */
+    edge_down.y[0] = 60;
+    trackpad_engine_step(&eng, &edge_down, 130, &out);
+    TEST_ASSERT_TRUE(out.edge_scroll_active);
+    TEST_ASSERT_TRUE(out.has_report);
+    TEST_ASSERT_EQUAL_INT(0, out.dx);
+    TEST_ASSERT_EQUAL_INT(0, out.dy);
+    TEST_ASSERT_TRUE(out.wheel < 0);
+
+    /* Soltura na faixa NAO dispara clique esquerdo */
+    trackpad_engine_step(&eng, &up, 160, &out);
+    TEST_ASSERT_EQUAL_HEX8(0, out.buttons);
+
+    /* 2. Retrato 172x320: faixa direita = 24px (x >= 148) */
+    cfg.disp_w = 172;
+    cfg.disp_h = 320;
+    cfg.natural_scroll = false;
+    trackpad_engine_init(&eng, &cfg);
+    app_multitouch_state_t p_down = {.count = 1, .x = {160, 0}, .y = {200, 0}};
+    trackpad_engine_step(&eng, &p_down, 200, &out);
+    TEST_ASSERT_TRUE(out.edge_scroll_active);
+    p_down.y[0] = 140;
+    trackpad_engine_step(&eng, &p_down, 230, &out);
+    TEST_ASSERT_TRUE(out.wheel > 0); /* natural_scroll=false -> inverte sinal */
+    TEST_ASSERT_EQUAL_INT(0, out.dx);
+    trackpad_engine_step(&eng, &up, 260, &out);
+
+    /* 3. Comecar fora da faixa e arrastar p/ dentro continua movendo cursor */
+    app_multitouch_state_t main_drag = {.count = 1, .x = {100, 0}, .y = {160, 0}};
+    trackpad_engine_step(&eng, &main_drag, 300, &out);
+    TEST_ASSERT_FALSE(out.edge_scroll_active);
+    main_drag.x[0] = 160;
+    trackpad_engine_step(&eng, &main_drag, 330, &out);
+    TEST_ASSERT_FALSE(out.edge_scroll_active);
+    TEST_ASSERT_TRUE(out.dx > 0);
+    TEST_ASSERT_EQUAL_INT(0, out.wheel);
+    trackpad_engine_step(&eng, &up, 360, &out);
+
+    /* 4. Desativado: faixa direita vira area normal de cursor */
+    cfg.edge_scroll = false;
+    trackpad_engine_init(&eng, &cfg);
+    app_multitouch_state_t d_down = {.count = 1, .x = {160, 0}, .y = {160, 0}};
+    trackpad_engine_step(&eng, &d_down, 400, &out);
+    TEST_ASSERT_FALSE(out.edge_scroll_active);
+    d_down.y[0] = 120;
+    trackpad_engine_step(&eng, &d_down, 430, &out);
+    TEST_ASSERT_FALSE(out.edge_scroll_active);
+    TEST_ASSERT_TRUE(out.dy < 0);
+    TEST_ASSERT_EQUAL_INT(0, out.wheel);
+
+    /* 5. Persistencia de edge_scroll em trackpad_storage */
+    trackpad_storage_reset_for_test();
+    trackpad_config_t sc;
+    TEST_ASSERT_TRUE(trackpad_storage_load_config(&sc));
+    TEST_ASSERT_TRUE(sc.edge_scroll);
+    sc.edge_scroll = false;
+    TEST_ASSERT_TRUE(trackpad_storage_save_config(&sc));
+    TEST_ASSERT_TRUE(trackpad_storage_load_config(&sc));
+    TEST_ASSERT_FALSE(sc.edge_scroll);
+    trackpad_storage_reset_for_test();
+}

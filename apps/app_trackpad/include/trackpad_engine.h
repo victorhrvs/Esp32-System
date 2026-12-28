@@ -25,6 +25,8 @@ extern "C" {
 
 #define TRACKPAD_TOP_BAR_HEIGHT         28
 #define TRACKPAD_BOTTOM_BAR_HEIGHT      30
+#define TRACKPAD_EDGE_SCROLL_W_WIDE     28
+#define TRACKPAD_EDGE_SCROLL_W_NARROW   24
 
 typedef enum {
     TRACKPAD_EDGE_NONE = 0,
@@ -38,6 +40,7 @@ typedef struct {
     bool pin_bars;
     uint8_t cursor_sens_x10;
     bool natural_scroll;
+    bool edge_scroll;
     uint8_t scroll_speed;
 } trackpad_engine_cfg_t;
 
@@ -59,6 +62,7 @@ typedef struct {
     int16_t prev_touch_x;
     int16_t prev_touch_y;
     bool two_finger_active;
+    bool edge_scroll_active;
 } trackpad_engine_out_t;
 
 typedef struct {
@@ -82,6 +86,7 @@ typedef struct {
     bool f1_drag_lock;
     bool f1_suppressed_by_bar;
     bool f1_suppressed_by_two_finger;
+    bool f1_edge_scroll;
     uint32_t f1_down_ms;
     int16_t f1_start_x;
     int16_t f1_start_y;
@@ -113,6 +118,7 @@ typedef struct {
 } trackpad_engine_t;
 
 void trackpad_engine_init(trackpad_engine_t *eng, const trackpad_engine_cfg_t *cfg);
+int32_t trackpad_engine_edge_scroll_width(int32_t disp_w, bool enabled);
 void trackpad_engine_update_cfg(trackpad_engine_t *eng, const trackpad_engine_cfg_t *cfg, uint32_t now_ms);
 void trackpad_engine_notify_bar_interaction(trackpad_engine_t *eng, trackpad_edge_t bar, uint32_t now_ms);
 void trackpad_engine_set_bar_button(trackpad_engine_t *eng, uint8_t btn_mask, bool pressed, uint32_t now_ms);

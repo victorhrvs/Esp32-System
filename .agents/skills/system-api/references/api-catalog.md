@@ -9,7 +9,7 @@
 
 ### 1.1 `shell_ui` — [shell_ui.h](../../../../components/core/include/shell_ui.h)
 * **Constantes:** `SHELL_SWIPE_CANCEL_DIST = 12`, `SHELL_SWIPE_MIN_DX = 36`.
-* **Enums/Structs:** `shell_swipe_dir_t` (`NONE`, `LEFT`, `RIGHT`), `shell_gesture_lock_t`, `shell_swipe_tracker_t`, `shell_subscreen_t` (`NONE`, `SETTINGS`, `WIFI_CONFIG`, `BLE_SCAN`, `APP_SETTINGS`, `OTA`, `WIFI_LOGS`), `shell_ui_config_t`.
+* **Enums/Structs:** `shell_swipe_dir_t` (`NONE`, `LEFT`, `RIGHT`), `shell_gesture_lock_t`, `shell_swipe_tracker_t`, `shell_subscreen_t` (`NONE`, `SETTINGS`, `WIFI_CONFIG`, `BLE_SCAN`, `ROTATION`, `APP_SETTINGS`, `OTA`, `WIFI_LOGS`), `shell_ui_config_t` (inclui `has_rotation_sensor`, `get_auto_rotation`, `set_auto_rotation`).
 * **Funções públicas:**
   * Ciclo de vida e navegação: `shell_ui_init()`, `shell_ui_refresh_launcher()`, `shell_ui_on_rotation_changed()`, `shell_ui_deinit()`, `shell_ui_open_app()`, `shell_ui_exit_app()`, `shell_ui_goto_col()`, `shell_ui_navigate_swipe()`, `shell_ui_push_subscreen()`, `shell_ui_pop_subscreen()`, `shell_ui_handle_home_button()`, `shell_ui_get_current_col()`, `shell_ui_get_total_cols()`, `shell_ui_get_subscreen_depth()`, `shell_ui_get_top_subscreen()`, `shell_ui_wants_keep_screen_on()`.
   * Swipe puro (host-testável): `shell_evaluate_swipe()`, `shell_swipe_tracker_reset()`, `shell_swipe_tracker_begin()`, `shell_swipe_tracker_move()`, `shell_swipe_tracker_end()`.
@@ -49,6 +49,11 @@
 ### 1.6 `screen_power` — [screen_power.h](../../../../components/core/include/screen_power.h)
 * **Constante:** `SCREEN_POWER_DEFAULT_TIMEOUT_MS = 30000U`.
 * **Função pura:** `screen_power_evaluate(uint32_t now_ms, uint32_t last_activity_ms, uint32_t timeout_ms, bool keep_screen_on, bool is_currently_on)`.
+
+### 1.7 `auto_rotate` — [auto_rotate.h](../../../../components/core/include/auto_rotate.h)
+* **Constantes:** `AUTO_ROTATE_FLAT_Z_G = 0.80f`, `AUTO_ROTATE_MIN_AXIS_G = 0.55f`, `AUTO_ROTATE_HYST_RATIO = 1.45f`, `AUTO_ROTATE_MIN_MAG_SQ = 0.55f`, `AUTO_ROTATE_MAX_MAG_SQ = 1.55f`, `AUTO_ROTATE_DEFAULT_DEBOUNCE_MS = 500U`.
+* **Struct:** `auto_rotate_state_t`.
+* **Funções puras (host-testáveis):** `auto_rotate_init()`, `auto_rotate_reset()`, `auto_rotate_step()`.
 
 ---
 
@@ -90,13 +95,13 @@
 * **Structs:** `system_paired_hid_t`, `system_wifi_network_t`.
 * **Funções públicas:**
   * Validação pura: `system_config_is_valid_rotation()`, `system_config_clamp_brightness()`.
-  * Rotação/brilho/flags: `system_config_load/save_rotation()`, `system_config_load/save_brightness()`, `system_config_load/save_hid_auto_reconnect()`, `system_config_load/save_phone_sync_boot()`.
+  * Rotação/brilho/flags: `system_config_load/save_rotation()`, `system_config_load/save_auto_rotation()`, `system_config_load/save_brightness()`, `system_config_load/save_hid_auto_reconnect()`, `system_config_load/save_phone_sync_boot()`.
   * HIDs pareados (até 4, FIFO na evição): `system_config_load_paired_hids()`, `system_config_upsert_paired_hid()`, `system_config_remove_paired_hid()`, `system_config_clear_paired_hids()`.
   * Redes Wi-Fi (até 4, FIFO na evição, senha máx. 63 chars, `NULL`/`""` = aberta): `system_config_load_wifi_networks()`, `system_config_upsert_wifi_network()`, `system_config_remove_wifi_network()`, `system_config_clear_wifi_networks()`.
 * **Loader local:** [system_config_loader.h](../../../../components/services/storage_service/include/system_config_loader.h) (inclui `system_config.h` se existir ou `system_config.h.example`).
 
 ### 2.6 `ota_service` — [ota_service.h](../../../../components/services/ota_service/include/ota_service.h)
-* **Constantes:** `OTA_EXPECTED_PROJECT_NAME = "esp32s3_system"`, `OTA_SOFTAP_IP = "192.168.4.1"`, `OTA_PIN_LEN = 6`, `OTA_WPA2_PASS_LEN = 8`, `OTA_MAX_PIN_ATTEMPTS = 5`, `OTA_INACTIVITY_TIMEOUT_MS = 300000U`, `OTA_MIN_BATTERY_VOLTAGE_V = 3.5f`, `OTA_REBOOT_DELAY_MS = 2000U`, `OTA_IMG_HEADER_MIN_LEN = 288U`, `OTA_LOG_RING_DEFAULT_SIZE = 16384U`.
+* **Constantes:** `OTA_EXPECTED_PROJECT_NAME = "esp32s3_system"`, `OTA_EXPECTED_CHIP_ID` (`0x0009` S3 / `0x000D` C6), `OTA_SOFTAP_IP = "192.168.4.1"`, `OTA_PIN_LEN = 6`, `OTA_WPA2_PASS_LEN = 8`, `OTA_MAX_PIN_ATTEMPTS = 5`, `OTA_INACTIVITY_TIMEOUT_MS = 300000U`, `OTA_MIN_BATTERY_VOLTAGE_V = 3.5f`, `OTA_REBOOT_DELAY_MS = 2000U`, `OTA_IMG_HEADER_MIN_LEN = 288U`, `OTA_LOG_RING_DEFAULT_SIZE = 16384U`.
 * **Enums/Structs:** `ota_state_t`, `ota_image_check_result_t`, `ota_session_creds_t`, `ota_status_t`, `ota_service_ops_t`, `ota_log_ring_t`.
 * **Funções puras e ring buffer:** `ota_service_generate_credentials()`, `ota_service_pin_equals_const_time()`, `ota_service_validate_image_header()`, `ota_service_check_battery_ok()`, `ota_service_is_session_expired()`, `ota_log_ring_init()`, `ota_log_ring_deinit()`, `ota_log_ring_write()`, `ota_log_ring_read()`.
 * **Ciclo de vida e HTTP/upload:** `ota_service_set_ops()`, `ota_service_start_ota()`, `ota_service_stop_ota()`, `ota_service_start_log_session()`, `ota_service_stop_log_session()`, `ota_service_boot_prepare_log_capture()`, `ota_service_boot_start_pending_log_server()`, `ota_service_tick()`, `ota_service_get_status()`, `ota_service_is_busy()`, `ota_service_is_log_active()`, `ota_service_verify_pin_attempt()`, `ota_service_handle_upload_begin()`, `ota_service_handle_upload_chunk()`, `ota_service_handle_upload_finish()`, `ota_service_handle_upload_abort()`.

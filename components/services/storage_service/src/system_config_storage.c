@@ -8,6 +8,7 @@ static const char *TAG = "sys_cfg_storage";
 
 #define SYS_CFG_NAMESPACE        "sys_cfg"
 #define SYS_CFG_KEY_ROTATION     "rotation"
+#define SYS_CFG_KEY_AUTO_ROT     "auto_rot"
 #define SYS_CFG_KEY_BRIGHTNESS   "brightness"
 #define SYS_CFG_KEY_HID_AUTORECO "hid_autorec"
 #define SYS_CFG_KEY_PHONE_SYNC   "phone_sync"
@@ -230,6 +231,42 @@ bool system_config_save_rotation(uint16_t rotation)
         return false;
     }
     ESP_LOGI(TAG, "Rotation saved to NVS: %u", rotation);
+    return true;
+}
+
+bool system_config_load_auto_rotation(bool default_enabled)
+{
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(SYS_CFG_NAMESPACE, NVS_READONLY, &handle);
+    if (err != ESP_OK) {
+        return default_enabled;
+    }
+    uint8_t val = default_enabled ? 1U : 0U;
+    err = nvs_get_u8(handle, SYS_CFG_KEY_AUTO_ROT, &val);
+    nvs_close(handle);
+    if (err != ESP_OK) {
+        return default_enabled;
+    }
+    return val != 0U;
+}
+
+bool system_config_save_auto_rotation(bool enabled)
+{
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(SYS_CFG_NAMESPACE, NVS_READWRITE, &handle);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "nvs_open failed: %s", esp_err_to_name(err));
+        return false;
+    }
+    err = nvs_set_u8(handle, SYS_CFG_KEY_AUTO_ROT, enabled ? 1U : 0U);
+    if (err == ESP_OK) {
+        err = nvs_commit(handle);
+    }
+    nvs_close(handle);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Failed saving auto_rot: %s", esp_err_to_name(err));
+        return false;
+    }
     return true;
 }
 
@@ -477,6 +514,8 @@ bool system_config_clear_wifi_networks(void)
 }
 #else
 static uint16_t s_mock_rot = 90U;
+static bool s_mock_auto_rot = false;
+static bool s_mock_auto_rot_set = false;
 static uint8_t s_mock_bright = 60U;
 static bool s_mock_hid_autorec = false;
 static bool s_mock_hid_autorec_set = false;
@@ -496,6 +535,18 @@ bool system_config_save_rotation(uint16_t rotation)
         return false;
     }
     s_mock_rot = rotation;
+    return true;
+}
+
+bool system_config_load_auto_rotation(bool default_enabled)
+{
+    return s_mock_auto_rot_set ? s_mock_auto_rot : default_enabled;
+}
+
+bool system_config_save_auto_rotation(bool enabled)
+{
+    s_mock_auto_rot = enabled;
+    s_mock_auto_rot_set = true;
     return true;
 }
 

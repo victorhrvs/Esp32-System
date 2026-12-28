@@ -3,6 +3,7 @@
 #include "launcher_screen.h"
 #include "system_info_screen.h"
 #include "settings_screen.h"
+#include "rotation_screen.h"
 #include "wifi_config_screen.h"
 #include "ble_scan_screen.h"
 #include "ota_screen.h"
@@ -248,6 +249,11 @@ static void on_settings_open_ble(void)
     shell_ui_push_subscreen(SHELL_SUBSCREEN_BLE_SCAN);
 }
 
+static void on_settings_open_rotation(void)
+{
+    shell_ui_push_subscreen(SHELL_SUBSCREEN_ROTATION);
+}
+
 static void on_settings_open_ota(void)
 {
     shell_ui_push_subscreen(SHELL_SUBSCREEN_OTA);
@@ -348,6 +354,8 @@ static void clear_sub_overlay(void)
             wifi_config_screen_deinit();
         } else if (cur == SHELL_SUBSCREEN_BLE_SCAN) {
             ble_scan_screen_deinit();
+        } else if (cur == SHELL_SUBSCREEN_ROTATION) {
+            rotation_screen_deinit();
         } else if (cur == SHELL_SUBSCREEN_OTA) {
             ota_screen_deinit();
         } else if (cur == SHELL_SUBSCREEN_WIFI_LOGS) {
@@ -453,10 +461,9 @@ static void render_top_subscreen(void)
     if (top == SHELL_SUBSCREEN_SETTINGS) {
         lv_label_set_text(title, "Configuracoes");
         settings_screen_callbacks_t scbs = {
-            .get_rotation = s_cfg.get_rotation,
-            .on_toggle_rotation = on_settings_toggle_rotation,
             .on_open_wifi_config = on_settings_open_wifi_config,
             .on_open_ble_scan = on_settings_open_ble,
+            .on_open_rotation = on_settings_open_rotation,
             .on_open_ota = on_settings_open_ota,
             .on_open_wifi_logs = on_settings_open_wifi_logs,
         };
@@ -467,6 +474,16 @@ static void render_top_subscreen(void)
     } else if (top == SHELL_SUBSCREEN_BLE_SCAN) {
         lv_label_set_text(title, "Sincronizar BLE");
         ble_scan_screen_init(body);
+    } else if (top == SHELL_SUBSCREEN_ROTATION) {
+        lv_label_set_text(title, "Rotacao");
+        rotation_screen_callbacks_t rcbs = {
+            .has_sensor = s_cfg.has_rotation_sensor,
+            .get_auto_rotation = s_cfg.get_auto_rotation,
+            .set_auto_rotation = s_cfg.set_auto_rotation,
+            .get_rotation = s_cfg.get_rotation,
+            .on_toggle_rotation = on_settings_toggle_rotation,
+        };
+        rotation_screen_init(body, &rcbs);
     } else if (top == SHELL_SUBSCREEN_OTA) {
         lv_label_set_text(title, "Atualizacao OTA");
         ota_screen_init(body);

@@ -42,6 +42,7 @@ typedef enum {
     SHELL_SUBSCREEN_SETTINGS,
     SHELL_SUBSCREEN_WIFI_CONFIG,
     SHELL_SUBSCREEN_BLE_SCAN,
+    SHELL_SUBSCREEN_ROTATION,
     SHELL_SUBSCREEN_APP_SETTINGS,
     SHELL_SUBSCREEN_OTA,
     SHELL_SUBSCREEN_WIFI_LOGS
@@ -50,6 +51,9 @@ typedef enum {
 typedef struct {
     uint16_t (*get_rotation)(void);
     uint16_t (*on_toggle_rotation)(void);
+    bool (*has_rotation_sensor)(void);
+    bool (*get_auto_rotation)(void);
+    void (*set_auto_rotation)(bool enabled);
     uint8_t (*get_brightness)(void);
     void (*on_set_brightness)(uint8_t brightness);
     void (*on_user_activity)(void);

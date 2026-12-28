@@ -1643,6 +1643,19 @@ static void hidd_start_advertise(void)
     }
 }
 
+static void hidd_request_fast_conn_params(uint16_t conn_handle)
+{
+    struct ble_gap_upd_params upd = {
+        .itvl_min = 6,
+        .itvl_max = 12,
+        .latency = 0,
+        .supervision_timeout = 200,
+        .min_ce_len = 0,
+        .max_ce_len = 0,
+    };
+    (void)ble_gap_update_params(conn_handle, &upd);
+}
+
 static int hidd_gap_event_cb(struct ble_gap_event *event, void *arg)
 {
     (void)arg;
@@ -1656,21 +1669,23 @@ static int hidd_gap_event_cb(struct ble_gap_event *event, void *arg)
         case BLE_GAP_EVENT_CONNECT:
             if (event->connect.status == 0) {
                 s_hidd_conn_handle = event->connect.conn_handle;
-                struct ble_gap_upd_params upd = {
-                    .itvl_min = 6,
-                    .itvl_max = 12,
-                    .latency = 0,
-                    .supervision_timeout = 200,
-                    .min_ce_len = 0,
-                    .max_ce_len = 0,
-                };
-                (void)ble_gap_update_params(s_hidd_conn_handle, &upd);
+                hidd_request_fast_conn_params(s_hidd_conn_handle);
                 (void)ble_gap_security_initiate(s_hidd_conn_handle);
                 notify_hid_mouse_state(BLE_HID_MOUSE_CONNECTED);
                 ESP_LOGI(TAG, "HID mouse host connected (handle=%u)", (unsigned)s_hidd_conn_handle);
             } else {
                 s_hidd_conn_handle = BLE_HS_CONN_HANDLE_NONE;
                 hidd_start_advertise();
+            }
+            return 0;
+
+        case BLE_GAP_EVENT_CONN_UPDATE:
+            if (ble_gap_conn_find(event->conn_update.conn_handle, &desc) == 0) {
+                ESP_LOGI(TAG, "HID mouse conn params: status=%d itvl=%.2fms latency=%u timeout=%ums",
+                         event->conn_update.status,
+                         desc.conn_itvl * 1.25f,
+                         (unsigned)desc.conn_latency,
+                         (unsigned)(desc.supervision_timeout * 10U));
             }
             return 0;
 
@@ -1685,6 +1700,7 @@ static int hidd_gap_event_cb(struct ble_gap_event *event, void *arg)
 
         case BLE_GAP_EVENT_ENC_CHANGE:
             if (event->enc_change.status == 0) {
+                hidd_request_fast_conn_params(event->enc_change.conn_handle);
                 if (ble_gap_conn_find(event->enc_change.conn_handle, &desc) == 0 &&
                     s_hid_mouse_cfg.on_host_bonded != NULL) {
                     s_hid_mouse_cfg.on_host_bonded(desc.peer_id_addr.val, desc.peer_id_addr.type);
@@ -1737,6 +1753,7 @@ static bool real_hid_mouse_init(void)
 {
     s_host_synced = false;
     s_hidd_conn_handle = BLE_HS_CONN_HANDLE_NONE;
+    esp_log_level_set("NimBLE", ESP_LOG_WARN);
 
     esp_err_t err = nimble_port_init();
     if (err != ESP_OK) {

@@ -10,6 +10,11 @@ extern "C" {
 #endif
 
 #define OTA_EXPECTED_PROJECT_NAME   "esp32s3_system"
+#if defined(CONFIG_IDF_TARGET_ESP32C6)
+#define OTA_EXPECTED_CHIP_ID        0x000DU
+#else
+#define OTA_EXPECTED_CHIP_ID        0x0009U
+#endif
 #define OTA_SOFTAP_IP               "192.168.4.1"
 #define OTA_PIN_LEN                 6
 #define OTA_WPA2_PASS_LEN           8

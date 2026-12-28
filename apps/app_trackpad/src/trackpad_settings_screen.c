@@ -103,6 +103,20 @@ static void on_sens_changed(lv_event_t *e)
     save_and_sync(ctx);
 }
 
+static void on_edge_scroll_changed(lv_event_t *e)
+{
+    if (lv_event_get_code(e) != LV_EVENT_VALUE_CHANGED) {
+        return;
+    }
+    app_trackpad_ctx_t *ctx = (app_trackpad_ctx_t *)lv_event_get_user_data(e);
+    lv_obj_t *sw = (lv_obj_t *)lv_event_get_target(e);
+    if (ctx == NULL || sw == NULL) {
+        return;
+    }
+    ctx->cfg.edge_scroll = lv_obj_has_state(sw, LV_STATE_CHECKED);
+    save_and_sync(ctx);
+}
+
 static void on_nat_scroll_changed(lv_event_t *e)
 {
     if (lv_event_get_code(e) != LV_EVENT_VALUE_CHANGED) {
@@ -377,7 +391,13 @@ void trackpad_settings_create(app_trackpad_ctx_t *ctx, lv_obj_t *parent)
                                      on_sens_changed, ctx);
     refresh_sens_label(ctx);
 
-    /* 4. Scroll natural */
+    /* 4. Scroll na borda direita (1 dedo) */
+    ctx->sw_edge_scroll = create_switch_row(list, narrow,
+                                            narrow ? "Scroll borda" : "Scroll na borda",
+                                            ctx->cfg.edge_scroll,
+                                            on_edge_scroll_changed, ctx);
+
+    /* 5. Scroll natural */
     ctx->sw_nat_scroll = create_switch_row(list, narrow,
                                            "Scroll natural", ctx->cfg.natural_scroll,
                                            on_nat_scroll_changed, ctx);
@@ -429,6 +449,7 @@ void trackpad_settings_destroy(app_trackpad_ctx_t *ctx)
     ctx->sw_pin = NULL;
     ctx->sl_sens = NULL;
     ctx->lbl_sens_val = NULL;
+    ctx->sw_edge_scroll = NULL;
     ctx->sw_nat_scroll = NULL;
     ctx->sl_scroll_spd = NULL;
     ctx->lbl_scroll_spd_val = NULL;

@@ -42,73 +42,80 @@ static void pad_draw_cb(lv_event_t *e)
 
     lv_area_t coords;
     lv_obj_get_coords(obj, &coords);
+    lv_area_t clip = layer->_clip_area;
 
-    /* Micro-grade de pontos sutil (#232532, passo 12px) */
-    lv_draw_rect_dsc_t dot_dsc;
-    lv_draw_rect_dsc_init(&dot_dsc);
-    dot_dsc.bg_color = lv_color_make(35, 37, 50);
-    dot_dsc.bg_opa = LV_OPA_COVER;
-    dot_dsc.border_width = 0;
-    dot_dsc.radius = 0;
+    int32_t esw = trackpad_engine_edge_scroll_width(current_disp_w(), ctx->cfg.edge_scroll);
+    int32_t grid_right = (esw > 0) ? (coords.x2 - esw - 6) : (coords.x2 - 10);
 
-    for (int32_t y = coords.y1 + 10; y <= coords.y2 - 10; y += 12) {
-        for (int32_t x = coords.x1 + 10; x <= coords.x2 - 10; x += 12) {
-            lv_area_t dot = {x, y, x + 1, y + 1};
-            lv_draw_rect(layer, &dot_dsc, &dot);
+    /* Micro-grade de pontos sutil (#232532, passo 12px) com culling pela clip area */
+    int32_t x_first = coords.x1 + 10;
+    if (clip.x1 - 1 > x_first) {
+        x_first += ((clip.x1 - 1 - x_first) / 12) * 12;
+    }
+    int32_t y_first = coords.y1 + 10;
+    if (clip.y1 - 1 > y_first) {
+        y_first += ((clip.y1 - 1 - y_first) / 12) * 12;
+    }
+    int32_t x_last = (clip.x2 < grid_right) ? clip.x2 : grid_right;
+    int32_t y_last = (clip.y2 < coords.y2 - 10) ? clip.y2 : (coords.y2 - 10);
+
+    if (x_first <= x_last && y_first <= y_last) {
+        lv_draw_rect_dsc_t dot_dsc;
+        lv_draw_rect_dsc_init(&dot_dsc);
+        dot_dsc.bg_color = lv_color_make(35, 37, 50);
+        dot_dsc.bg_opa = LV_OPA_COVER;
+        dot_dsc.border_width = 0;
+        dot_dsc.radius = 0;
+
+        for (int32_t y = y_first; y <= y_last; y += 12) {
+            for (int32_t x = x_first; x <= x_last; x += 12) {
+                lv_area_t dot = {x, y, x + 1, y + 1};
+                lv_draw_rect(layer, &dot_dsc, &dot);
+            }
         }
     }
 
-    /* Halo azul sutil acompanhando o toque ativo */
-    if (ctx->touch_active) {
-        int32_t tx = ctx->touch_x;
-        int32_t ty = ctx->touch_y;
-        if (tx < coords.x1 + 6) tx = coords.x1 + 6;
-        if (tx > coords.x2 - 6) tx = coords.x2 - 6;
-        if (ty < coords.y1 + 6) ty = coords.y1 + 6;
-        if (ty > coords.y2 - 6) ty = coords.y2 - 6;
+    /* Faixa lateral direita de Edge Scroll (1 dedo) */
+    int32_t sx1 = coords.x2 - esw + 1;
+    if (esw > 0 && clip.x2 >= sx1) {
+        lv_draw_rect_dsc_t strip_dsc;
+        lv_draw_rect_dsc_init(&strip_dsc);
+        strip_dsc.bg_color = ctx->edge_scroll_active
+                                 ? lv_color_make(16, 46, 56)
+                                 : lv_color_make(24, 28, 40);
+        strip_dsc.bg_opa = LV_OPA_COVER;
+        strip_dsc.border_width = 0;
+        strip_dsc.radius = 6;
+        lv_area_t strip = {sx1, coords.y1 + 2, coords.x2 - 2, coords.y2 - 2};
+        lv_draw_rect(layer, &strip_dsc, &strip);
 
-        int32_t px = ctx->prev_touch_x;
-        int32_t py = ctx->prev_touch_y;
-        if (px < coords.x1 + 6) px = coords.x1 + 6;
-        if (px > coords.x2 - 6) px = coords.x2 - 6;
-        if (py < coords.y1 + 6) py = coords.y1 + 6;
-        if (py > coords.y2 - 6) py = coords.y2 - 6;
+        lv_draw_rect_dsc_t div_dsc;
+        lv_draw_rect_dsc_init(&div_dsc);
+        div_dsc.bg_color = ctx->edge_scroll_active
+                               ? lv_color_make(0, 195, 165)
+                               : lv_color_make(50, 56, 78);
+        div_dsc.bg_opa = LV_OPA_COVER;
+        div_dsc.border_width = 0;
+        div_dsc.radius = 0;
+        lv_area_t div = {sx1, coords.y1 + 6, sx1, coords.y2 - 6};
+        lv_draw_rect(layer, &div_dsc, &div);
 
-        if (px != tx || py != ty) {
-            lv_draw_line_dsc_t trail;
-            lv_draw_line_dsc_init(&trail);
-            trail.color = lv_color_make(0, 86, 165);
-            trail.opa = LV_OPA_50;
-            trail.width = 4;
-            trail.round_start = 1;
-            trail.round_end = 1;
-            trail.p1.x = px;
-            trail.p1.y = py;
-            trail.p2.x = tx;
-            trail.p2.y = ty;
-            lv_draw_line(layer, &trail);
+        int32_t cx = (sx1 + coords.x2 - 2) / 2;
+        lv_draw_rect_dsc_t tick_dsc;
+        lv_draw_rect_dsc_init(&tick_dsc);
+        tick_dsc.bg_color = ctx->edge_scroll_active
+                                ? lv_color_make(0, 210, 180)
+                                : lv_color_make(68, 76, 102);
+        tick_dsc.bg_opa = LV_OPA_COVER;
+        tick_dsc.border_width = 0;
+        tick_dsc.radius = 1;
+        for (int32_t y = coords.y1 + 18; y <= coords.y2 - 18; y += 16) {
+            if (y + 1 < clip.y1 || y > clip.y2) {
+                continue;
+            }
+            lv_area_t tk = {cx - 3, y, cx + 3, y + 1};
+            lv_draw_rect(layer, &tick_dsc, &tk);
         }
-
-        lv_draw_rect_dsc_t halo;
-        lv_draw_rect_dsc_init(&halo);
-        halo.bg_color = lv_color_make(0, 86, 165);
-        halo.bg_opa = ctx->two_finger_active ? LV_OPA_40 : LV_OPA_30;
-        halo.border_color = lv_color_make(0, 120, 220);
-        halo.border_width = 1;
-        halo.border_opa = LV_OPA_70;
-        halo.radius = LV_RADIUS_CIRCLE;
-        int32_t hr = ctx->two_finger_active ? 18 : 14;
-        lv_area_t ha = {tx - hr, ty - hr, tx + hr, ty + hr};
-        lv_draw_rect(layer, &halo, &ha);
-
-        lv_draw_rect_dsc_t core;
-        lv_draw_rect_dsc_init(&core);
-        core.bg_color = lv_color_make(0, 140, 255);
-        core.bg_opa = LV_OPA_90;
-        core.border_width = 0;
-        core.radius = LV_RADIUS_CIRCLE;
-        lv_area_t ca = {tx - 4, ty - 4, tx + 4, ty + 4};
-        lv_draw_rect(layer, &core, &ca);
     }
 }
 
@@ -254,6 +261,99 @@ static void update_progress_line(lv_obj_t *line, int32_t disp_w, float progress)
     }
 }
 
+static void update_touch_halo_ui(app_trackpad_ctx_t *ctx, uint32_t now)
+{
+    if (ctx == NULL || ctx->pad_card == NULL) {
+        return;
+    }
+
+    lv_area_t coords;
+    lv_obj_get_coords(ctx->pad_card, &coords);
+    if (coords.x2 <= coords.x1 || coords.y2 <= coords.y1) {
+        return;
+    }
+
+    bool edge_changed = (ctx->rendered_edge_scroll != ctx->edge_scroll_active);
+    if (edge_changed) {
+        ctx->rendered_edge_scroll = ctx->edge_scroll_active;
+        int32_t esw = trackpad_engine_edge_scroll_width(ctx->engine.cfg.disp_w, ctx->cfg.edge_scroll);
+        if (esw > 0) {
+            lv_area_t strip_area = {
+                .x1 = coords.x2 - esw + 1,
+                .y1 = coords.y1 + 2,
+                .x2 = coords.x2 - 2,
+                .y2 = coords.y2 - 2,
+            };
+            lv_obj_invalidate_area(ctx->pad_card, &strip_area);
+        }
+    }
+
+    if (ctx->touch_halo == NULL || ctx->touch_core == NULL) {
+        return;
+    }
+
+    if (!ctx->touch_active) {
+        if (ctx->rendered_touch_active) {
+            lv_obj_set_hidden(ctx->touch_halo, true);
+            ctx->rendered_touch_active = false;
+        }
+        return;
+    }
+
+    int32_t hr = ctx->two_finger_active ? 18 : 14;
+    bool mode_changed = !ctx->rendered_touch_active ||
+                        (ctx->rendered_two_finger != ctx->two_finger_active) ||
+                        edge_changed;
+    if (mode_changed) {
+        lv_obj_set_size(ctx->touch_halo, hr * 2, hr * 2);
+        lv_obj_set_style_bg_color(ctx->touch_halo,
+                                  ctx->edge_scroll_active ? lv_color_make(0, 155, 135)
+                                                          : lv_color_make(0, 86, 165),
+                                  0);
+        lv_obj_set_style_bg_opa(ctx->touch_halo,
+                                (ctx->two_finger_active || ctx->edge_scroll_active)
+                                    ? LV_OPA_40
+                                    : LV_OPA_30,
+                                0);
+        lv_obj_set_style_border_color(ctx->touch_halo,
+                                      ctx->edge_scroll_active ? lv_color_make(0, 210, 180)
+                                                              : lv_color_make(0, 120, 220),
+                                      0);
+        lv_obj_set_style_bg_color(ctx->touch_core,
+                                  ctx->edge_scroll_active ? lv_color_make(0, 220, 190)
+                                                          : lv_color_make(0, 140, 255),
+                                  0);
+        lv_obj_center(ctx->touch_core);
+        ctx->rendered_two_finger = ctx->two_finger_active;
+    }
+
+    int32_t tx = ctx->touch_x;
+    int32_t ty = ctx->touch_y;
+    if (tx < coords.x1 + 6) tx = coords.x1 + 6;
+    if (tx > coords.x2 - 6) tx = coords.x2 - 6;
+    if (ty < coords.y1 + 6) ty = coords.y1 + 6;
+    if (ty > coords.y2 - 6) ty = coords.y2 - 6;
+
+    int16_t local_x = (int16_t)(tx - (coords.x1 + 1));
+    int16_t local_y = (int16_t)(ty - (coords.y1 + 1));
+
+    bool pos_due = !ctx->rendered_touch_active ||
+                   mode_changed ||
+                   (((uint32_t)(now - ctx->last_halo_update_ms) >= 33U) &&
+                    (local_x != ctx->rendered_halo_x || local_y != ctx->rendered_halo_y));
+    if (pos_due) {
+        lv_obj_set_pos(ctx->touch_halo, local_x - hr, local_y - hr);
+        ctx->rendered_halo_x = local_x;
+        ctx->rendered_halo_y = local_y;
+        ctx->last_halo_update_ms = now;
+    }
+
+    if (!ctx->rendered_touch_active) {
+        lv_obj_set_hidden(ctx->touch_halo, false);
+        ctx->rendered_touch_active = true;
+    }
+}
+
 static void timer_cb(lv_timer_t *t)
 {
     app_trackpad_ctx_t *ctx = (app_trackpad_ctx_t *)lv_timer_get_user_data(t);
@@ -282,20 +382,15 @@ static void timer_cb(lv_timer_t *t)
         ctx->last_buttons = out.buttons;
     }
 
-    bool touch_dirty = (ctx->touch_active != out.touch_active) ||
-                       (out.touch_active && (ctx->touch_x != out.touch_x ||
-                                             ctx->touch_y != out.touch_y ||
-                                             ctx->two_finger_active != out.two_finger_active));
     ctx->touch_active = out.touch_active;
     ctx->touch_x = out.touch_x;
     ctx->touch_y = out.touch_y;
     ctx->prev_touch_x = out.prev_touch_x;
     ctx->prev_touch_y = out.prev_touch_y;
     ctx->two_finger_active = out.two_finger_active;
+    ctx->edge_scroll_active = out.edge_scroll_active;
 
-    if (touch_dirty) {
-        lv_obj_invalidate(ctx->pad_card);
-    }
+    update_touch_halo_ui(ctx, now);
 
     if (ctx->prev_pinned_layout != ctx->cfg.pin_bars) {
         apply_pad_geometry(ctx, dw, dh);
@@ -359,6 +454,7 @@ void trackpad_screen_relayout(app_trackpad_ctx_t *ctx, int32_t disp_w, int32_t d
     ecfg.pin_bars = ctx->cfg.pin_bars;
     ecfg.cursor_sens_x10 = ctx->cfg.cursor_sens_x10;
     ecfg.natural_scroll = ctx->cfg.natural_scroll;
+    ecfg.edge_scroll = ctx->cfg.edge_scroll;
     ecfg.scroll_speed = ctx->cfg.scroll_speed;
     trackpad_engine_update_cfg(&ctx->engine, &ecfg, lv_tick_get());
 
@@ -431,6 +527,7 @@ void trackpad_screen_sync_cfg(app_trackpad_ctx_t *ctx)
     ecfg.pin_bars = ctx->cfg.pin_bars;
     ecfg.cursor_sens_x10 = ctx->cfg.cursor_sens_x10;
     ecfg.natural_scroll = ctx->cfg.natural_scroll;
+    ecfg.edge_scroll = ctx->cfg.edge_scroll;
     ecfg.scroll_speed = ctx->cfg.scroll_speed;
     trackpad_engine_update_cfg(&ctx->engine, &ecfg, lv_tick_get());
     update_pin_btn_ui(ctx);
@@ -476,6 +573,36 @@ void trackpad_screen_create(app_trackpad_ctx_t *ctx, lv_obj_t *parent)
     lv_obj_set_style_pad_all(ctx->pad_card, 0, 0);
     lv_obj_set_scrollable(ctx->pad_card, false);
     lv_obj_add_event_cb(ctx->pad_card, pad_draw_cb, LV_EVENT_DRAW_MAIN, ctx);
+
+    /* Indicador leve de toque (move apenas o dirty rect ~30x30 em vez de invalidar todo o pad) */
+    ctx->touch_halo = lv_obj_create(ctx->pad_card);
+    lv_obj_set_clickable(ctx->touch_halo, false);
+    lv_obj_set_scrollable(ctx->touch_halo, false);
+    lv_obj_set_size(ctx->touch_halo, 28, 28);
+    lv_obj_set_style_radius(ctx->touch_halo, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(ctx->touch_halo, lv_color_make(0, 86, 165), 0);
+    lv_obj_set_style_bg_opa(ctx->touch_halo, LV_OPA_30, 0);
+    lv_obj_set_style_border_color(ctx->touch_halo, lv_color_make(0, 120, 220), 0);
+    lv_obj_set_style_border_width(ctx->touch_halo, 1, 0);
+    lv_obj_set_style_border_opa(ctx->touch_halo, LV_OPA_70, 0);
+    lv_obj_set_style_pad_all(ctx->touch_halo, 0, 0);
+    lv_obj_set_hidden(ctx->touch_halo, true);
+
+    ctx->touch_core = lv_obj_create(ctx->touch_halo);
+    lv_obj_set_clickable(ctx->touch_core, false);
+    lv_obj_set_size(ctx->touch_core, 8, 8);
+    lv_obj_set_style_radius(ctx->touch_core, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(ctx->touch_core, lv_color_make(0, 140, 255), 0);
+    lv_obj_set_style_bg_opa(ctx->touch_core, LV_OPA_90, 0);
+    lv_obj_set_style_border_width(ctx->touch_core, 0, 0);
+    lv_obj_center(ctx->touch_core);
+
+    ctx->rendered_touch_active = false;
+    ctx->rendered_two_finger = false;
+    ctx->rendered_edge_scroll = false;
+    ctx->rendered_halo_x = -1;
+    ctx->rendered_halo_y = -1;
+    ctx->last_halo_update_ms = 0;
 
 #ifdef PC_SIMULATOR
     ctx->hud_lbl = lv_label_create(ctx->pad_card);
@@ -563,7 +690,7 @@ void trackpad_screen_create(app_trackpad_ctx_t *ctx, lv_obj_t *parent)
     update_pin_btn_ui(ctx);
 
     if (ctx->timer == NULL) {
-        ctx->timer = lv_timer_create(timer_cb, 16, ctx);
+        ctx->timer = lv_timer_create(timer_cb, 10, ctx);
     }
 }
 
@@ -581,6 +708,8 @@ void trackpad_screen_destroy(app_trackpad_ctx_t *ctx)
         ctx->styles_inited = false;
     }
     ctx->pad_card = NULL;
+    ctx->touch_halo = NULL;
+    ctx->touch_core = NULL;
     ctx->top_bar = NULL;
     ctx->bottom_bar = NULL;
     ctx->top_progress_line = NULL;

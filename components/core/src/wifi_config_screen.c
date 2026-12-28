@@ -397,12 +397,12 @@ static void rebuild_list(void)
         for (int i = 0; i < s_scan_count; i++) {
             char line[64];
             if (s_narrow) {
-                snprintf(line, sizeof(line), "%s%s (%d)",
+                snprintf(line, sizeof(line), "%s%.32s (%d)",
                          s_scan_results[i].is_open ? "[Ab] " : "[*] ",
                          s_scan_results[i].ssid,
                          (int)s_scan_results[i].rssi);
             } else {
-                snprintf(line, sizeof(line), "%s%s (%d dBm)",
+                snprintf(line, sizeof(line), "%s%.32s (%d dBm)",
                          s_scan_results[i].is_open ? "[Aberta] " : "[*] ",
                          s_scan_results[i].ssid,
                          (int)s_scan_results[i].rssi);

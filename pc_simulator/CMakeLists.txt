@@ -17,6 +17,7 @@ set(REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/..")
 set(EMBEDDED_SOURCES
     "${REPO_ROOT}/components/core/src/app_manager.c"
     "${REPO_ROOT}/components/core/src/screen_power.c"
+    "${REPO_ROOT}/components/core/src/auto_rotate.c"
     "${REPO_ROOT}/components/core/src/hid_input.c"
     "${REPO_ROOT}/components/core/src/ui_flex_list.c"
     "${REPO_ROOT}/components/core/src/ui_keyboard.c"
@@ -24,6 +25,7 @@ set(EMBEDDED_SOURCES
     "${REPO_ROOT}/components/core/src/launcher_screen.c"
     "${REPO_ROOT}/components/core/src/system_info_screen.c"
     "${REPO_ROOT}/components/core/src/settings_screen.c"
+    "${REPO_ROOT}/components/core/src/rotation_screen.c"
     "${REPO_ROOT}/components/core/src/wifi_config_screen.c"
     "${REPO_ROOT}/components/core/src/ble_scan_screen.c"
     "${REPO_ROOT}/components/core/src/ota_screen.c"

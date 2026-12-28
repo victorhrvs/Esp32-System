@@ -18,20 +18,8 @@ static const char *TAG = "settings_screen";
 #ifndef HOST_TESTING
 
 static settings_screen_callbacks_t s_cbs = {0};
-static lv_obj_t *s_rot_val_lbl = NULL;
 static lv_obj_t *s_status_lbl = NULL;
 static lv_obj_t *s_confirm_box = NULL;
-
-static void update_rotation_label(void)
-{
-    if (s_rot_val_lbl == NULL) {
-        return;
-    }
-    uint16_t rot = (s_cbs.get_rotation != NULL) ? s_cbs.get_rotation() : 90U;
-    char buf[16];
-    snprintf(buf, sizeof(buf), "%u°", (unsigned)rot);
-    lv_label_set_text(s_rot_val_lbl, buf);
-}
 
 static void wifi_cfg_btn_cb(lv_event_t *e)
 {
@@ -81,16 +69,11 @@ static void phone_sync_sw_cb(lv_event_t *e)
     }
 }
 
-static void rot_btn_cb(lv_event_t *e)
+static void rotation_btn_cb(lv_event_t *e)
 {
-    if (lv_event_get_code(e) != LV_EVENT_CLICKED) {
-        return;
+    if (lv_event_get_code(e) == LV_EVENT_CLICKED && s_cbs.on_open_rotation != NULL) {
+        s_cbs.on_open_rotation();
     }
-    if (s_cbs.on_toggle_rotation != NULL) {
-        uint16_t next = s_cbs.on_toggle_rotation();
-        ESP_LOGI(TAG, "Display rotated to %u deg", (unsigned)next);
-    }
-    update_rotation_label();
 }
 
 static void format_sd_async_done(bool ok)
@@ -230,6 +213,10 @@ void settings_screen_init(lv_obj_t *parent, const settings_screen_callbacks_t *c
     style_settings_btn(btn_ble, narrow);
     lv_obj_add_event_cb(btn_ble, ble_btn_cb, LV_EVENT_CLICKED, NULL);
 
+    lv_obj_t *btn_rot = ui_flex_list_add_button(list, LV_SYMBOL_REFRESH, "Rotacao");
+    style_settings_btn(btn_rot, narrow);
+    lv_obj_add_event_cb(btn_rot, rotation_btn_cb, LV_EVENT_CLICKED, NULL);
+
     lv_obj_t *row_hid = lv_obj_create(list);
     lv_obj_set_size(row_hid, lv_pct(100), narrow ? 30 : 34);
     lv_obj_set_style_bg_color(row_hid, lv_color_make(35, 35, 48), 0);
@@ -282,15 +269,6 @@ void settings_screen_init(lv_obj_t *parent, const settings_screen_callbacks_t *c
     style_settings_btn(btn_logs, narrow);
     lv_obj_add_event_cb(btn_logs, wifi_logs_btn_cb, LV_EVENT_CLICKED, NULL);
 
-    lv_obj_t *btn_rot = ui_flex_list_add_button(list, LV_SYMBOL_REFRESH, "Rotacionar Tela");
-    style_settings_btn(btn_rot, narrow);
-    lv_obj_set_flex_align(btn_rot, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    s_rot_val_lbl = lv_label_create(btn_rot);
-    lv_obj_set_style_text_font(s_rot_val_lbl, narrow ? &lv_font_montserrat_10 : &lv_font_montserrat_12, 0);
-    lv_obj_set_style_text_color(s_rot_val_lbl, lv_color_make(0, 180, 255), 0);
-    update_rotation_label();
-    lv_obj_add_event_cb(btn_rot, rot_btn_cb, LV_EVENT_CLICKED, NULL);
-
     lv_obj_t *btn_fmt = ui_flex_list_add_button(list, LV_SYMBOL_SD_CARD,
                                                 narrow ? "Formatar SD" : "Formatar Cartao SD");
     style_settings_btn(btn_fmt, narrow);
@@ -313,7 +291,6 @@ void settings_screen_deinit(void)
         lv_msgbox_close(s_confirm_box);
         s_confirm_box = NULL;
     }
-    s_rot_val_lbl = NULL;
     s_status_lbl = NULL;
 }
 

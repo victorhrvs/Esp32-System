@@ -48,6 +48,7 @@ static bool trackpad_on_start(const app_runtime_api_t *api)
         .pin_bars = s_ctx->cfg.pin_bars,
         .cursor_sens_x10 = s_ctx->cfg.cursor_sens_x10,
         .natural_scroll = s_ctx->cfg.natural_scroll,
+        .edge_scroll = s_ctx->cfg.edge_scroll,
         .scroll_speed = s_ctx->cfg.scroll_speed,
     };
     trackpad_engine_init(&s_ctx->engine, &ecfg);

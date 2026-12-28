@@ -103,6 +103,14 @@ static int8_t scroll_scale_step(const trackpad_engine_t *eng, int8_t raw_wheel)
     return clamp_i8(val);
 }
 
+int32_t trackpad_engine_edge_scroll_width(int32_t disp_w, bool enabled)
+{
+    if (!enabled) {
+        return 0;
+    }
+    return (disp_w < 240) ? TRACKPAD_EDGE_SCROLL_W_NARROW : TRACKPAD_EDGE_SCROLL_W_WIDE;
+}
+
 void trackpad_engine_init(trackpad_engine_t *eng, const trackpad_engine_cfg_t *cfg)
 {
     if (eng == NULL) {
@@ -116,6 +124,7 @@ void trackpad_engine_init(trackpad_engine_t *eng, const trackpad_engine_cfg_t *c
         eng->cfg.disp_h = 172;
         eng->cfg.cursor_sens_x10 = 15U;
         eng->cfg.natural_scroll = true;
+        eng->cfg.edge_scroll = true;
         eng->cfg.scroll_speed = 3U;
     }
     sanitize_cfg(&eng->cfg);
@@ -330,24 +339,34 @@ void trackpad_engine_step(trackpad_engine_t *eng,
                 eng->rem_x = 0.0f;
                 eng->rem_y = 0.0f;
                 eng->f1_suppressed_by_two_finger = false;
+                eng->f1_edge_scroll = false;
                 eng->f1_suppressed_by_bar = is_point_on_active_bar(eng, py);
                 eng->edge_hold = TRACKPAD_EDGE_NONE;
                 eng->edge_hold_triggered = false;
 
                 if (!eng->f1_suppressed_by_bar) {
-                    /* Duplo-tap + segurar/arrastar ativa drag-lock */
-                    if (eng->has_last_tap &&
-                        (uint32_t)(now_ms - eng->last_tap_up_ms) <= TRACKPAD_DOUBLE_TAP_WINDOW_MS) {
-                        eng->f1_drag_lock = true;
-                    } else {
+                    int32_t esw = trackpad_engine_edge_scroll_width(eng->cfg.disp_w, eng->cfg.edge_scroll);
+                    if (esw > 0 && px >= (eng->cfg.disp_w - esw)) {
+                        /* Faixa lateral direita: scroll com 1 dedo (ideal para paineis single-touch) */
+                        eng->f1_edge_scroll = true;
                         eng->f1_drag_lock = false;
-                    }
-                    if (!eng->cfg.pin_bars) {
-                        trackpad_edge_t edge = detect_edge(eng, py);
-                        if ((edge == TRACKPAD_EDGE_TOP && !eng->top_bar_active) ||
-                            (edge == TRACKPAD_EDGE_BOTTOM && !eng->bottom_bar_active)) {
-                            eng->edge_hold = edge;
-                            eng->edge_hold_start_ms = now_ms;
+                        eng->has_last_tap = false;
+                        eng->scroll_rem = 0.0f;
+                    } else {
+                        /* Duplo-tap + segurar/arrastar ativa drag-lock */
+                        if (eng->has_last_tap &&
+                            (uint32_t)(now_ms - eng->last_tap_up_ms) <= TRACKPAD_DOUBLE_TAP_WINDOW_MS) {
+                            eng->f1_drag_lock = true;
+                        } else {
+                            eng->f1_drag_lock = false;
+                        }
+                        if (!eng->cfg.pin_bars) {
+                            trackpad_edge_t edge = detect_edge(eng, py);
+                            if ((edge == TRACKPAD_EDGE_TOP && !eng->top_bar_active) ||
+                                (edge == TRACKPAD_EDGE_BOTTOM && !eng->bottom_bar_active)) {
+                                eng->edge_hold = edge;
+                                eng->edge_hold_start_ms = now_ms;
+                            }
                         }
                     }
                 } else if (!eng->cfg.pin_bars) {
@@ -359,60 +378,74 @@ void trackpad_engine_step(trackpad_engine_t *eng,
                     }
                 }
             } else if (!eng->f1_suppressed_by_bar && !eng->f1_suppressed_by_two_finger) {
-                int32_t max_d = abs_i32(px - eng->f1_start_x);
-                int32_t dy_from_start = abs_i32(py - eng->f1_start_y);
-                if (dy_from_start > max_d) {
-                    max_d = dy_from_start;
-                }
-
-                if (eng->edge_hold != TRACKPAD_EDGE_NONE && !eng->edge_hold_triggered) {
-                    if (max_d > TRACKPAD_EDGE_STILL_TOL_PX) {
-                        /* Moveu > 10px antes de 1.5s: cancela hold e vira movimento normal */
-                        eng->edge_hold = TRACKPAD_EDGE_NONE;
-                        eng->f1_moved = true;
-                    } else {
-                        uint32_t held_ms = now_ms - eng->edge_hold_start_ms;
-                        if (held_ms >= TRACKPAD_EDGE_HOLD_MS) {
-                            if (eng->edge_hold == TRACKPAD_EDGE_TOP) {
-                                eng->top_bar_active = true;
-                                eng->top_bar_deadline_ms = now_ms + TRACKPAD_BAR_ACTIVE_MS;
-                            } else {
-                                eng->bottom_bar_active = true;
-                                eng->bottom_bar_deadline_ms = now_ms + TRACKPAD_BAR_ACTIVE_MS;
-                            }
-                            eng->edge_hold_triggered = true;
-                            eng->f1_drag_lock = false;
-                            eng->has_last_tap = false;
-                        }
-                    }
-                }
-
-                if (eng->edge_hold == TRACKPAD_EDGE_NONE) {
-                    if (max_d > TRACKPAD_TAP_MAX_MOVE_PX) {
-                        eng->f1_moved = true;
-                    }
-                    int16_t rdx = (int16_t)(px - eng->f1_last_x);
-                    int16_t rdy = (int16_t)(py - eng->f1_last_y);
+                if (eng->f1_edge_scroll) {
+                    int16_t dy_s = (int16_t)(py - eng->f1_last_y);
                     eng->f1_last_x = px;
                     eng->f1_last_y = py;
-                    if (rdx != 0 || rdy != 0) {
-                        float sx = 0.0f, sy = 0.0f;
-                        apply_cursor_accel(eng, rdx, rdy, &sx, &sy);
-                        eng->rem_x += sx;
-                        eng->rem_y += sy;
-                        dx = take_whole_clamped(&eng->rem_x);
-                        dy = take_whole_clamped(&eng->rem_y);
+                    if (dy_s != 0) {
+                        eng->f1_moved = true;
+                        float step_per_px = 0.08f * (float)eng->cfg.scroll_speed;
+                        float signed_dy = eng->cfg.natural_scroll ? (float)dy_s : (float)(-dy_s);
+                        eng->scroll_rem += signed_dy * step_per_px;
+                        wheel = take_whole_clamped(&eng->scroll_rem);
                     }
                 } else {
-                    /* Enquanto segura parado na borda, mantem referencia sem mover cursor */
-                    eng->f1_last_x = px;
-                    eng->f1_last_y = py;
+                    int32_t max_d = abs_i32(px - eng->f1_start_x);
+                    int32_t dy_from_start = abs_i32(py - eng->f1_start_y);
+                    if (dy_from_start > max_d) {
+                        max_d = dy_from_start;
+                    }
+
+                    if (eng->edge_hold != TRACKPAD_EDGE_NONE && !eng->edge_hold_triggered) {
+                        if (max_d > TRACKPAD_EDGE_STILL_TOL_PX) {
+                            /* Moveu > 10px antes de 1.5s: cancela hold e vira movimento normal */
+                            eng->edge_hold = TRACKPAD_EDGE_NONE;
+                            eng->f1_moved = true;
+                        } else {
+                            uint32_t held_ms = now_ms - eng->edge_hold_start_ms;
+                            if (held_ms >= TRACKPAD_EDGE_HOLD_MS) {
+                                if (eng->edge_hold == TRACKPAD_EDGE_TOP) {
+                                    eng->top_bar_active = true;
+                                    eng->top_bar_deadline_ms = now_ms + TRACKPAD_BAR_ACTIVE_MS;
+                                } else {
+                                    eng->bottom_bar_active = true;
+                                    eng->bottom_bar_deadline_ms = now_ms + TRACKPAD_BAR_ACTIVE_MS;
+                                }
+                                eng->edge_hold_triggered = true;
+                                eng->f1_drag_lock = false;
+                                eng->has_last_tap = false;
+                            }
+                        }
+                    }
+
+                    if (eng->edge_hold == TRACKPAD_EDGE_NONE) {
+                        if (max_d > TRACKPAD_TAP_MAX_MOVE_PX) {
+                            eng->f1_moved = true;
+                        }
+                        int16_t rdx = (int16_t)(px - eng->f1_last_x);
+                        int16_t rdy = (int16_t)(py - eng->f1_last_y);
+                        eng->f1_last_x = px;
+                        eng->f1_last_y = py;
+                        if (rdx != 0 || rdy != 0) {
+                            float sx = 0.0f, sy = 0.0f;
+                            apply_cursor_accel(eng, rdx, rdy, &sx, &sy);
+                            eng->rem_x += sx;
+                            eng->rem_y += sy;
+                            dx = take_whole_clamped(&eng->rem_x);
+                            dy = take_whole_clamped(&eng->rem_y);
+                        }
+                    } else {
+                        /* Enquanto segura parado na borda, mantem referencia sem mover cursor */
+                        eng->f1_last_x = px;
+                        eng->f1_last_y = py;
+                    }
                 }
             }
 
             if (!eng->f1_suppressed_by_bar && !eng->f1_suppressed_by_two_finger &&
                 !eng->edge_hold_triggered) {
                 out->touch_active = true;
+                out->edge_scroll_active = eng->f1_edge_scroll;
                 out->touch_x = px;
                 out->touch_y = py;
                 out->prev_touch_x = eng->f1_start_x;
@@ -428,7 +461,8 @@ void trackpad_engine_step(trackpad_engine_t *eng,
                     } else if (eng->edge_hold == TRACKPAD_EDGE_BOTTOM) {
                         eng->bottom_bar_deadline_ms = now_ms + TRACKPAD_BAR_ACTIVE_MS;
                     }
-                } else if (!eng->f1_suppressed_by_bar && !eng->f1_suppressed_by_two_finger) {
+                } else if (!eng->f1_suppressed_by_bar && !eng->f1_suppressed_by_two_finger &&
+                           !eng->f1_edge_scroll) {
                     uint32_t held_ms = now_ms - eng->f1_down_ms;
                     if (!eng->f1_moved && held_ms <= TRACKPAD_TAP_MAX_MS) {
                         if (!eng->f1_drag_lock) {
@@ -448,10 +482,12 @@ void trackpad_engine_step(trackpad_engine_t *eng,
                 eng->f1_drag_lock = false;
                 eng->f1_suppressed_by_bar = false;
                 eng->f1_suppressed_by_two_finger = false;
+                eng->f1_edge_scroll = false;
                 eng->edge_hold = TRACKPAD_EDGE_NONE;
                 eng->edge_hold_triggered = false;
                 eng->rem_x = 0.0f;
                 eng->rem_y = 0.0f;
+                eng->scroll_rem = 0.0f;
             }
         }
     }

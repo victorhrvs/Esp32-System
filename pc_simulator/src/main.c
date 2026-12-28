@@ -25,6 +25,7 @@
 #include "ui_keyboard.h"
 #include "wifi_config_screen.h"
 #include "system_config_storage.h"
+#include "auto_rotate.h"
 #include "ble_service.h"
 #include "wifi_service.h"
 #include "ota_service.h"
@@ -212,6 +213,91 @@ static void send_gp_key(hid_action_t action)
         .timestamp_ms = lv_tick_get(),
     };
     shell_ui_handle_hid_event(&ev);
+}
+
+static int run_rotation_screen_e2e_test(void)
+{
+    pc_mocks_set_has_rotation_sensor(true);
+    pc_mocks_set_auto_rotation(false);
+    pc_mocks_set_rotation(90U);
+    shell_ui_handle_home_button();
+    run_frames(2);
+
+    /* 1. Com sensor: Configuracoes -> index 3 (Rotacao) logo abaixo de Sincronizar Bluetooth */
+    shell_ui_push_subscreen(SHELL_SUBSCREEN_SETTINGS);
+    run_frames(2);
+    for (int i = 0; i < 4; i++) {
+        send_hid_key(HID_ACTION_DOWN);
+    }
+    run_frames(1);
+    if (shell_ui_get_focus_index() != 3) {
+        fprintf(stderr, "FAIL: expected Rotacao at index 3 in Settings, got %d\n",
+                shell_ui_get_focus_index());
+        return 1;
+    }
+    send_hid_key(HID_ACTION_ENTER);
+    run_frames(2);
+    if (shell_ui_get_top_subscreen() != SHELL_SUBSCREEN_ROTATION ||
+        shell_ui_get_focus_count() != 3) {
+        fprintf(stderr, "FAIL: Rotation screen (with sensor) expected 3 focus items, got top=%d cnt=%d\n",
+                (int)shell_ui_get_top_subscreen(), shell_ui_get_focus_count());
+        return 1;
+    }
+
+    /* Liga Rotacao automatica (index 1) */
+    send_hid_key(HID_ACTION_DOWN); /* 0 = < Voltar */
+    send_hid_key(HID_ACTION_DOWN); /* 1 = Rotacao automatica */
+    run_frames(1);
+    send_hid_key(HID_ACTION_ENTER);
+    run_frames(1);
+    if (!pc_mocks_get_auto_rotation() || !system_config_load_auto_rotation(false)) {
+        fprintf(stderr, "FAIL: Auto-rotation switch did not enable/persist\n");
+        return 1;
+    }
+
+    /* Rotacao manual (index 2) desliga auto-rotacao e gira 90 -> 180 */
+    send_hid_key(HID_ACTION_DOWN);
+    run_frames(1);
+    send_hid_key(HID_ACTION_ENTER);
+    run_frames(2);
+    if (pc_mocks_get_rotation() != 180U || pc_mocks_get_auto_rotation()) {
+        fprintf(stderr, "FAIL: manual rotate expected 180 deg and auto-rot OFF (rot=%u auto=%d)\n",
+                (unsigned)pc_mocks_get_rotation(), (int)pc_mocks_get_auto_rotation());
+        return 1;
+    }
+
+    /* 2. Sem sensor: deve ocultar o switch (apenas < Voltar + Rotacionar Tela = 2 itens) */
+    send_hid_key(HID_ACTION_BACK);
+    run_frames(2);
+    pc_mocks_set_has_rotation_sensor(false);
+    shell_ui_push_subscreen(SHELL_SUBSCREEN_ROTATION);
+    run_frames(2);
+    if (shell_ui_get_top_subscreen() != SHELL_SUBSCREEN_ROTATION ||
+        shell_ui_get_focus_count() != 2) {
+        fprintf(stderr, "FAIL: Rotation screen (no sensor) expected 2 focus items, got top=%d cnt=%d\n",
+                (int)shell_ui_get_top_subscreen(), shell_ui_get_focus_count());
+        pc_mocks_set_has_rotation_sensor(true);
+        return 1;
+    }
+    send_hid_key(HID_ACTION_DOWN); /* 0 = < Voltar */
+    send_hid_key(HID_ACTION_DOWN); /* 1 = Rotacionar Tela */
+    run_frames(1);
+    send_hid_key(HID_ACTION_ENTER);
+    run_frames(2);
+    if (pc_mocks_get_rotation() != 270U) {
+        fprintf(stderr, "FAIL: no-sensor manual rotate expected 270 deg got %u\n",
+                (unsigned)pc_mocks_get_rotation());
+        pc_mocks_set_has_rotation_sensor(true);
+        return 1;
+    }
+
+    /* Restaura estado inicial */
+    pc_mocks_set_has_rotation_sensor(true);
+    pc_mocks_set_auto_rotation(false);
+    pc_mocks_set_rotation(90U);
+    shell_ui_handle_home_button();
+    run_frames(2);
+    return 0;
 }
 
 static int run_keyboard_and_wifi_e2e_test(lv_display_t *disp)
@@ -750,7 +836,7 @@ static int run_hid_e2e_test(void)
         return 1;
     }
 
-    /* Settings focus order: 0=<Voltar (topo), 1=Configurar Wi-Fi, 2=Sincronizar Bluetooth, 3=Auto-reconectar HID switch */
+    /* Settings focus order: 0=<Voltar, 1=Configurar Wi-Fi, 2=Sincronizar Bluetooth, 3=Rotacao, 4=Auto-reconectar HID switch */
     send_hid_key(HID_ACTION_DOWN);
     run_frames(1);
     if (shell_ui_get_focus_index() != 0) {
@@ -769,9 +855,10 @@ static int run_hid_e2e_test(void)
     }
     send_hid_key(HID_ACTION_DOWN);
     send_hid_key(HID_ACTION_DOWN);
+    send_hid_key(HID_ACTION_DOWN);
     run_frames(1);
-    if (shell_ui_get_focus_index() != 3) {
-        fprintf(stderr, "FAIL: Settings Auto-reconectar HID expected index 3 got %d\n",
+    if (shell_ui_get_focus_index() != 4) {
+        fprintf(stderr, "FAIL: Settings Auto-reconectar HID expected index 4 got %d\n",
                 shell_ui_get_focus_index());
         (void)ble_service_set_auto_reconnect(orig_autorec);
         return 1;
@@ -792,13 +879,13 @@ static int run_hid_e2e_test(void)
     }
     (void)ble_service_set_auto_reconnect(orig_autorec);
 
-    /* Index 4: Sincronizar Android switch */
+    /* Index 5: Sincronizar Android switch */
     bool orig_ps = phone_sync_get_boot_enabled();
     (void)phone_sync_set_boot_enabled(false);
     send_hid_key(HID_ACTION_DOWN);
     run_frames(1);
-    if (shell_ui_get_focus_index() != 4) {
-        fprintf(stderr, "FAIL: Settings Sincronizar Android expected index 4 got %d\n",
+    if (shell_ui_get_focus_index() != 5) {
+        fprintf(stderr, "FAIL: Settings Sincronizar Android expected index 5 got %d\n",
                 shell_ui_get_focus_index());
         (void)phone_sync_set_boot_enabled(orig_ps);
         return 1;
@@ -820,7 +907,7 @@ static int run_hid_e2e_test(void)
     (void)phone_sync_set_boot_enabled(orig_ps);
 
     /* Index 8: Formatar Cartao SD -> modal lv_msgbox navegavel via HID (Cancelar/Formatar/BACK) */
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 3; i++) {
         send_hid_key(HID_ACTION_DOWN);
     }
     run_frames(1);
@@ -1321,13 +1408,35 @@ static int run_portrait_e2e_test(lv_display_t *disp)
     shell_ui_handle_home_button();
     run_frames(3);
 
-    /* app_trackpad with SYSTEM (stays 172x320) -> LANDSCAPE override (320x172) -> exit restores 172x320 */
+    /* app_trackpad with SYSTEM (stays 172x320) -> Edge Scroll portrait -> LANDSCAPE override -> exit */
     trackpad_storage_reset_for_test();
     if (!shell_ui_open_app("app_trackpad")) return 1;
     run_frames(3);
     (void)pc_display_get_logical_size(&lw, &lh);
     if (lw != 172 || lh != 320) {
         fprintf(stderr, "FAIL: app_trackpad SYSTEM under portrait must stay 172x320 got %dx%d\n", lw, lh);
+        return 1;
+    }
+    /* Edge scroll com 1 dedo na borda direita (x=160) em retrato 172x320 */
+    ble_service_set_hid_mouse_send_hook(trk_send_hook);
+    s_trk_send_cnt = 0;
+    s_trk_last_dx = 0;
+    s_trk_last_wh = 0;
+    s_mt_override_active = true;
+    memset(&s_mt_override, 0, sizeof(s_mt_override));
+    s_mt_override.count = 1U;
+    s_mt_override.x[0] = 160;
+    s_mt_override.y[0] = 210;
+    run_frames(2);
+    s_mt_override.y[0] = 120;
+    run_frames(3);
+    s_mt_override.count = 0U;
+    run_frames(2);
+    s_mt_override_active = false;
+    ble_service_set_hid_mouse_send_hook(NULL);
+    if (s_trk_send_cnt == 0 || s_trk_last_wh == 0 || s_trk_last_dx != 0) {
+        fprintf(stderr, "FAIL: portrait edge scroll failed (cnt=%d wh=%d dx=%d)\n",
+                s_trk_send_cnt, (int)s_trk_last_wh, (int)s_trk_last_dx);
         return 1;
     }
     shell_ui_push_subscreen(SHELL_SUBSCREEN_APP_SETTINGS);
@@ -1964,6 +2073,10 @@ static int run_smoke_test(lv_display_t *disp, int initial_zoom)
         return 1;
     }
 
+    if (run_rotation_screen_e2e_test() != 0) {
+        return 1;
+    }
+
     /* Valida protocolo da ponte serial SuperMini (@BRIDGE -> phone_sync -> GPS/UI) */
     uint32_t bnow = lv_tick_get();
     if (pc_ble_bridge_feed_line("I (123) supermini_bench: ignore normal log", bnow)) {
@@ -2085,6 +2198,9 @@ int main(int argc, char **argv)
     shell_ui_config_t ui_cfg = {
         .get_rotation = pc_mocks_get_rotation,
         .on_toggle_rotation = pc_mocks_toggle_rotation,
+        .has_rotation_sensor = pc_mocks_has_rotation_sensor,
+        .get_auto_rotation = pc_mocks_get_auto_rotation,
+        .set_auto_rotation = pc_mocks_set_auto_rotation,
         .get_brightness = pc_mocks_get_brightness,
         .on_set_brightness = pc_mocks_set_brightness,
         .on_user_activity = NULL,

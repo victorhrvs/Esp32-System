@@ -33,6 +33,9 @@ uint8_t system_config_clamp_brightness(int brightness);
 uint16_t system_config_load_rotation(uint16_t default_rotation);
 bool system_config_save_rotation(uint16_t rotation);
 
+bool system_config_load_auto_rotation(bool default_enabled);
+bool system_config_save_auto_rotation(bool enabled);
+
 uint8_t system_config_load_brightness(uint8_t default_brightness);
 bool system_config_save_brightness(uint8_t brightness);
 
