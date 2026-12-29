@@ -38,6 +38,15 @@ TEST_CASE("system_hal suporta injecao de provider mock", "[system_hal]")
     system_hal_set_provider(NULL);
 }
 
+TEST_CASE("system_hal detecta carregamento hibrido (USB ou VBAT >= 4.22V)", "[system_hal]")
+{
+    TEST_ASSERT_FALSE(system_hal_eval_battery_charging(4.25f, false, true));
+    TEST_ASSERT_FALSE(system_hal_eval_battery_charging(4.15f, true, false));
+    TEST_ASSERT_TRUE(system_hal_eval_battery_charging(4.15f, true, true));
+    TEST_ASSERT_FALSE(system_hal_eval_battery_charging(4.21f, true, false));
+    TEST_ASSERT_TRUE(system_hal_eval_battery_charging(4.22f, true, false));
+}
+
 #if !defined(HOST_TESTING) && !defined(PC_SIMULATOR)
 TEST_CASE("system_hal hardware real (sem mock) e margem de stack", "[system_hal][hw]")
 {

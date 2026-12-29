@@ -1,15 +1,11 @@
 #include "obd_screens.h"
+#include "shell_ui.h"
 #include "ui_fonts.h"
 #include "obd_storage.h"
-#include "ui_fonts.h"
 #include "obd_logger.h"
-#include "ui_fonts.h"
 #include "phone_sync.h"
-#include "ui_fonts.h"
 #include "ble_service.h"
-#include "ui_fonts.h"
 #include "ui_flex_list.h"
-#include "ui_fonts.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -94,11 +90,27 @@ static void mac_adopt_cb(lv_event_t *e)
     }
 }
 
+static void on_reset_trip_confirmed(bool confirmed, void *user_data)
+{
+    (void)user_data;
+    if (!confirmed) {
+        return;
+    }
+    obd_reader_reset_trip();
+    set_status("Viagem zerada");
+}
+
 static void reset_trip_cb(lv_event_t *e)
 {
     if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
-    obd_reader_reset_trip();
-    set_status("Viagem zerada");
+    ui_confirm_opts_t opts = {
+        .title = "Zerar Viagem?",
+        .message = "Apagar dados acumulados da viagem?",
+        .confirm_label = "Zerar",
+        .cancel_label = "Cancelar",
+        .destructive = true,
+    };
+    (void)shell_ui_show_confirm(&opts, on_reset_trip_confirmed, NULL);
 }
 
 static void clear_prio_cb(lv_event_t *e)
@@ -174,12 +186,12 @@ void obd_settings_screen_create(lv_obj_t *parent, obd_action_cb_t on_state_chang
     int32_t dh = (disp != NULL) ? lv_display_get_vertical_resolution(disp) : 172;
     if (dw <= 0) dw = 320;
     if (dh <= 0) dh = 172;
-    int32_t body_h = dh - 30;
+    int32_t body_h = shell_ui_get_subscreen_body_height();
     s_narrow = (dw < 240);
     bool narrow = s_narrow;
 
     lv_obj_t *list = ui_flex_list_create(parent);
-    lv_obj_set_size(list, narrow ? (dw - 8) : 304, narrow ? (body_h - 28) : 114);
+    lv_obj_set_size(list, narrow ? (dw - 8) : 304, body_h - 28);
     lv_obj_align(list, LV_ALIGN_TOP_MID, 0, 4);
     lv_obj_set_style_bg_color(list, lv_color_make(22, 22, 30), 0);
     lv_obj_set_style_border_color(list, lv_color_make(45, 47, 60), 0);
@@ -187,18 +199,12 @@ void obd_settings_screen_create(lv_obj_t *parent, obd_action_cb_t on_state_chang
     lv_obj_set_style_radius(list, 6, 0);
     lv_obj_set_style_pad_all(list, 4, 0);
 
-    /* 1. Modo Simulacao */
-    lv_obj_t *r_sim = make_row(list, narrow, narrow ? 30 : 34);
-    lv_obj_t *lbl_sim = lv_label_create(r_sim);
-    lv_label_set_text(lbl_sim, narrow ? "Simulacao" : "Modo Simulacao");
-    lv_obj_set_style_text_font(lbl_sim, narrow ? &ui_font_10 : &ui_font_12, 0);
-    lv_obj_set_style_text_color(lbl_sim, lv_color_make(235, 238, 245), 0);
-    lv_obj_t *sw_sim = lv_switch_create(r_sim);
-    lv_obj_set_size(sw_sim, narrow ? 34 : 38, narrow ? 18 : 20);
-    if (obd_reader_is_sim_mode()) {
-        lv_obj_add_state(sw_sim, LV_STATE_CHECKED);
-    }
-    lv_obj_add_event_cb(sw_sim, sim_sw_cb, LV_EVENT_VALUE_CHANGED, NULL);
+    /* 1. Modo Simulação (linha inteira clicável) */
+    (void)ui_flex_list_add_switch(list,
+                                  narrow ? "Simulação" : "Modo Simulação",
+                                  obd_reader_is_sim_mode(),
+                                  sim_sw_cb,
+                                  NULL);
 
     /* 2. Offset Tensao ATRV */
     lv_obj_t *r_voff = make_row(list, narrow, narrow ? 50 : 34);

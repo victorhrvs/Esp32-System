@@ -26,6 +26,7 @@ set(EMBEDDED_SOURCES
     "${REPO_ROOT}/components/core/src/fonts/ui_font_latin1_16.c"
     "${REPO_ROOT}/components/core/src/ui_flex_list.c"
     "${REPO_ROOT}/components/core/src/ui_keyboard.c"
+    "${REPO_ROOT}/components/core/src/ui_status_bar.c"
     "${REPO_ROOT}/components/core/src/shell_ui.c"
     "${REPO_ROOT}/components/core/src/launcher_screen.c"
     "${REPO_ROOT}/components/core/src/system_info_screen.c"

@@ -36,6 +36,52 @@ TEST_CASE("system_config persiste rotacao e brilho", "[storage_service]")
     TEST_ASSERT_EQUAL_UINT8(73, system_config_load_brightness(50));
 }
 
+TEST_CASE("system_config persiste timeout, pre_dim, sleep e opcoes da status bar", "[storage_service]")
+{
+    TEST_ASSERT_TRUE(system_config_is_valid_screen_timeout_s(0));
+    TEST_ASSERT_TRUE(system_config_is_valid_screen_timeout_s(15));
+    TEST_ASSERT_TRUE(system_config_is_valid_screen_timeout_s(30));
+    TEST_ASSERT_TRUE(system_config_is_valid_screen_timeout_s(60));
+    TEST_ASSERT_TRUE(system_config_is_valid_screen_timeout_s(120));
+    TEST_ASSERT_TRUE(system_config_is_valid_screen_timeout_s(300));
+    TEST_ASSERT_FALSE(system_config_is_valid_screen_timeout_s(10));
+    TEST_ASSERT_FALSE(system_config_is_valid_screen_timeout_s(45));
+    TEST_ASSERT_FALSE(system_config_is_valid_screen_timeout_s(600));
+    TEST_ASSERT_FALSE(system_config_save_screen_timeout_s(45));
+
+    TEST_ASSERT_TRUE(system_config_save_screen_timeout_s(60));
+    TEST_ASSERT_EQUAL_UINT16(60, system_config_load_screen_timeout_s(30));
+    TEST_ASSERT_TRUE(system_config_save_screen_timeout_s(0));
+    TEST_ASSERT_EQUAL_UINT16(0, system_config_load_screen_timeout_s(30));
+    TEST_ASSERT_TRUE(system_config_save_screen_timeout_s(30));
+
+    TEST_ASSERT_TRUE(system_config_save_pre_dim(false));
+    TEST_ASSERT_FALSE(system_config_load_pre_dim(true));
+    TEST_ASSERT_TRUE(system_config_save_pre_dim(true));
+    TEST_ASSERT_TRUE(system_config_load_pre_dim(false));
+
+    TEST_ASSERT_TRUE(system_config_is_valid_sleep_mode(0));
+    TEST_ASSERT_TRUE(system_config_is_valid_sleep_mode(1));
+    TEST_ASSERT_TRUE(system_config_is_valid_sleep_mode(2));
+    TEST_ASSERT_FALSE(system_config_is_valid_sleep_mode(3));
+    TEST_ASSERT_FALSE(system_config_is_valid_sleep_mode(255));
+    TEST_ASSERT_FALSE(system_config_save_sleep_mode(3));
+
+    TEST_ASSERT_TRUE(system_config_save_sleep_mode(1));
+    TEST_ASSERT_EQUAL_UINT8(1, system_config_load_sleep_mode(0));
+    TEST_ASSERT_TRUE(system_config_save_sleep_mode(2));
+    TEST_ASSERT_EQUAL_UINT8(2, system_config_load_sleep_mode(0));
+    TEST_ASSERT_TRUE(system_config_save_sleep_mode(0));
+
+    TEST_ASSERT_TRUE(system_config_save_status_bat_pct(false));
+    TEST_ASSERT_FALSE(system_config_load_status_bat_pct(true));
+    TEST_ASSERT_TRUE(system_config_save_status_bat_pct(true));
+
+    TEST_ASSERT_TRUE(system_config_save_status_hide_inactive(true));
+    TEST_ASSERT_TRUE(system_config_load_status_hide_inactive(false));
+    TEST_ASSERT_TRUE(system_config_save_status_hide_inactive(false));
+}
+
 TEST_CASE("system_config persiste auto_rotation", "[storage_service]")
 {
     TEST_ASSERT_TRUE(system_config_save_auto_rotation(false));

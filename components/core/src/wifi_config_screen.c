@@ -54,6 +54,7 @@ static char s_test_done_ssid[SYSTEM_CONFIG_WIFI_SSID_LEN] = {0};
 
 static char s_pending_ssid[SYSTEM_CONFIG_WIFI_SSID_LEN] = {0};
 static char s_manual_ssid[SYSTEM_CONFIG_WIFI_SSID_LEN] = {0};
+static char s_pending_del_ssid[SYSTEM_CONFIG_WIFI_SSID_LEN] = {0};
 
 static void set_status(const char *msg, lv_color_t color)
 {
@@ -258,6 +259,24 @@ static void saved_test_cb(lv_event_t *e)
     }
 }
 
+static void on_saved_remove_confirmed(bool confirmed, void *user_data)
+{
+    (void)user_data;
+    if (!confirmed || s_pending_del_ssid[0] == '\0') {
+        s_pending_del_ssid[0] = '\0';
+        return;
+    }
+    char removed[SYSTEM_CONFIG_WIFI_SSID_LEN];
+    snprintf(removed, sizeof(removed), "%s", s_pending_del_ssid);
+    s_pending_del_ssid[0] = '\0';
+    if (system_config_remove_wifi_network(removed)) {
+        char msg[64];
+        snprintf(msg, sizeof(msg), "Removida: %s", removed);
+        set_status(msg, lv_color_make(190, 200, 225));
+        rebuild_list();
+    }
+}
+
 static void saved_remove_cb(lv_event_t *e)
 {
     if (lv_event_get_code(e) != LV_EVENT_CLICKED) {
@@ -265,14 +284,17 @@ static void saved_remove_cb(lv_event_t *e)
     }
     int idx = (int)(intptr_t)lv_event_get_user_data(e);
     if (idx >= 0 && idx < s_saved_count) {
-        char removed[SYSTEM_CONFIG_WIFI_SSID_LEN];
-        snprintf(removed, sizeof(removed), "%s", s_saved[idx].ssid);
-        if (system_config_remove_wifi_network(removed)) {
-            char msg[64];
-            snprintf(msg, sizeof(msg), "Removida: %s", removed);
-            set_status(msg, lv_color_make(190, 200, 225));
-            rebuild_list();
-        }
+        snprintf(s_pending_del_ssid, sizeof(s_pending_del_ssid), "%s", s_saved[idx].ssid);
+        static char s_del_msg[72];
+        snprintf(s_del_msg, sizeof(s_del_msg), "Remover '%s'?", s_pending_del_ssid);
+        ui_confirm_opts_t opts = {
+            .title = "Excluir rede?",
+            .message = s_del_msg,
+            .confirm_label = "Excluir",
+            .cancel_label = "Cancelar",
+            .destructive = true,
+        };
+        (void)shell_ui_show_confirm(&opts, on_saved_remove_confirmed, NULL);
     }
 }
 
@@ -386,7 +408,7 @@ static void rebuild_list(void)
             lv_obj_set_style_pad_all(btn_del, 0, 0);
             lv_obj_add_event_cb(btn_del, saved_remove_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
             lv_obj_t *dl = lv_label_create(btn_del);
-            lv_label_set_text(dl, LV_SYMBOL_CLOSE);
+            lv_label_set_text(dl, LV_SYMBOL_TRASH);
             lv_obj_set_style_text_font(dl, &ui_font_10, 0);
             lv_obj_center(dl);
         }
@@ -462,7 +484,7 @@ void wifi_config_screen_init(lv_obj_t *parent)
     int32_t dh = (disp != NULL) ? lv_display_get_vertical_resolution(disp) : 172;
     if (dw <= 0) dw = 320;
     if (dh <= 0) dh = 172;
-    int32_t body_h = dh - 30;
+    int32_t body_h = shell_ui_get_subscreen_body_height();
     s_disp_w = dw;
     s_narrow = (dw < 240);
     s_scan_count = 0;

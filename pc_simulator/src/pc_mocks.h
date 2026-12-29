@@ -18,7 +18,9 @@ void pc_mocks_set_has_rotation_sensor(bool has_sensor);
 bool pc_mocks_get_auto_rotation(void);
 void pc_mocks_set_auto_rotation(bool enabled);
 uint8_t pc_mocks_get_brightness(void);
-void pc_mocks_set_brightness(uint8_t brightness);
+void pc_mocks_set_brightness(uint8_t brightness, bool persist);
+void pc_mocks_set_battery_charging(bool charging);
+bool pc_mocks_get_battery_charging(void);
 void pc_mocks_trigger_example(void);
 
 #ifdef __cplusplus

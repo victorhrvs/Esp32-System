@@ -10,6 +10,11 @@ static const char *TAG = "sys_cfg_storage";
 #define SYS_CFG_KEY_ROTATION     "rotation"
 #define SYS_CFG_KEY_AUTO_ROT     "auto_rot"
 #define SYS_CFG_KEY_BRIGHTNESS   "brightness"
+#define SYS_CFG_KEY_SCR_TIMEOUT  "scr_tout"
+#define SYS_CFG_KEY_PRE_DIM      "pre_dim"
+#define SYS_CFG_KEY_SLEEP_MODE   "sleep_md"
+#define SYS_CFG_KEY_SB_BAT_PCT   "sb_batpct"
+#define SYS_CFG_KEY_SB_HIDE_IN   "sb_hidein"
 #define SYS_CFG_KEY_HID_AUTORECO "hid_autorec"
 #define SYS_CFG_KEY_PHONE_SYNC   "phone_sync"
 #define SYS_CFG_KEY_HID_LIST     "hid_paired"
@@ -39,6 +44,17 @@ uint8_t system_config_clamp_brightness(int brightness)
         return 100U;
     }
     return (uint8_t)brightness;
+}
+
+bool system_config_is_valid_screen_timeout_s(uint16_t seconds)
+{
+    return (seconds == 0U || seconds == 15U || seconds == 30U ||
+            seconds == 60U || seconds == 120U || seconds == 300U);
+}
+
+bool system_config_is_valid_sleep_mode(uint8_t mode)
+{
+    return (mode <= 2U);
 }
 
 static bool mac_is_zero(const uint8_t mac[6])
@@ -313,6 +329,196 @@ bool system_config_save_brightness(uint8_t brightness)
     return true;
 }
 
+uint16_t system_config_load_screen_timeout_s(uint16_t default_seconds)
+{
+    uint16_t fallback = system_config_is_valid_screen_timeout_s(default_seconds) ? default_seconds : 30U;
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(SYS_CFG_NAMESPACE, NVS_READONLY, &handle);
+    if (err != ESP_OK) {
+        return fallback;
+    }
+    uint16_t val = fallback;
+    err = nvs_get_u16(handle, SYS_CFG_KEY_SCR_TIMEOUT, &val);
+    nvs_close(handle);
+    if (err != ESP_OK || !system_config_is_valid_screen_timeout_s(val)) {
+        return fallback;
+    }
+    return val;
+}
+
+bool system_config_save_screen_timeout_s(uint16_t seconds)
+{
+    if (!system_config_is_valid_screen_timeout_s(seconds)) {
+        ESP_LOGE(TAG, "Invalid screen timeout: %u", (unsigned)seconds);
+        return false;
+    }
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(SYS_CFG_NAMESPACE, NVS_READWRITE, &handle);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "nvs_open failed: %s", esp_err_to_name(err));
+        return false;
+    }
+    err = nvs_set_u16(handle, SYS_CFG_KEY_SCR_TIMEOUT, seconds);
+    if (err == ESP_OK) {
+        err = nvs_commit(handle);
+    }
+    nvs_close(handle);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Failed saving scr_tout: %s", esp_err_to_name(err));
+        return false;
+    }
+    return true;
+}
+
+bool system_config_load_pre_dim(bool default_enabled)
+{
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(SYS_CFG_NAMESPACE, NVS_READONLY, &handle);
+    if (err != ESP_OK) {
+        return default_enabled;
+    }
+    uint8_t val = default_enabled ? 1U : 0U;
+    err = nvs_get_u8(handle, SYS_CFG_KEY_PRE_DIM, &val);
+    nvs_close(handle);
+    if (err != ESP_OK) {
+        return default_enabled;
+    }
+    return val != 0U;
+}
+
+bool system_config_save_pre_dim(bool enabled)
+{
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(SYS_CFG_NAMESPACE, NVS_READWRITE, &handle);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "nvs_open failed: %s", esp_err_to_name(err));
+        return false;
+    }
+    err = nvs_set_u8(handle, SYS_CFG_KEY_PRE_DIM, enabled ? 1U : 0U);
+    if (err == ESP_OK) {
+        err = nvs_commit(handle);
+    }
+    nvs_close(handle);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Failed saving pre_dim: %s", esp_err_to_name(err));
+        return false;
+    }
+    return true;
+}
+
+uint8_t system_config_load_sleep_mode(uint8_t default_mode)
+{
+    uint8_t fallback = system_config_is_valid_sleep_mode(default_mode) ? default_mode : 0U;
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(SYS_CFG_NAMESPACE, NVS_READONLY, &handle);
+    if (err != ESP_OK) {
+        return fallback;
+    }
+    uint8_t val = fallback;
+    err = nvs_get_u8(handle, SYS_CFG_KEY_SLEEP_MODE, &val);
+    nvs_close(handle);
+    if (err != ESP_OK || !system_config_is_valid_sleep_mode(val)) {
+        return fallback;
+    }
+    return val;
+}
+
+bool system_config_save_sleep_mode(uint8_t mode)
+{
+    if (!system_config_is_valid_sleep_mode(mode)) {
+        ESP_LOGE(TAG, "Invalid sleep mode: %u", (unsigned)mode);
+        return false;
+    }
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(SYS_CFG_NAMESPACE, NVS_READWRITE, &handle);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "nvs_open failed: %s", esp_err_to_name(err));
+        return false;
+    }
+    err = nvs_set_u8(handle, SYS_CFG_KEY_SLEEP_MODE, mode);
+    if (err == ESP_OK) {
+        err = nvs_commit(handle);
+    }
+    nvs_close(handle);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Failed saving sleep_md: %s", esp_err_to_name(err));
+        return false;
+    }
+    return true;
+}
+
+bool system_config_load_status_bat_pct(bool default_enabled)
+{
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(SYS_CFG_NAMESPACE, NVS_READONLY, &handle);
+    if (err != ESP_OK) {
+        return default_enabled;
+    }
+    uint8_t val = default_enabled ? 1U : 0U;
+    err = nvs_get_u8(handle, SYS_CFG_KEY_SB_BAT_PCT, &val);
+    nvs_close(handle);
+    if (err != ESP_OK) {
+        return default_enabled;
+    }
+    return val != 0U;
+}
+
+bool system_config_save_status_bat_pct(bool enabled)
+{
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(SYS_CFG_NAMESPACE, NVS_READWRITE, &handle);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "nvs_open failed: %s", esp_err_to_name(err));
+        return false;
+    }
+    err = nvs_set_u8(handle, SYS_CFG_KEY_SB_BAT_PCT, enabled ? 1U : 0U);
+    if (err == ESP_OK) {
+        err = nvs_commit(handle);
+    }
+    nvs_close(handle);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Failed saving sb_batpct: %s", esp_err_to_name(err));
+        return false;
+    }
+    return true;
+}
+
+bool system_config_load_status_hide_inactive(bool default_enabled)
+{
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(SYS_CFG_NAMESPACE, NVS_READONLY, &handle);
+    if (err != ESP_OK) {
+        return default_enabled;
+    }
+    uint8_t val = default_enabled ? 1U : 0U;
+    err = nvs_get_u8(handle, SYS_CFG_KEY_SB_HIDE_IN, &val);
+    nvs_close(handle);
+    if (err != ESP_OK) {
+        return default_enabled;
+    }
+    return val != 0U;
+}
+
+bool system_config_save_status_hide_inactive(bool enabled)
+{
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(SYS_CFG_NAMESPACE, NVS_READWRITE, &handle);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "nvs_open failed: %s", esp_err_to_name(err));
+        return false;
+    }
+    err = nvs_set_u8(handle, SYS_CFG_KEY_SB_HIDE_IN, enabled ? 1U : 0U);
+    if (err == ESP_OK) {
+        err = nvs_commit(handle);
+    }
+    nvs_close(handle);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Failed saving sb_hidein: %s", esp_err_to_name(err));
+        return false;
+    }
+    return true;
+}
+
 bool system_config_load_hid_auto_reconnect(bool default_enabled)
 {
     nvs_handle_t handle;
@@ -517,6 +723,16 @@ static uint16_t s_mock_rot = 90U;
 static bool s_mock_auto_rot = false;
 static bool s_mock_auto_rot_set = false;
 static uint8_t s_mock_bright = 60U;
+static uint16_t s_mock_scr_timeout_s = 30U;
+static bool s_mock_scr_timeout_set = false;
+static bool s_mock_pre_dim = true;
+static bool s_mock_pre_dim_set = false;
+static uint8_t s_mock_sleep_mode = 0U;
+static bool s_mock_sleep_mode_set = false;
+static bool s_mock_sb_bat_pct = true;
+static bool s_mock_sb_bat_pct_set = false;
+static bool s_mock_sb_hide_in = false;
+static bool s_mock_sb_hide_in_set = false;
 static bool s_mock_hid_autorec = false;
 static bool s_mock_hid_autorec_set = false;
 static bool s_mock_phone_sync = false;
@@ -559,6 +775,78 @@ uint8_t system_config_load_brightness(uint8_t default_brightness)
 bool system_config_save_brightness(uint8_t brightness)
 {
     s_mock_bright = system_config_clamp_brightness(brightness);
+    return true;
+}
+
+uint16_t system_config_load_screen_timeout_s(uint16_t default_seconds)
+{
+    if (s_mock_scr_timeout_set && system_config_is_valid_screen_timeout_s(s_mock_scr_timeout_s)) {
+        return s_mock_scr_timeout_s;
+    }
+    return system_config_is_valid_screen_timeout_s(default_seconds) ? default_seconds : 30U;
+}
+
+bool system_config_save_screen_timeout_s(uint16_t seconds)
+{
+    if (!system_config_is_valid_screen_timeout_s(seconds)) {
+        return false;
+    }
+    s_mock_scr_timeout_s = seconds;
+    s_mock_scr_timeout_set = true;
+    return true;
+}
+
+bool system_config_load_pre_dim(bool default_enabled)
+{
+    return s_mock_pre_dim_set ? s_mock_pre_dim : default_enabled;
+}
+
+bool system_config_save_pre_dim(bool enabled)
+{
+    s_mock_pre_dim = enabled;
+    s_mock_pre_dim_set = true;
+    return true;
+}
+
+uint8_t system_config_load_sleep_mode(uint8_t default_mode)
+{
+    if (s_mock_sleep_mode_set && system_config_is_valid_sleep_mode(s_mock_sleep_mode)) {
+        return s_mock_sleep_mode;
+    }
+    return system_config_is_valid_sleep_mode(default_mode) ? default_mode : 0U;
+}
+
+bool system_config_save_sleep_mode(uint8_t mode)
+{
+    if (!system_config_is_valid_sleep_mode(mode)) {
+        return false;
+    }
+    s_mock_sleep_mode = mode;
+    s_mock_sleep_mode_set = true;
+    return true;
+}
+
+bool system_config_load_status_bat_pct(bool default_enabled)
+{
+    return s_mock_sb_bat_pct_set ? s_mock_sb_bat_pct : default_enabled;
+}
+
+bool system_config_save_status_bat_pct(bool enabled)
+{
+    s_mock_sb_bat_pct = enabled;
+    s_mock_sb_bat_pct_set = true;
+    return true;
+}
+
+bool system_config_load_status_hide_inactive(bool default_enabled)
+{
+    return s_mock_sb_hide_in_set ? s_mock_sb_hide_in : default_enabled;
+}
+
+bool system_config_save_status_hide_inactive(bool enabled)
+{
+    s_mock_sb_hide_in = enabled;
+    s_mock_sb_hide_in_set = true;
     return true;
 }
 

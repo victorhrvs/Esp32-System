@@ -11,6 +11,7 @@ idf_component_register(
         "src/fonts/ui_font_latin1_16.c"
         "src/ui_flex_list.c"
         "src/ui_keyboard.c"
+        "src/ui_status_bar.c"
         "src/shell_ui.c"
         "src/launcher_screen.c"
         "src/system_info_screen.c"

@@ -1,4 +1,5 @@
 #include "app_example.h"
+#include "ui_flex_list.h"
 #include "ui_fonts.h"
 
 #include <stdio.h>
@@ -211,12 +212,14 @@ static void ex_create_page(uint8_t page_index, lv_obj_t *parent)
         lv_obj_set_style_text_color(badge, lv_color_make(120, 140, 160), 0);
         lv_obj_align(badge, LV_ALIGN_TOP_MID, 0, narrow ? 14 : 10);
 
-        lv_obj_t *panel = lv_obj_create(parent);
+        lv_obj_t *panel = lv_button_create(parent);
         lv_obj_set_size(panel, panel_w, narrow ? 180 : 108);
         lv_obj_align(panel, LV_ALIGN_CENTER, 0, 6);
         lv_obj_set_style_bg_color(panel, lv_color_make(22, 22, 30), 0);
+        lv_obj_set_style_bg_color(panel, lv_color_make(32, 34, 46), LV_STATE_PRESSED);
         lv_obj_set_style_border_color(panel, lv_color_make(45, 47, 60), 0);
         lv_obj_set_style_border_width(panel, 1, 0);
+        lv_obj_set_style_shadow_width(panel, 0, 0);
         lv_obj_set_style_radius(panel, 10, 0);
         lv_obj_set_style_pad_hor(panel, 8, 0);
         lv_obj_set_style_pad_ver(panel, 8, 0);
@@ -237,6 +240,7 @@ static void ex_create_page(uint8_t page_index, lv_obj_t *parent)
             lv_obj_add_state(sw, LV_STATE_CHECKED);
         }
         lv_obj_add_event_cb(sw, keep_sw_cb, LV_EVENT_VALUE_CHANGED, NULL);
+        ui_flex_list_bind_switch_row(panel, sw);
 
         lv_obj_t *hint = lv_label_create(panel);
         lv_label_set_text(hint,

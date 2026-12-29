@@ -80,7 +80,7 @@ static uint16_t cfg_toggle_rotation(void)
     return next;
 }
 static uint8_t cfg_get_brightness(void) { return s_bright; }
-static void cfg_set_brightness(uint8_t b) { s_bright = b; }
+static void cfg_set_brightness(uint8_t b, bool persist) { (void)persist; s_bright = b; }
 static void cfg_on_activity(void) {}
 static void cfg_set_orientation(app_orientation_t orient)
 {

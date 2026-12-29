@@ -35,7 +35,7 @@ O shell traduz eventos de teclado, joystick e mouse em ações lógicas desacopl
    - Item de lista não clicável (`ui_flex_list`, somente-leitura): borda `2 px` cinza-azulada sutil (`RGB(115, 130, 160)`); **`ENTER` é no-op silencioso**.
    - Slider em modo de edição: borda `2 px` âmbar (`RGB(255, 160, 0)`).
 2. **Ordem visual rigorosa (topo → base, esquerda → direita)**:
-   - O **1º item** é sempre o mais superior na tela (ex.: `Hora` no `System Info`; `< Voltar` nas sub-telas) e o **último item** é o mais inferior (ex.: slider de brilho no `System Info`).
+   - O **1º item** é sempre o mais superior na tela (ex.: `Configurações` no `System Info`; primeiro item útil nas sub-telas, pois não há mais botão `< Voltar`) e o **último item** é o mais inferior (ex.: slider de brilho no `System Info`).
    - Containers roláveis (`ui_flex_list`) são agrupados como um bloco pela posição na tela para que itens rolados fora da viewport não se misturem com controles fixos abaixo, com auto-scroll imediato (`LV_ANIM_OFF`) ao navegar.
    - `UP`/`DOWN` percorrem item a item / linha a linha; `LEFT`/`RIGHT` movem dentro da mesma faixa horizontal e trocam de página nas bordas.
    - **Sem wraparound** nos extremos. Ao entrar na tela sem foco, `DOWN` seleciona o **1º item (topo)** e `UP` seleciona o **último item (base)**.
@@ -84,7 +84,9 @@ Para evitar ajustes acidentais ao navegar por listas (como o brilho no `System I
    - Se o app precisar capturar ações extras (`ACTION_A`, `ACTION_B`, teclas direcionais customizadas ou controle analógico contínuo), implemente o callback opcional `bool (*on_hid_event)(const hid_event_t *ev)` em `app_desc_t`.
 2. **Retorno de consumo**: retorne `true` se o app tratou o evento; retorne `false` para que o shell execute o comportamento padrão (`BACK`, `PAGE_PREV/NEXT`, foco).
 3. **Nunca engula `BACK` sem justificativa**: só consuma `HID_ACTION_BACK` se o app tiver um estado interno/sub-painel próprio para fechar antes da saída. Na tela principal do app, deixe o shell abrir `"Sair de <App>?"`.
-4. **BLE sob demanda**: apps **não** devem chamar `ble_service_acquire()` apenas para ler teclado/mouse/joystick — o shell e o serviço BLE gerenciam conexões HID globalmente (com limite de **2 conexões simultâneas** e toggle `"Auto-reconectar HID"` em `Configurações`).
+   - **Switch em linha inteira**: use `ui_flex_list_add_switch()` (ou `ui_flex_list_bind_switch_row()`) para que toque em qualquer ponto da linha ou `ENTER` alternem o switch sem foco duplicado.
+   - **Confirmação de exclusão**: toda ação destrutiva deve chamar `shell_ui_show_confirm()` (ícone `LV_SYMBOL_TRASH`, foco inicial em `Cancelar`, `BACK` cancela com segurança).
+   - **BLE sob demanda**: apps **não** devem chamar `ble_service_acquire()` apenas para ler teclado/mouse/joystick — o shell e o serviço BLE gerenciam conexões HID globalmente (com limite de **2 conexões simultâneas** e toggle `"Auto-reconectar HID"` em `Configurações`).
 5. **Compatibilidade de layout 320×172**: preserve `>= 2 px` de respiro visual ao redor de botões, itens de lista e sliders para que a borda de foco não seja cortada por `overflow`.
 6. **Limpeza no `on_stop()`**: nenhum foco, timer ou ponteiro para widget destruído deve sobreviver fora do ciclo de vida do app.
 

@@ -1,15 +1,8 @@
 #include "launcher_screen.h"
 #include "ui_fonts.h"
+#include "ui_status_bar.h"
 #include "app_manager.h"
-#include "ui_fonts.h"
 #include "system_hal.h"
-#include "ui_fonts.h"
-#include "phone_sync.h"
-#include "ui_fonts.h"
-#include "ble_service.h"
-#include "ui_fonts.h"
-#include "wifi_service.h"
-#include "ui_fonts.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -20,14 +13,8 @@
 #define MAX_LAUNCHER_PAGES 4
 
 typedef struct {
-    lv_obj_t *clock;
-    lv_obj_t *date;
-    lv_obj_t *gps;
-    lv_obj_t *bt;
-    lv_obj_t *wifi;
-    lv_obj_t *bat_pill;
-    lv_obj_t *bat_fill;
-    lv_obj_t *bat_lbl;
+    ui_status_bar_t status_bar;
+    lv_obj_t *hero_clock;
 } launcher_page_refs_t;
 
 static launcher_open_app_cb_t s_on_open_app = NULL;
@@ -35,6 +22,14 @@ static launcher_open_settings_cb_t s_on_open_settings = NULL;
 static lv_timer_t *s_status_timer = NULL;
 static launcher_page_refs_t s_pages[MAX_LAUNCHER_PAGES];
 static int s_page_count = 0;
+
+static const app_desc_t k_settings_card = {
+    .id = NULL,
+    .name = "Configurações",
+    .subtitle = "Sistema",
+    .icon_symbol = LV_SYMBOL_SETTINGS,
+    .accent_color_hex = 0x3A7BFF,
+};
 
 static void set_label_dirty(lv_obj_t *lbl, const char *text)
 {
@@ -111,86 +106,26 @@ static lv_obj_t *create_squircle_badge(lv_obj_t *parent,
     return badge;
 }
 
-static int battery_voltage_to_pct(float v)
-{
-    float pct = (v - 3.30f) / (4.20f - 3.30f) * 100.0f;
-    if (pct < 0.0f) pct = 0.0f;
-    if (pct > 100.0f) pct = 100.0f;
-    return (int)(pct + 0.5f);
-}
-
 static void update_status_cb(lv_timer_t *t)
 {
     (void)t;
-    static const char *k_wdays[7] = { "DOM", "SEG", "TER", "QUA", "QUI", "SEX", "SAB" };
 
     time_t now = time(NULL);
     struct tm *lt = localtime(&now);
     char clk_buf[16];
-    char date_buf[16];
     if (lt != NULL) {
         snprintf(clk_buf, sizeof(clk_buf), "%02d:%02d", lt->tm_hour, lt->tm_min);
-        int wd = (lt->tm_wday >= 0 && lt->tm_wday < 7) ? lt->tm_wday : 0;
-        snprintf(date_buf, sizeof(date_buf), "%s %02d", k_wdays[wd], lt->tm_mday);
     } else {
         snprintf(clk_buf, sizeof(clk_buf), "--:--");
-        snprintf(date_buf, sizeof(date_buf), "-- --");
     }
 
-    phone_gps_status_t gst = phone_sync_get_gps_status_now();
-    bool bt_on = ble_service_is_active();
-    bool wifi_on = wifi_service_is_active();
-
     system_hal_info_t info;
-    bool has_info = system_hal_get_info(&info);
-    bool has_bat = has_info && info.has_battery;
-    int bat_pct = has_bat ? battery_voltage_to_pct(info.battery_voltage_v) : 0;
-    char bat_buf[12];
-    snprintf(bat_buf, sizeof(bat_buf), "%d%%", bat_pct);
-    int32_t fill_w = (bat_pct * 8) / 100;
-    if (fill_w < 2) fill_w = 2;
-    if (fill_w > 8) fill_w = 8;
-    lv_color_t bat_col = (bat_pct >= 50)
-                             ? lv_color_make(0, 184, 101)
-                             : ((bat_pct >= 20) ? lv_color_make(255, 180, 0) : lv_color_make(230, 50, 50));
+    const system_hal_info_t *info_ptr = system_hal_get_info(&info) ? &info : NULL;
 
     for (int i = 0; i < s_page_count; i++) {
         launcher_page_refs_t *p = &s_pages[i];
-        set_label_dirty(p->clock, clk_buf);
-        set_label_dirty(p->date, date_buf);
-
-        if (p->gps != NULL) {
-            if (gst == PHONE_GPS_VALID) {
-                lv_obj_set_style_text_color(p->gps, lv_color_make(0, 184, 101), 0);
-                lv_obj_set_style_text_opa(p->gps, LV_OPA_COVER, 0);
-            } else if (gst == PHONE_GPS_CONNECTED_NO_FIX) {
-                lv_obj_set_style_text_color(p->gps, lv_color_make(240, 244, 255), 0);
-                lv_obj_set_style_text_opa(p->gps, LV_OPA_COVER, 0);
-            } else {
-                lv_obj_set_style_text_color(p->gps, lv_color_make(255, 255, 255), 0);
-                lv_obj_set_style_text_opa(p->gps, LV_OPA_30, 0);
-            }
-        }
-        if (p->bt != NULL) {
-            lv_obj_set_style_text_color(p->bt,
-                                        bt_on ? lv_color_make(10, 132, 255) : lv_color_make(255, 255, 255),
-                                        0);
-            lv_obj_set_style_text_opa(p->bt, bt_on ? LV_OPA_COVER : LV_OPA_30, 0);
-        }
-        if (p->wifi != NULL) {
-            lv_obj_set_style_text_color(p->wifi, lv_color_make(240, 244, 255), 0);
-            lv_obj_set_style_text_opa(p->wifi, wifi_on ? LV_OPA_COVER : LV_OPA_30, 0);
-        }
-        if (p->bat_pill != NULL) {
-            lv_obj_set_hidden(p->bat_pill, !has_bat);
-            if (has_bat) {
-                set_label_dirty(p->bat_lbl, bat_buf);
-                if (p->bat_fill != NULL) {
-                    lv_obj_set_width(p->bat_fill, fill_w);
-                    lv_obj_set_style_bg_color(p->bat_fill, bat_col, 0);
-                }
-            }
-        }
+        ui_status_bar_update(&p->status_bar, info_ptr);
+        set_label_dirty(p->hero_clock, clk_buf);
     }
 }
 
@@ -215,107 +150,41 @@ static void settings_click_cb(lv_event_t *e)
     }
 }
 
-static void create_status_icons(lv_obj_t *parent, launcher_page_refs_t *refs, int32_t gap)
+static bool get_launcher_slot_item(int linear_idx,
+                                   int total_apps,
+                                   int per_page,
+                                   bool *is_settings_out,
+                                   const app_desc_t **app_out)
 {
-    lv_obj_t *grp = lv_obj_create(parent);
-    lv_obj_set_size(grp, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-    lv_obj_set_style_bg_opa(grp, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_width(grp, 0, 0);
-    lv_obj_set_style_pad_all(grp, 0, 0);
-    lv_obj_set_style_pad_column(grp, gap, 0);
-    lv_obj_set_flex_flow(grp, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(grp, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_scrollable(grp, false);
-    lv_obj_align(grp, LV_ALIGN_RIGHT_MID, 0, 0);
-
-    lv_obj_t *gps = lv_label_create(grp);
-    lv_label_set_text(gps, LV_SYMBOL_GPS);
-    lv_obj_set_style_text_font(gps, &ui_font_10, 0);
-    lv_obj_set_style_text_color(gps, lv_color_make(255, 255, 255), 0);
-    lv_obj_set_style_text_opa(gps, LV_OPA_30, 0);
-
-    lv_obj_t *bt = lv_label_create(grp);
-    lv_label_set_text(bt, LV_SYMBOL_BLUETOOTH);
-    lv_obj_set_style_text_font(bt, &ui_font_10, 0);
-    lv_obj_set_style_text_color(bt, lv_color_make(255, 255, 255), 0);
-    lv_obj_set_style_text_opa(bt, LV_OPA_30, 0);
-
-    lv_obj_t *wifi = lv_label_create(grp);
-    lv_label_set_text(wifi, LV_SYMBOL_WIFI);
-    lv_obj_set_style_text_font(wifi, &ui_font_10, 0);
-    lv_obj_set_style_text_color(wifi, lv_color_make(255, 255, 255), 0);
-    lv_obj_set_style_text_opa(wifi, LV_OPA_30, 0);
-
-    lv_obj_t *bat_pill = lv_obj_create(grp);
-    lv_obj_set_size(bat_pill, LV_SIZE_CONTENT, 14);
-    lv_obj_set_style_bg_color(bat_pill, lv_color_make(22, 26, 36), 0);
-    lv_obj_set_style_bg_opa(bat_pill, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_color(bat_pill, lv_color_make(46, 52, 68), 0);
-    lv_obj_set_style_border_width(bat_pill, 1, 0);
-    lv_obj_set_style_radius(bat_pill, 4, 0);
-    lv_obj_set_style_pad_hor(bat_pill, 3, 0);
-    lv_obj_set_style_pad_ver(bat_pill, 0, 0);
-    lv_obj_set_style_pad_column(bat_pill, 3, 0);
-    lv_obj_set_flex_flow(bat_pill, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(bat_pill, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_scrollable(bat_pill, false);
-
-    lv_obj_t *bat_box = lv_obj_create(bat_pill);
-    lv_obj_set_size(bat_box, 12, 7);
-    lv_obj_set_style_bg_opa(bat_box, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_color(bat_box, lv_color_make(120, 130, 150), 0);
-    lv_obj_set_style_border_width(bat_box, 1, 0);
-    lv_obj_set_style_radius(bat_box, 2, 0);
-    lv_obj_set_style_pad_all(bat_box, 1, 0);
-    lv_obj_set_scrollable(bat_box, false);
-
-    lv_obj_t *bat_fill = lv_obj_create(bat_box);
-    lv_obj_set_size(bat_fill, 6, 3);
-    lv_obj_align(bat_fill, LV_ALIGN_LEFT_MID, 0, 0);
-    lv_obj_set_style_bg_color(bat_fill, lv_color_make(0, 184, 101), 0);
-    lv_obj_set_style_bg_opa(bat_fill, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_width(bat_fill, 0, 0);
-    lv_obj_set_style_radius(bat_fill, 1, 0);
-    lv_obj_set_scrollable(bat_fill, false);
-
-    lv_obj_t *bat_lbl = lv_label_create(bat_pill);
-    lv_label_set_text(bat_lbl, "--%");
-    lv_obj_set_style_text_font(bat_lbl, &ui_font_10, 0);
-    lv_obj_set_style_text_color(bat_lbl, lv_color_make(220, 226, 240), 0);
-
-    if (refs != NULL) {
-        refs->gps = gps;
-        refs->bt = bt;
-        refs->wifi = wifi;
-        refs->bat_pill = bat_pill;
-        refs->bat_fill = bat_fill;
-        refs->bat_lbl = bat_lbl;
+    int target = per_page - 1;
+    if (target < 0) {
+        target = 0;
     }
+    int settings_slot = (total_apps < target) ? total_apps : target;
+    int total_items = total_apps + 1;
+    if (linear_idx < 0 || linear_idx >= total_items) {
+        return false;
+    }
+    if (linear_idx == settings_slot) {
+        if (is_settings_out != NULL) *is_settings_out = true;
+        if (app_out != NULL) *app_out = &k_settings_card;
+        return true;
+    }
+    int app_idx = (linear_idx < settings_slot) ? linear_idx : (linear_idx - 1);
+    const app_desc_t *app = app_manager_get_at(app_idx);
+    if (app == NULL) {
+        return false;
+    }
+    if (is_settings_out != NULL) *is_settings_out = false;
+    if (app_out != NULL) *app_out = app;
+    return true;
 }
 
-static lv_obj_t *create_settings_pill(lv_obj_t *parent, int32_t w, int32_t h, const lv_font_t *font, int32_t ext)
-{
-    lv_obj_t *btn = lv_button_create(parent);
-    lv_obj_set_size(btn, w, h);
-    lv_obj_set_style_radius(btn, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_bg_color(btn, lv_color_make(22, 25, 34), 0);
-    lv_obj_set_style_bg_color(btn, lv_color_make(36, 42, 58), LV_STATE_PRESSED);
-    lv_obj_set_style_border_color(btn, lv_color_make(48, 54, 70), 0);
-    lv_obj_set_style_border_width(btn, 1, 0);
-    lv_obj_set_style_shadow_width(btn, 0, 0);
-    lv_obj_set_style_pad_all(btn, 0, 0);
-    lv_obj_set_ext_click_area(btn, ext);
-    lv_obj_add_event_cb(btn, settings_click_cb, LV_EVENT_CLICKED, NULL);
-
-    lv_obj_t *ico = lv_label_create(btn);
-    lv_label_set_text(ico, LV_SYMBOL_SETTINGS);
-    lv_obj_set_style_text_font(ico, font, 0);
-    lv_obj_set_style_text_color(ico, lv_color_make(175, 185, 208), 0);
-    lv_obj_center(ico);
-    return btn;
-}
-
-static void create_featured_card(lv_obj_t *parent, const app_desc_t *app, int32_t w, int32_t h)
+static void create_featured_card(lv_obj_t *parent,
+                                 const app_desc_t *app,
+                                 bool is_settings,
+                                 int32_t w,
+                                 int32_t h)
 {
     uint32_t accent = app->accent_color_hex ? app->accent_color_hex : 0x0A84FF;
     lv_obj_t *card = lv_button_create(parent);
@@ -327,7 +196,11 @@ static void create_featured_card(lv_obj_t *parent, const app_desc_t *app, int32_
     lv_obj_set_flex_flow(card, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(card, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_scrollable(card, false);
-    lv_obj_add_event_cb(card, card_click_cb, LV_EVENT_CLICKED, (void *)app->id);
+    if (is_settings) {
+        lv_obj_add_event_cb(card, settings_click_cb, LV_EVENT_CLICKED, NULL);
+    } else {
+        lv_obj_add_event_cb(card, card_click_cb, LV_EVENT_CLICKED, (void *)app->id);
+    }
 
     (void)create_squircle_badge(card, accent, 36, 10, app->icon_symbol);
 
@@ -367,6 +240,7 @@ static void create_featured_card(lv_obj_t *parent, const app_desc_t *app, int32_
 
 static void create_vertical_card(lv_obj_t *parent,
                                  const app_desc_t *app,
+                                 bool is_settings,
                                  int32_t w,
                                  int32_t h,
                                  int32_t badge_sz,
@@ -381,7 +255,11 @@ static void create_vertical_card(lv_obj_t *parent,
     lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(card, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_scrollable(card, false);
-    lv_obj_add_event_cb(card, card_click_cb, LV_EVENT_CLICKED, (void *)app->id);
+    if (is_settings) {
+        lv_obj_add_event_cb(card, settings_click_cb, LV_EVENT_CLICKED, NULL);
+    } else {
+        lv_obj_add_event_cb(card, card_click_cb, LV_EVENT_CLICKED, (void *)app->id);
+    }
 
     (void)create_squircle_badge(card, accent, badge_sz, 11, app->icon_symbol);
 
@@ -401,7 +279,7 @@ static void create_vertical_card(lv_obj_t *parent,
     lv_obj_set_width(name_lbl, w - 10);
     lv_obj_set_style_text_align(name_lbl, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_long_mode(name_lbl, LV_LABEL_LONG_MODE_DOTS);
-    lv_obj_set_style_text_font(name_lbl, &ui_font_12, 0);
+    lv_obj_set_style_text_font(name_lbl, is_settings ? &ui_font_10 : &ui_font_12, 0);
     lv_obj_set_style_text_color(name_lbl, lv_color_make(248, 250, 255), 0);
 
     if (app->subtitle != NULL && app->subtitle[0] != '\0') {
@@ -424,12 +302,9 @@ int launcher_screen_get_cards_per_page(void)
 
 int launcher_screen_get_page_count(void)
 {
-    int count = app_manager_get_count();
-    if (count <= 0) {
-        return 1;
-    }
+    int total_items = app_manager_get_count() + 1; /* apps + card Configuracoes */
     int per_page = launcher_screen_get_cards_per_page();
-    return (count + per_page - 1) / per_page;
+    return (total_items + per_page - 1) / per_page;
 }
 
 void launcher_screen_create_page(lv_obj_t *parent,
@@ -466,99 +341,32 @@ void launcher_screen_create_page(lv_obj_t *parent,
     lv_obj_set_style_border_width(parent, 0, 0);
     lv_obj_set_scrollable(parent, false);
 
+    ui_status_bar_t local_sb;
+    ui_status_bar_t *sb_ptr = (refs != NULL) ? &refs->status_bar : &local_sb;
+    ui_status_bar_create(sb_ptr,
+                         parent,
+                         narrow ? UI_STATUS_BAR_LAUNCHER_V : UI_STATUS_BAR_LAUNCHER_H,
+                         NULL);
+
     if (narrow) {
-        /* 1. Barra de status slim (172x22) */
-        lv_obj_t *status = lv_obj_create(parent);
-        lv_obj_set_size(status, dw, 22);
-        lv_obj_align(status, LV_ALIGN_TOP_MID, 0, 0);
-        lv_obj_set_style_bg_opa(status, LV_OPA_TRANSP, 0);
-        lv_obj_set_style_border_color(status, lv_color_make(26, 30, 42), 0);
-        lv_obj_set_style_border_width(status, 1, 0);
-        lv_obj_set_style_border_side(status, LV_BORDER_SIDE_BOTTOM, 0);
-        lv_obj_set_style_radius(status, 0, 0);
-        lv_obj_set_style_pad_hor(status, 7, 0);
-        lv_obj_set_style_pad_ver(status, 0, 0);
-        lv_obj_set_scrollable(status, false);
-
-        lv_obj_t *date_lbl = lv_label_create(status);
-        lv_label_set_text(date_lbl, "-- --");
-        lv_obj_set_style_text_font(date_lbl, &ui_font_10, 0);
-        lv_obj_set_style_text_color(date_lbl, lv_color_make(145, 155, 175), 0);
-        lv_obj_align(date_lbl, LV_ALIGN_LEFT_MID, 0, 0);
-        if (refs != NULL) refs->date = date_lbl;
-
-        create_status_icons(status, refs, 5);
-
-        /* 2. Hero Clock + Botao de Configuracoes (172x42) */
+        /* Hero Clock centralizado sem engrenagem (172x42) */
         lv_obj_t *hero = lv_obj_create(parent);
         lv_obj_set_size(hero, dw, 42);
         lv_obj_align(hero, LV_ALIGN_TOP_MID, 0, 26);
         lv_obj_set_style_bg_opa(hero, LV_OPA_TRANSP, 0);
         lv_obj_set_style_border_width(hero, 0, 0);
-        lv_obj_set_style_pad_hor(hero, 8, 0);
-        lv_obj_set_style_pad_ver(hero, 0, 0);
+        lv_obj_set_style_pad_all(hero, 0, 0);
         lv_obj_set_scrollable(hero, false);
+        lv_obj_set_clickable(hero, false);
 
         lv_obj_t *clock_lbl = lv_label_create(hero);
         lv_label_set_text(clock_lbl, "--:--");
         lv_obj_set_style_text_font(clock_lbl, &lv_font_montserrat_24, 0);
         lv_obj_set_style_text_color(clock_lbl, lv_color_make(255, 255, 255), 0);
-        lv_obj_align(clock_lbl, LV_ALIGN_LEFT_MID, 0, 0);
-        if (refs != NULL) refs->clock = clock_lbl;
-
-        lv_obj_t *cfg_btn = create_settings_pill(hero, 38, 26, &ui_font_14, 8);
-        lv_obj_align(cfg_btn, LV_ALIGN_RIGHT_MID, 0, 0);
-    } else {
-        /* Horizontal (320x28): relogio + data a esquerda; status + engrenagem a direita */
-        lv_obj_t *top = lv_obj_create(parent);
-        lv_obj_set_size(top, dw, 28);
-        lv_obj_align(top, LV_ALIGN_TOP_MID, 0, 0);
-        lv_obj_set_style_bg_color(top, lv_color_make(15, 18, 26), 0);
-        lv_obj_set_style_bg_opa(top, LV_OPA_COVER, 0);
-        lv_obj_set_style_border_color(top, lv_color_make(26, 30, 42), 0);
-        lv_obj_set_style_border_width(top, 1, 0);
-        lv_obj_set_style_border_side(top, LV_BORDER_SIDE_BOTTOM, 0);
-        lv_obj_set_style_radius(top, 0, 0);
-        lv_obj_set_style_pad_hor(top, 10, 0);
-        lv_obj_set_style_pad_ver(top, 0, 0);
-        lv_obj_set_scrollable(top, false);
-
-        lv_obj_t *left = lv_obj_create(top);
-        lv_obj_set_size(left, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-        lv_obj_set_style_bg_opa(left, LV_OPA_TRANSP, 0);
-        lv_obj_set_style_border_width(left, 0, 0);
-        lv_obj_set_style_pad_all(left, 0, 0);
-        lv_obj_set_style_pad_column(left, 6, 0);
-        lv_obj_set_flex_flow(left, LV_FLEX_FLOW_ROW);
-        lv_obj_set_flex_align(left, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-        lv_obj_set_scrollable(left, false);
-        lv_obj_align(left, LV_ALIGN_LEFT_MID, 0, 0);
-
-        lv_obj_t *clock_lbl = lv_label_create(left);
-        lv_label_set_text(clock_lbl, "--:--");
-        lv_obj_set_style_text_font(clock_lbl, &ui_font_14, 0);
-        lv_obj_set_style_text_color(clock_lbl, lv_color_make(255, 255, 255), 0);
-        if (refs != NULL) refs->clock = clock_lbl;
-
-        lv_obj_t *date_lbl = lv_label_create(left);
-        lv_label_set_text(date_lbl, "-- --");
-        lv_obj_set_style_text_font(date_lbl, &ui_font_10, 0);
-        lv_obj_set_style_text_color(date_lbl, lv_color_make(140, 150, 170), 0);
-        if (refs != NULL) refs->date = date_lbl;
-
-        lv_obj_t *right = lv_obj_create(top);
-        lv_obj_set_size(right, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-        lv_obj_set_style_bg_opa(right, LV_OPA_TRANSP, 0);
-        lv_obj_set_style_border_width(right, 0, 0);
-        lv_obj_set_style_pad_all(right, 0, 0);
-        lv_obj_set_style_pad_column(right, 8, 0);
-        lv_obj_set_flex_flow(right, LV_FLEX_FLOW_ROW);
-        lv_obj_set_flex_align(right, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-        lv_obj_set_scrollable(right, false);
-        lv_obj_align(right, LV_ALIGN_RIGHT_MID, 0, 0);
-
-        create_status_icons(right, refs, 6);
-        (void)create_settings_pill(right, 26, 20, &ui_font_10, 6);
+        lv_obj_align(clock_lbl, LV_ALIGN_CENTER, 0, 0);
+        if (refs != NULL) {
+            refs->hero_clock = clock_lbl;
+        }
     }
 
     /* Area de cards (Bento 1+2 / 2x2 vertical ou 3x1 horizontal) */
@@ -587,43 +395,38 @@ void launcher_screen_create_page(lv_obj_t *parent,
 
     int start_idx = page_index * per_page;
     int total_apps = app_manager_get_count();
-    int page_apps = total_apps - start_idx;
-    if (page_apps < 0) page_apps = 0;
-    if (page_apps > per_page) page_apps = per_page;
+    int total_items = total_apps + 1;
+    int page_items = total_items - start_idx;
+    if (page_items < 0) page_items = 0;
+    if (page_items > per_page) page_items = per_page;
 
-    if (total_apps == 0 || page_apps == 0) {
-        lv_obj_t *empty = lv_label_create(grid);
-        lv_label_set_text(empty, "Nenhum aplicativo instalado");
-        lv_obj_set_width(empty, dw - 24);
-        lv_obj_set_style_text_align(empty, LV_TEXT_ALIGN_CENTER, 0);
-        lv_label_set_long_mode(empty, LV_LABEL_LONG_MODE_WRAP);
-        lv_obj_set_style_text_font(empty, &ui_font_12, 0);
-        lv_obj_set_style_text_color(empty, lv_color_make(140, 145, 165), 0);
-    } else if (narrow) {
-        for (int slot = 0; slot < page_apps; slot++) {
-            const app_desc_t *app = app_manager_get_at(start_idx + slot);
-            if (app == NULL) {
+    if (narrow) {
+        for (int slot = 0; slot < page_items; slot++) {
+            bool is_settings = false;
+            const app_desc_t *item = NULL;
+            if (!get_launcher_slot_item(start_idx + slot, total_apps, per_page, &is_settings, &item)) {
                 continue;
             }
-            if (page_apps == 3) {
+            if (page_items == 3) {
                 if (slot == 0) {
-                    create_featured_card(grid, app, 156, 82);
+                    create_featured_card(grid, item, is_settings, 156, 82);
                 } else {
-                    create_vertical_card(grid, app, 74, 116, 40, 14);
+                    create_vertical_card(grid, item, is_settings, 74, 116, 40, 14);
                 }
-            } else if (page_apps <= 2) {
-                create_featured_card(grid, app, 156, 84);
+            } else if (page_items <= 2) {
+                create_featured_card(grid, item, is_settings, 156, 84);
             } else {
-                create_vertical_card(grid, app, 74, 98, 36, 13);
+                create_vertical_card(grid, item, is_settings, 74, 98, 36, 13);
             }
         }
     } else {
-        for (int slot = 0; slot < page_apps; slot++) {
-            const app_desc_t *app = app_manager_get_at(start_idx + slot);
-            if (app == NULL) {
+        for (int slot = 0; slot < page_items; slot++) {
+            bool is_settings = false;
+            const app_desc_t *item = NULL;
+            if (!get_launcher_slot_item(start_idx + slot, total_apps, per_page, &is_settings, &item)) {
                 continue;
             }
-            create_vertical_card(grid, app, 94, 104, 42, 13);
+            create_vertical_card(grid, item, is_settings, 94, 104, 42, 13);
         }
     }
 
@@ -657,6 +460,11 @@ void launcher_screen_create_page(lv_obj_t *parent,
     }
 }
 
+void launcher_screen_refresh_status(void)
+{
+    update_status_cb(NULL);
+}
+
 void launcher_screen_deinit(void)
 {
     if (s_status_timer != NULL) {
@@ -679,5 +487,6 @@ void launcher_screen_create_page(lv_obj_t *parent,
     (void)parent; (void)page_index; (void)total_pages;
     (void)on_open_app; (void)on_open_settings;
 }
+void launcher_screen_refresh_status(void) {}
 void launcher_screen_deinit(void) {}
 #endif

@@ -20,6 +20,7 @@ void launcher_screen_create_page(lv_obj_t *parent,
                                  int total_pages,
                                  launcher_open_app_cb_t on_open_app,
                                  launcher_open_settings_cb_t on_open_settings);
+void launcher_screen_refresh_status(void);
 void launcher_screen_deinit(void);
 
 #ifdef __cplusplus

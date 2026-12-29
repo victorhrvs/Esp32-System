@@ -282,8 +282,7 @@ static int run_twitch_e2e_test(void)
                 (int)app_twitch_get_font_size());
         return 1;
     }
-    send_hid_key(HID_ACTION_DOWN); /* 0 = < Voltar */
-    send_hid_key(HID_ACTION_DOWN); /* 1 = Tamanho da fonte */
+    send_hid_key(HID_ACTION_DOWN); /* 0 = Tamanho da fonte */
     send_hid_key(HID_ACTION_ENTER);
     run_frames(2);
     if (app_twitch_get_font_size() != TWITCH_FONT_LARGE ||
@@ -322,37 +321,93 @@ static int run_twitch_e2e_test(void)
 
 static int run_rotation_screen_e2e_test(void)
 {
+    uint8_t orig_b = pc_mocks_get_brightness();
     pc_mocks_set_has_rotation_sensor(true);
     pc_mocks_set_auto_rotation(false);
     pc_mocks_set_rotation(90U);
+    (void)system_config_save_screen_timeout_s(30U);
+    (void)system_config_save_pre_dim(true);
+    (void)system_config_save_sleep_mode(0U);
+    (void)system_config_save_status_bat_pct(true);
+    (void)system_config_save_status_hide_inactive(false);
     shell_ui_handle_home_button();
     run_frames(2);
 
-    /* 1. Com sensor: Configuracoes -> index 3 (Rotacao) logo abaixo de Sincronizar Bluetooth */
+    /* 1. Com sensor: Configuracoes -> index 2 (Tela e Rotacao) logo abaixo de Config. Bluetooth */
     shell_ui_push_subscreen(SHELL_SUBSCREEN_SETTINGS);
     run_frames(2);
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 3; i++) {
         send_hid_key(HID_ACTION_DOWN);
     }
     run_frames(1);
-    if (shell_ui_get_focus_index() != 3) {
-        fprintf(stderr, "FAIL: expected Rotacao at index 3 in Settings, got %d\n",
+    if (shell_ui_get_focus_index() != 2) {
+        fprintf(stderr, "FAIL: expected Tela e Rotacao at index 2 in Settings, got %d\n",
                 shell_ui_get_focus_index());
         return 1;
     }
     send_hid_key(HID_ACTION_ENTER);
     run_frames(2);
+    /* 0=Brilho(slider), 1=Tempo, 2=Pre-dim, 3=Sleep, 4=Auto-rot, 5=Rotacionar, 6=%bat, 7=Ocultar */
     if (shell_ui_get_top_subscreen() != SHELL_SUBSCREEN_ROTATION ||
-        shell_ui_get_focus_count() != 3) {
-        fprintf(stderr, "FAIL: Rotation screen (with sensor) expected 3 focus items, got top=%d cnt=%d\n",
+        shell_ui_get_focus_count() != 8) {
+        fprintf(stderr, "FAIL: Tela e Rotacao (with sensor) expected 8 focus items, got top=%d cnt=%d\n",
                 (int)shell_ui_get_top_subscreen(), shell_ui_get_focus_count());
         return 1;
     }
 
-    /* Liga Rotacao automatica (index 1) */
-    send_hid_key(HID_ACTION_DOWN); /* 0 = < Voltar */
-    send_hid_key(HID_ACTION_DOWN); /* 1 = Rotacao automatica */
+    /* Ajusta Brilho via HID (index 0: ENTER edita, RIGHT sobe +5, ENTER salva em NVS) */
+    pc_mocks_set_brightness(50U, true);
+    send_hid_key(HID_ACTION_DOWN); /* 0 = Brilho slider */
+    send_hid_key(HID_ACTION_ENTER);
+    send_hid_key(HID_ACTION_RIGHT);
+    send_hid_key(HID_ACTION_ENTER);
     run_frames(1);
+    if (pc_mocks_get_brightness() <= 50U || system_config_load_brightness(1U) != pc_mocks_get_brightness()) {
+        fprintf(stderr, "FAIL: Tela e Rotacao brightness slider did not update/persist (mem=%u nvs=%u)\n",
+                (unsigned)pc_mocks_get_brightness(), (unsigned)system_config_load_brightness(1U));
+        pc_mocks_set_brightness(orig_b, true);
+        return 1;
+    }
+    pc_mocks_set_brightness(orig_b, true);
+
+    /* Tempo de tela (index 2): 30 -> 60 */
+    send_hid_key(HID_ACTION_DOWN);
+    send_hid_key(HID_ACTION_ENTER);
+    run_frames(1);
+    if (system_config_load_screen_timeout_s(30U) != 60U) {
+        fprintf(stderr, "FAIL: screen timeout expected 60s got %u\n",
+                (unsigned)system_config_load_screen_timeout_s(30U));
+        return 1;
+    }
+
+    /* Pre-escurecer (index 3): true -> false */
+    send_hid_key(HID_ACTION_DOWN);
+    send_hid_key(HID_ACTION_ENTER);
+    run_frames(1);
+    if (system_config_load_pre_dim(true)) {
+        fprintf(stderr, "FAIL: pre_dim switch did not turn OFF\n");
+        return 1;
+    }
+
+    /* Modo de sono (index 4): 0 -> 1 -> 2 */
+    send_hid_key(HID_ACTION_DOWN);
+    send_hid_key(HID_ACTION_ENTER);
+    run_frames(1);
+    if (system_config_load_sleep_mode(0U) != 1U) {
+        fprintf(stderr, "FAIL: sleep mode expected LIGHT (1) got %u\n",
+                (unsigned)system_config_load_sleep_mode(0U));
+        return 1;
+    }
+    send_hid_key(HID_ACTION_ENTER);
+    run_frames(1);
+    if (system_config_load_sleep_mode(0U) != 2U) {
+        fprintf(stderr, "FAIL: sleep mode expected DEEP (2) got %u\n",
+                (unsigned)system_config_load_sleep_mode(0U));
+        return 1;
+    }
+
+    /* Liga Rotacao automatica (index 5) */
+    send_hid_key(HID_ACTION_DOWN);
     send_hid_key(HID_ACTION_ENTER);
     run_frames(1);
     if (!pc_mocks_get_auto_rotation() || !system_config_load_auto_rotation(false)) {
@@ -360,9 +415,8 @@ static int run_rotation_screen_e2e_test(void)
         return 1;
     }
 
-    /* Rotacao manual (index 2) desliga auto-rotacao e gira 90 -> 180 */
+    /* Rotacao manual (index 6) desliga auto-rotacao e gira 90 -> 180 */
     send_hid_key(HID_ACTION_DOWN);
-    run_frames(1);
     send_hid_key(HID_ACTION_ENTER);
     run_frames(2);
     if (pc_mocks_get_rotation() != 180U || pc_mocks_get_auto_rotation()) {
@@ -371,22 +425,42 @@ static int run_rotation_screen_e2e_test(void)
         return 1;
     }
 
-    /* 2. Sem sensor: deve ocultar o switch (apenas < Voltar + Rotacionar Tela = 2 itens) */
+    /* Mostrar % bateria (index 6): true -> false */
+    for (int i = 0; i < 7; i++) {
+        send_hid_key(HID_ACTION_DOWN);
+    }
+    send_hid_key(HID_ACTION_ENTER);
+    run_frames(1);
+    if (system_config_load_status_bat_pct(true)) {
+        fprintf(stderr, "FAIL: status_bat_pct switch did not turn OFF\n");
+        return 1;
+    }
+
+    /* Ocultar icones inativos (index 7): false -> true */
+    send_hid_key(HID_ACTION_DOWN);
+    send_hid_key(HID_ACTION_ENTER);
+    run_frames(1);
+    if (!system_config_load_status_hide_inactive(false)) {
+        fprintf(stderr, "FAIL: status_hide_inactive switch did not turn ON\n");
+        return 1;
+    }
+
+    /* 2. Sem sensor: deve ocultar o switch (7 itens) */
     send_hid_key(HID_ACTION_BACK);
     run_frames(2);
     pc_mocks_set_has_rotation_sensor(false);
     shell_ui_push_subscreen(SHELL_SUBSCREEN_ROTATION);
     run_frames(2);
     if (shell_ui_get_top_subscreen() != SHELL_SUBSCREEN_ROTATION ||
-        shell_ui_get_focus_count() != 2) {
-        fprintf(stderr, "FAIL: Rotation screen (no sensor) expected 2 focus items, got top=%d cnt=%d\n",
+        shell_ui_get_focus_count() != 7) {
+        fprintf(stderr, "FAIL: Tela e Rotacao (no sensor) expected 7 focus items, got top=%d cnt=%d\n",
                 (int)shell_ui_get_top_subscreen(), shell_ui_get_focus_count());
         pc_mocks_set_has_rotation_sensor(true);
         return 1;
     }
-    send_hid_key(HID_ACTION_DOWN); /* 0 = < Voltar */
-    send_hid_key(HID_ACTION_DOWN); /* 1 = Rotacionar Tela */
-    run_frames(1);
+    for (int i = 0; i < 5; i++) {
+        send_hid_key(HID_ACTION_DOWN); /* 0..4 -> 4 = Rotacionar Tela */
+    }
     send_hid_key(HID_ACTION_ENTER);
     run_frames(2);
     if (pc_mocks_get_rotation() != 270U) {
@@ -396,10 +470,22 @@ static int run_rotation_screen_e2e_test(void)
         return 1;
     }
 
+    /* 3. Valida bateria carregando (mock hibrido -> status bar verde apenas no preenchimento) */
+    pc_mocks_set_battery_charging(true);
+    launcher_screen_refresh_status();
+    run_frames(2);
+    pc_mocks_set_battery_charging(false);
+    launcher_screen_refresh_status();
+
     /* Restaura estado inicial */
     pc_mocks_set_has_rotation_sensor(true);
     pc_mocks_set_auto_rotation(false);
     pc_mocks_set_rotation(90U);
+    (void)system_config_save_screen_timeout_s(30U);
+    (void)system_config_save_pre_dim(true);
+    (void)system_config_save_sleep_mode(0U);
+    (void)system_config_save_status_bat_pct(true);
+    (void)system_config_save_status_hide_inactive(false);
     shell_ui_handle_home_button();
     run_frames(2);
     return 0;
@@ -413,14 +499,13 @@ static int run_keyboard_and_wifi_e2e_test(lv_display_t *disp)
     (void)system_config_clear_wifi_networks();
     run_frames(2);
 
-    /* 1. Abrir Configuracoes -> Configurar Wi-Fi (index 1, acima de Sincronizar Bluetooth) */
+    /* 1. Abrir Configuracoes -> Configurar Wi-Fi (index 0, sem botao voltar) */
     shell_ui_push_subscreen(SHELL_SUBSCREEN_SETTINGS);
     run_frames(2);
-    send_hid_key(HID_ACTION_DOWN); /* 0 = < Voltar */
-    send_hid_key(HID_ACTION_DOWN); /* 1 = Configurar Wi-Fi */
+    send_hid_key(HID_ACTION_DOWN); /* 0 = Configurar Wi-Fi */
     run_frames(1);
-    if (shell_ui_get_focus_index() != 1) {
-        fprintf(stderr, "FAIL: expected Configurar Wi-Fi at index 1 got %d\n",
+    if (shell_ui_get_focus_index() != 0) {
+        fprintf(stderr, "FAIL: expected Configurar Wi-Fi at index 0 got %d\n",
                 shell_ui_get_focus_index());
         return 1;
     }
@@ -695,8 +780,7 @@ static int run_trackpad_e2e_test(void)
     /* 3. Orientacao vertical via botao 'Orientacao' em Config. Trackpad mantendo sub-tela aberta em 172x320 */
     shell_ui_push_subscreen(SHELL_SUBSCREEN_APP_SETTINGS);
     run_frames(2);
-    /* Foco: item 0 = '< Voltar', item 1 = 'Orientacao' */
-    send_hid_key(HID_ACTION_DOWN);
+    /* Foco: item 0 = 'Orientacao' (sem botao voltar) */
     send_hid_key(HID_ACTION_DOWN);
     send_hid_key(HID_ACTION_ENTER); /* Horizontal -> Vertical 0 */
     run_frames(3);
@@ -715,7 +799,6 @@ static int run_trackpad_e2e_test(void)
     }
     /* Cicla para Vertical 180 e verifica novamente 172x320 */
     send_hid_key(HID_ACTION_DOWN);
-    send_hid_key(HID_ACTION_DOWN);
     send_hid_key(HID_ACTION_ENTER);
     run_frames(3);
     trackpad_config_t cfg;
@@ -725,7 +808,6 @@ static int run_trackpad_e2e_test(void)
         return 1;
     }
     /* Liga switch 'Fixar barras' via UI */
-    send_hid_key(HID_ACTION_DOWN);
     send_hid_key(HID_ACTION_DOWN);
     send_hid_key(HID_ACTION_DOWN);
     send_hid_key(HID_ACTION_ENTER);
@@ -786,26 +868,29 @@ static int run_hid_e2e_test(void)
     lv_indev_delete(touch);
     run_frames(1);
 
-    /* 2. Atalho de engrenagem no topo abre Configuracoes; depois abre app_example via teclado */
-    send_hid_key(HID_ACTION_UP);
+    /* 2. Card Configuracoes na 1a pagina (indice 2, mais a direita); Exemplo na pag 2 (col 1) */
+    send_hid_key(HID_ACTION_DOWN);  /* index 0 = OBD2 Civic */
+    send_hid_key(HID_ACTION_RIGHT); /* index 1 = Trackpad */
+    send_hid_key(HID_ACTION_RIGHT); /* index 2 = Configuracoes */
     run_frames(1);
-    if (shell_ui_get_focus_index() != 0) {
-        fprintf(stderr, "FAIL: Launcher first focus item (gear pill) expected 0 got %d\n",
+    if (shell_ui_get_focus_index() != 2) {
+        fprintf(stderr, "FAIL: Launcher Settings card expected index 2 got %d\n",
                 shell_ui_get_focus_index());
         return 1;
     }
     send_hid_key(HID_ACTION_ENTER);
     run_frames(2);
     if (shell_ui_get_top_subscreen() != SHELL_SUBSCREEN_SETTINGS) {
-        fprintf(stderr, "FAIL: ENTER on Launcher gear pill did not open Settings (top=%d)\n",
+        fprintf(stderr, "FAIL: ENTER on Launcher Settings card did not open Settings (top=%d)\n",
                 (int)shell_ui_get_top_subscreen());
         return 1;
     }
     send_hid_key(HID_ACTION_BACK);
     run_frames(2);
 
-    /* DOWN -> gear (X=297), DOWN -> card mais proximo abaixo (Exemplo @ X=262) -> ENTER */
-    send_hid_key(HID_ACTION_DOWN);
+    /* Pag 2 (col 1) -> primeiro card = Exemplo -> ENTER */
+    send_hid_key(HID_ACTION_PAGE_NEXT);
+    run_frames(2);
     send_hid_key(HID_ACTION_DOWN);
     send_hid_key(HID_ACTION_ENTER);
     run_frames(3);
@@ -941,11 +1026,11 @@ static int run_hid_e2e_test(void)
         return 1;
     }
 
-    /* Settings focus order: 0=<Voltar, 1=Config. Wi-Fi, 2=Config. Bluetooth, 3=Rotacao, 4=Config. Avancadas */
+    /* Settings focus order: 0=Config. Wi-Fi, 1=Config. Bluetooth, 2=Tela e Rotacao, 3=Config. Avancadas */
     send_hid_key(HID_ACTION_DOWN);
     run_frames(1);
     if (shell_ui_get_focus_index() != 0) {
-        fprintf(stderr, "FAIL: Settings first item (< Voltar) expected index 0 got %d\n",
+        fprintf(stderr, "FAIL: Settings Configurar Wi-Fi expected index 0 got %d\n",
                 shell_ui_get_focus_index());
         (void)ble_service_set_auto_reconnect(orig_autorec);
         return 1;
@@ -953,15 +1038,7 @@ static int run_hid_e2e_test(void)
     send_hid_key(HID_ACTION_DOWN);
     run_frames(1);
     if (shell_ui_get_focus_index() != 1) {
-        fprintf(stderr, "FAIL: Settings Configurar Wi-Fi expected index 1 got %d\n",
-                shell_ui_get_focus_index());
-        (void)ble_service_set_auto_reconnect(orig_autorec);
-        return 1;
-    }
-    send_hid_key(HID_ACTION_DOWN);
-    run_frames(1);
-    if (shell_ui_get_focus_index() != 2) {
-        fprintf(stderr, "FAIL: Settings Config. Bluetooth expected index 2 got %d\n",
+        fprintf(stderr, "FAIL: Settings Config. Bluetooth expected index 1 got %d\n",
                 shell_ui_get_focus_index());
         (void)ble_service_set_auto_reconnect(orig_autorec);
         return 1;
@@ -975,15 +1052,14 @@ static int run_hid_e2e_test(void)
         return 1;
     }
 
-    /* Config. Bluetooth: 0=<Voltar, 1=Buscar Bluetooth, 2=Sincr. Android, 3=Auto-recon. HID */
+    /* Config. Bluetooth: 0=Buscar Bluetooth, 1=Sincr. Android, 2=Auto-recon. HID */
     bool orig_ps = phone_sync_get_boot_enabled();
     (void)phone_sync_set_boot_enabled(false);
-    send_hid_key(HID_ACTION_DOWN); /* 0 = < Voltar */
-    send_hid_key(HID_ACTION_DOWN); /* 1 = Buscar Bluetooth */
-    send_hid_key(HID_ACTION_DOWN); /* 2 = Sincr. Android */
+    send_hid_key(HID_ACTION_DOWN); /* 0 = Buscar Bluetooth */
+    send_hid_key(HID_ACTION_DOWN); /* 1 = Sincr. Android */
     run_frames(1);
-    if (shell_ui_get_focus_index() != 2) {
-        fprintf(stderr, "FAIL: BT config Sincr. Android expected index 2 got %d\n",
+    if (shell_ui_get_focus_index() != 1) {
+        fprintf(stderr, "FAIL: BT config Sincr. Android expected index 1 got %d\n",
                 shell_ui_get_focus_index());
         (void)phone_sync_set_boot_enabled(orig_ps);
         (void)ble_service_set_auto_reconnect(orig_autorec);
@@ -1005,12 +1081,30 @@ static int run_hid_e2e_test(void)
         (void)ble_service_set_auto_reconnect(orig_autorec);
         return 1;
     }
+    /* Valida toque no lado esquerdo (texto) da linha de switch alternando o switch */
+    {
+        lv_indev_t *sw_ptr = lv_indev_create();
+        lv_indev_set_type(sw_ptr, LV_INDEV_TYPE_POINTER);
+        lv_indev_set_read_cb(sw_ptr, sim_ptr_read_cb);
+        sim_ptr_step(sw_ptr, true, 60, 92, 2);
+        sim_ptr_step(sw_ptr, false, 60, 92, 2);
+        lv_indev_delete(sw_ptr);
+        if (!phone_sync_get_boot_enabled()) {
+            fprintf(stderr, "FAIL: clicking left side of Sincronizar Android row did not toggle switch\n");
+            (void)phone_sync_set_boot_enabled(orig_ps);
+            (void)ble_service_set_auto_reconnect(orig_autorec);
+            return 1;
+        }
+        (void)phone_sync_set_boot_enabled(false);
+    }
     (void)phone_sync_set_boot_enabled(orig_ps);
 
-    send_hid_key(HID_ACTION_DOWN); /* 3 = Auto-recon. HID */
+    send_hid_key(HID_ACTION_DOWN); /* 0 = Buscar Bluetooth (apos toque ocultar foco) */
+    send_hid_key(HID_ACTION_DOWN); /* 1 = Sincr. Android */
+    send_hid_key(HID_ACTION_DOWN); /* 2 = Auto-recon. HID */
     run_frames(1);
-    if (shell_ui_get_focus_index() != 3) {
-        fprintf(stderr, "FAIL: BT config Auto-recon. HID expected index 3 got %d\n",
+    if (shell_ui_get_focus_index() != 2) {
+        fprintf(stderr, "FAIL: BT config Auto-recon. HID expected index 2 got %d\n",
                 shell_ui_get_focus_index());
         (void)ble_service_set_auto_reconnect(orig_autorec);
         return 1;
@@ -1031,7 +1125,7 @@ static int run_hid_e2e_test(void)
     }
     (void)ble_service_set_auto_reconnect(orig_autorec);
 
-    /* BACK para Configuracoes -> index 4 (Config. Avancadas) */
+    /* BACK para Configuracoes -> index 3 (Config. Avancadas) */
     send_hid_key(HID_ACTION_BACK);
     run_frames(2);
     if (shell_ui_get_top_subscreen() != SHELL_SUBSCREEN_SETTINGS) {
@@ -1039,12 +1133,12 @@ static int run_hid_e2e_test(void)
                 (int)shell_ui_get_top_subscreen());
         return 1;
     }
-    for (int i = 0; i < 5; i++) {
+    for (int i = 0; i < 4; i++) {
         send_hid_key(HID_ACTION_DOWN);
     }
     run_frames(1);
-    if (shell_ui_get_focus_index() != 4) {
-        fprintf(stderr, "FAIL: Settings Config. Avancadas expected index 4 got %d\n",
+    if (shell_ui_get_focus_index() != 3) {
+        fprintf(stderr, "FAIL: Settings Config. Avancadas expected index 3 got %d\n",
                 shell_ui_get_focus_index());
         return 1;
     }
@@ -1056,13 +1150,13 @@ static int run_hid_e2e_test(void)
         return 1;
     }
 
-    /* Config. Avancadas: 0=<Voltar, 1=OTA, 2=Logs Wi-Fi, 3=Formatar SD */
-    for (int i = 0; i < 4; i++) {
+    /* Config. Avancadas: 0=OTA, 1=Logs Wi-Fi, 2=Formatar SD */
+    for (int i = 0; i < 3; i++) {
         send_hid_key(HID_ACTION_DOWN);
     }
     run_frames(1);
-    if (shell_ui_get_focus_index() != 3) {
-        fprintf(stderr, "FAIL: Advanced Formatar SD expected index 3 got %d\n",
+    if (shell_ui_get_focus_index() != 2) {
+        fprintf(stderr, "FAIL: Advanced Formatar SD expected index 2 got %d\n",
                 shell_ui_get_focus_index());
         return 1;
     }
@@ -1128,7 +1222,7 @@ static int run_hid_e2e_test(void)
 
     /* 5. UP sem foco vai direto ao ultimo item (Brilho slider = index 11), sem wrap em DOWN */
     uint8_t orig_b = pc_mocks_get_brightness();
-    pc_mocks_set_brightness(50);
+    pc_mocks_set_brightness(50, true);
     shell_ui_refresh_launcher();
     shell_ui_goto_col(shell_ui_get_total_cols() - 1);
     run_frames(3);
@@ -1137,7 +1231,7 @@ static int run_hid_e2e_test(void)
     if (shell_ui_get_focus_index() != 11) {
         fprintf(stderr, "FAIL: UP from no-focus on System Info expected slider index 11 got %d\n",
                 shell_ui_get_focus_index());
-        pc_mocks_set_brightness(orig_b);
+        pc_mocks_set_brightness(orig_b, true);
         return 1;
     }
     send_hid_key(HID_ACTION_DOWN);
@@ -1145,14 +1239,14 @@ static int run_hid_e2e_test(void)
     if (shell_ui_get_focus_index() != 11) {
         fprintf(stderr, "FAIL: DOWN at bottom should stay at index 11 (got %d)\n",
                 shell_ui_get_focus_index());
-        pc_mocks_set_brightness(orig_b);
+        pc_mocks_set_brightness(orig_b, true);
         return 1;
     }
     send_hid_key(HID_ACTION_ENTER);
     run_frames(1);
     if (!shell_ui_is_slider_editing()) {
         fprintf(stderr, "FAIL: ENTER on Brilho slider did not enter edit mode\n");
-        pc_mocks_set_brightness(orig_b);
+        pc_mocks_set_brightness(orig_b, true);
         return 1;
     }
     send_hid_key(HID_ACTION_RIGHT);
@@ -1160,7 +1254,7 @@ static int run_hid_e2e_test(void)
     if (pc_mocks_get_brightness() != 55) {
         fprintf(stderr, "FAIL: slider edit RIGHT expected 55 got %u\n",
                 (unsigned)pc_mocks_get_brightness());
-        pc_mocks_set_brightness(orig_b);
+        pc_mocks_set_brightness(orig_b, true);
         return 1;
     }
     send_hid_key(HID_ACTION_LEFT);
@@ -1168,14 +1262,14 @@ static int run_hid_e2e_test(void)
     if (pc_mocks_get_brightness() != 50) {
         fprintf(stderr, "FAIL: slider edit LEFT expected 50 got %u\n",
                 (unsigned)pc_mocks_get_brightness());
-        pc_mocks_set_brightness(orig_b);
+        pc_mocks_set_brightness(orig_b, true);
         return 1;
     }
     send_hid_key(HID_ACTION_BACK);
     run_frames(1);
     if (shell_ui_is_slider_editing()) {
         fprintf(stderr, "FAIL: BACK did not exit slider edit mode\n");
-        pc_mocks_set_brightness(orig_b);
+        pc_mocks_set_brightness(orig_b, true);
         return 1;
     }
     /* UP sobe do slider (11) para Configuracoes (10) */
@@ -1184,7 +1278,7 @@ static int run_hid_e2e_test(void)
     if (shell_ui_get_focus_index() != 10) {
         fprintf(stderr, "FAIL: UP from slider expected Configuracoes index 10 got %d\n",
                 shell_ui_get_focus_index());
-        pc_mocks_set_brightness(orig_b);
+        pc_mocks_set_brightness(orig_b, true);
         return 1;
     }
     /* LEFT fora de edicao move 1 pagina para a esquerda no Launcher sem alterar brilho */
@@ -1194,10 +1288,10 @@ static int run_hid_e2e_test(void)
     if (shell_ui_get_current_col() != expected_left_col || pc_mocks_get_brightness() != 50) {
         fprintf(stderr, "FAIL: LEFT outside slider edit expected col=%d bright=50 got col=%d bright=%u\n",
                 expected_left_col, shell_ui_get_current_col(), (unsigned)pc_mocks_get_brightness());
-        pc_mocks_set_brightness(orig_b);
+        pc_mocks_set_brightness(orig_b, true);
         return 1;
     }
-    pc_mocks_set_brightness(orig_b);
+    pc_mocks_set_brightness(orig_b, true);
 
     /* 6. Passkey popup & BACK */
     uint8_t dummy_mac[6] = {0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF};
@@ -1253,7 +1347,7 @@ static int run_pointer_swipe_over_buttons_test(void)
     shell_ui_handle_home_button();
     run_frames(3);
 
-    /* 1. Swipe left starting ON TOP of Launcher card "Exemplo" (card 2 @ X=262) */
+    /* 1. Swipe left starting ON TOP of Launcher Settings card (card 2 @ X=262) */
     sim_ptr_drag(indev, 262, 90, 120, 90, 6);
     if (app_example_is_running() || shell_ui_get_current_col() != 1) {
         fprintf(stderr, "FAIL: swipe over Launcher card failed (running=%d col=%d)\n",
@@ -1279,7 +1373,7 @@ static int run_pointer_swipe_over_buttons_test(void)
         lv_indev_delete(indev);
         return 1;
     }
-    pc_mocks_set_brightness(orig_brightness);
+    pc_mocks_set_brightness(orig_brightness, true);
 
     /* 3. Swipe right returns 1 col, then go to col 0 and tap card "Exemplo" */
     sim_ptr_drag(indev, 80, 89, 200, 89, 5);
@@ -1289,11 +1383,11 @@ static int run_pointer_swipe_over_buttons_test(void)
         lv_indev_delete(indev);
         return 1;
     }
-    shell_ui_goto_col(0);
+    shell_ui_goto_col(1); /* Pagina 2: Exemplo @ X=109, Twitch @ X=211 */
     run_frames(2);
-    sim_ptr_step(indev, true, 262, 90, 2);
-    sim_ptr_step(indev, true, 265, 91, 1); /* 3 px jitter: still a click */
-    sim_ptr_step(indev, false, 265, 91, 3);
+    sim_ptr_step(indev, true, 109, 90, 2);
+    sim_ptr_step(indev, true, 112, 91, 1); /* 3 px jitter: still a click */
+    sim_ptr_step(indev, false, 112, 91, 3);
     if (!app_example_is_running() || shell_ui_get_current_col() != 1) {
         fprintf(stderr, "FAIL: normal tap on Launcher card did not open app (running=%d col=%d)\n",
                 (int)app_example_is_running(), shell_ui_get_current_col());
@@ -1502,14 +1596,16 @@ static int run_portrait_e2e_test(lv_display_t *disp)
                 lw, lh, (int)lv_display_get_rotation(disp));
         return 1;
     }
-    if (launcher_screen_get_cards_per_page() != 4) {
-        fprintf(stderr, "FAIL: portrait launcher expected 4 cards/page got %d\n",
-                launcher_screen_get_cards_per_page());
+    if (launcher_screen_get_cards_per_page() != 4 || launcher_screen_get_page_count() != 2) {
+        fprintf(stderr, "FAIL: portrait launcher expected 4 cards/page & 2 pages got %d / %d\n",
+                launcher_screen_get_cards_per_page(), launcher_screen_get_page_count());
         return 1;
     }
 
-    /* Swipe Launcher -> System Info -> Settings -> BLE Scan -> OTA -> Wi-Fi Logs */
+    /* Swipe Launcher (p0 -> p1 -> System Info) -> Settings -> BLE Scan -> OTA -> Wi-Fi Logs */
     shell_ui_handle_home_button();
+    run_frames(2);
+    shell_ui_navigate_swipe(SHELL_SWIPE_LEFT);
     run_frames(2);
     shell_ui_navigate_swipe(SHELL_SWIPE_LEFT);
     run_frames(3);
@@ -1601,12 +1697,9 @@ static int run_portrait_e2e_test(lv_display_t *disp)
     run_frames(2);
     /* Cycle: SYSTEM -> PORTRAIT_0 -> PORTRAIT_180 -> LANDSCAPE */
     send_hid_key(HID_ACTION_DOWN);
-    send_hid_key(HID_ACTION_DOWN);
     send_hid_key(HID_ACTION_ENTER); run_frames(3); /* PORTRAIT_0 */
     send_hid_key(HID_ACTION_DOWN);
-    send_hid_key(HID_ACTION_DOWN);
     send_hid_key(HID_ACTION_ENTER); run_frames(3); /* PORTRAIT_180 */
-    send_hid_key(HID_ACTION_DOWN);
     send_hid_key(HID_ACTION_DOWN);
     send_hid_key(HID_ACTION_ENTER); run_frames(3); /* LANDSCAPE */
     (void)pc_display_get_logical_size(&lw, &lh);

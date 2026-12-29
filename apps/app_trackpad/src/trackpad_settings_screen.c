@@ -1,7 +1,7 @@
 #include "trackpad_screens.h"
+#include "shell_ui.h"
 #include "ui_fonts.h"
 #include "ui_flex_list.h"
-#include "ui_fonts.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -163,49 +163,18 @@ static void on_pair_new_click(lv_event_t *e)
     }
 }
 
-static void close_confirm_msgbox(app_trackpad_ctx_t *ctx)
+static void on_forget_confirmed(bool confirmed, void *user_data)
 {
-    if (ctx != NULL && ctx->confirm_msgbox != NULL) {
-        lv_msgbox_close(ctx->confirm_msgbox);
-        ctx->confirm_msgbox = NULL;
-    }
-}
-
-static void on_forget_confirm_cb(lv_event_t *e)
-{
-    if (lv_event_get_code(e) != LV_EVENT_CLICKED) {
-        return;
-    }
-    app_trackpad_ctx_t *ctx = (app_trackpad_ctx_t *)lv_event_get_user_data(e);
-    if (ctx == NULL) {
+    app_trackpad_ctx_t *ctx = (app_trackpad_ctx_t *)user_data;
+    if (!confirmed || ctx == NULL) {
         return;
     }
     ble_peer_addr_t peers[TRACKPAD_MAX_PEERS];
     int count = trackpad_storage_load_peers(peers, TRACKPAD_MAX_PEERS);
     (void)ble_service_hid_mouse_forget_peers(peers, count);
     (void)trackpad_storage_clear_peers();
-    close_confirm_msgbox(ctx);
     if (ctx->lbl_pair_status != NULL) {
         lv_label_set_text(ctx->lbl_pair_status, "Esquecidos");
-    }
-}
-
-static void on_forget_cancel_cb(lv_event_t *e)
-{
-    if (lv_event_get_code(e) != LV_EVENT_CLICKED) {
-        return;
-    }
-    app_trackpad_ctx_t *ctx = (app_trackpad_ctx_t *)lv_event_get_user_data(e);
-    close_confirm_msgbox(ctx);
-}
-
-static void on_confirm_box_delete_cb(lv_event_t *e)
-{
-    if (lv_event_get_code(e) == LV_EVENT_DELETE) {
-        app_trackpad_ctx_t *ctx = (app_trackpad_ctx_t *)lv_event_get_user_data(e);
-        if (ctx != NULL && (lv_obj_t *)lv_event_get_target(e) == ctx->confirm_msgbox) {
-            ctx->confirm_msgbox = NULL;
-        }
     }
 }
 
@@ -215,27 +184,17 @@ static void on_forget_click(lv_event_t *e)
         return;
     }
     app_trackpad_ctx_t *ctx = (app_trackpad_ctx_t *)lv_event_get_user_data(e);
-    if (ctx == NULL || ctx->confirm_msgbox != NULL) {
+    if (ctx == NULL) {
         return;
     }
-    bool narrow = false;
-    lv_display_t *disp = lv_display_get_default();
-    if (disp != NULL && lv_display_get_horizontal_resolution(disp) < 240) {
-        narrow = true;
-    }
-    lv_obj_t *mb = lv_msgbox_create(NULL);
-    lv_obj_add_event_cb(mb, on_confirm_box_delete_cb, LV_EVENT_DELETE, ctx);
-    lv_obj_set_width(mb, narrow ? 160 : 250);
-    lv_msgbox_add_title(mb, "Esquecer BLE?");
-    lv_msgbox_add_text(mb, "Remove apenas bonds do Trackpad.");
-    lv_obj_t *btn_no = lv_msgbox_add_footer_button(mb, "Cancelar");
-    lv_obj_set_style_bg_color(btn_no, lv_color_make(55, 58, 74), 0);
-    lv_obj_t *btn_yes = lv_msgbox_add_footer_button(mb, "Esquecer");
-    lv_obj_set_style_bg_color(btn_yes, lv_color_make(190, 30, 30), 0);
-    lv_obj_add_event_cb(btn_no, on_forget_cancel_cb, LV_EVENT_CLICKED, ctx);
-    lv_obj_add_event_cb(btn_yes, on_forget_confirm_cb, LV_EVENT_CLICKED, ctx);
-    lv_obj_center(mb);
-    ctx->confirm_msgbox = mb;
+    ui_confirm_opts_t opts = {
+        .title = "Esquecer BLE?",
+        .message = "Remove apenas bonds do Trackpad.",
+        .confirm_label = "Esquecer",
+        .cancel_label = "Cancelar",
+        .destructive = true,
+    };
+    (void)shell_ui_show_confirm(&opts, on_forget_confirmed, ctx);
 }
 
 static lv_obj_t *create_row(lv_obj_t *list, int32_t row_h, bool narrow)
@@ -257,22 +216,8 @@ static lv_obj_t *create_switch_row(lv_obj_t *list, bool narrow,
                                    const char *label_txt, bool checked,
                                    lv_event_cb_t cb, app_trackpad_ctx_t *ctx)
 {
-    lv_obj_t *row = create_row(list, 30, narrow);
-    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-
-    lv_obj_t *lbl = lv_label_create(row);
-    lv_label_set_text(lbl, label_txt);
-    lv_obj_set_style_text_font(lbl, narrow ? &ui_font_10 : &ui_font_12, 0);
-    lv_obj_set_style_text_color(lbl, lv_color_make(240, 240, 240), 0);
-
-    lv_obj_t *sw = lv_switch_create(row);
-    lv_obj_set_size(sw, narrow ? 34 : 40, narrow ? 18 : 20);
-    if (checked) {
-        lv_obj_add_state(sw, LV_STATE_CHECKED);
-    }
-    lv_obj_add_event_cb(sw, cb, LV_EVENT_VALUE_CHANGED, ctx);
-    return sw;
+    (void)narrow;
+    return ui_flex_list_add_switch(list, label_txt, checked, cb, ctx);
 }
 
 static lv_obj_t *create_slider_row(lv_obj_t *list, bool narrow,
@@ -345,7 +290,7 @@ void trackpad_settings_create(app_trackpad_ctx_t *ctx, lv_obj_t *parent)
     }
     lv_display_t *disp = lv_display_get_default();
     int32_t pw = (disp != NULL) ? lv_display_get_horizontal_resolution(disp) : 320;
-    int32_t ph = (disp != NULL) ? (lv_display_get_vertical_resolution(disp) - 30) : 142;
+    int32_t ph = shell_ui_get_subscreen_body_height();
     if (pw <= 0) pw = 320;
     if (ph <= 0) ph = 142;
 
@@ -445,7 +390,7 @@ void trackpad_settings_destroy(app_trackpad_ctx_t *ctx)
     if (ctx == NULL) {
         return;
     }
-    close_confirm_msgbox(ctx);
+    shell_ui_close_confirm();
     ctx->settings_list = NULL;
     ctx->lbl_orient_val = NULL;
     ctx->sw_pin = NULL;

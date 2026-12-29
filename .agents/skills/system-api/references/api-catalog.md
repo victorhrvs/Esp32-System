@@ -9,12 +9,14 @@
 
 ### 1.1 `shell_ui` — [shell_ui.h](../../../../components/core/include/shell_ui.h)
 * **Constantes:** `SHELL_SWIPE_CANCEL_DIST = 12`, `SHELL_SWIPE_MIN_DX = 36`.
-* **Enums/Structs:** `shell_swipe_dir_t` (`NONE`, `LEFT`, `RIGHT`), `shell_gesture_lock_t`, `shell_swipe_tracker_t`, `shell_subscreen_t` (`NONE`, `SETTINGS`, `WIFI_CONFIG`, `BT_CONFIG`, `BLE_SCAN`, `ROTATION`, `ADVANCED`, `APP_SETTINGS`, `OTA`, `WIFI_LOGS`), `shell_ui_config_t` (inclui `has_rotation_sensor`, `get_auto_rotation`, `set_auto_rotation`).
+* **Enums/Structs:** `shell_swipe_dir_t` (`NONE`, `LEFT`, `RIGHT`), `shell_gesture_lock_t`, `shell_swipe_tracker_t`, `shell_subscreen_t` (`NONE`, `SETTINGS`, `WIFI_CONFIG`, `BT_CONFIG`, `BLE_SCAN`, `ROTATION` [Tela e Rotação], `ADVANCED`, `APP_SETTINGS`, `OTA`, `WIFI_LOGS`), `shell_ui_config_t` (inclui `has_rotation_sensor`, `get_auto_rotation`, `set_auto_rotation`, `on_set_brightness(brightness, persist)`, `on_display_settings_changed`).
 * **Funções públicas:**
   * Ciclo de vida e navegação: `shell_ui_init()`, `shell_ui_refresh_launcher()`, `shell_ui_on_rotation_changed()`, `shell_ui_deinit()`, `shell_ui_open_app()`, `shell_ui_exit_app()`, `shell_ui_goto_col()`, `shell_ui_navigate_swipe()`, `shell_ui_push_subscreen()`, `shell_ui_pop_subscreen()`, `shell_ui_handle_home_button()`, `shell_ui_get_current_col()`, `shell_ui_get_total_cols()`, `shell_ui_get_subscreen_depth()`, `shell_ui_get_top_subscreen()`, `shell_ui_wants_keep_screen_on()`.
   * Swipe puro (host-testável): `shell_evaluate_swipe()`, `shell_swipe_tracker_reset()`, `shell_swipe_tracker_begin()`, `shell_swipe_tracker_move()`, `shell_swipe_tracker_end()`.
   * HID / Mouse / Passkey / Foco: `shell_ui_handle_hid_event()`, `shell_ui_handle_mouse_report()`, `shell_ui_set_mouse_visible()`, `shell_ui_is_mouse_visible()`, `shell_ui_get_mouse_pos()`, `shell_ui_show_passkey_popup()`, `shell_ui_hide_passkey_popup()`, `shell_ui_is_passkey_popup_visible()`, `shell_ui_is_focus_visible()`, `shell_ui_is_focused_clickable()`, `shell_ui_is_slider_editing()`, `shell_ui_get_focus_index()`, `shell_ui_get_focus_count()`.
+  * Sub-telas (status bar adaptativa sem `< Voltar`): `shell_ui_get_subscreen_header_height(bool narrow)` (`46 px` vertical / `26 px` horizontal), `shell_ui_get_subscreen_body_height()`.
   * **Teclado virtual único:** `shell_ui_show_keyboard(const ui_keyboard_opts_t *opts, ui_keyboard_cb_t cb, void *user_data)`, `shell_ui_close_keyboard()`, `shell_ui_is_keyboard_open()`, `shell_ui_handle_text_input(char ch)`.
+  * **Popup único de confirmação:** `ui_confirm_opts_t` (`title`, `message`, `confirm_label`, `cancel_label`, `destructive`), `ui_confirm_cb_t`, `shell_ui_show_confirm()`, `shell_ui_close_confirm()`, `shell_ui_is_confirm_open()` (fecha o modal antes de invocar o callback; foco HID inicial em `Cancelar`).
 * **Notas:** Chamar apenas na thread LVGL (ou sob `lvgl_port_lock()`). Quando em modo vertical (`< 240 px`), `shell_ui_show_keyboard()` rotaciona temporariamente para paisagem (`320×172`) para `TEXT`/`PASSWORD` e restaura ao fechar **sem** recriar a tela subjacente.
 
 ### 1.2 `ui_keyboard` — [ui_keyboard.h](../../../../components/core/include/ui_keyboard.h)
@@ -27,13 +29,19 @@
 * **Notas:** Alocado em `lv_layer_top()` ao abrir e destruído ao fechar (**0 B RAM em repouso**). `HEX_MAC` converte `a–f` para maiúsculas automaticamente.
 
 ### 1.3 `ui_flex_list` — [ui_flex_list.h](../../../../components/core/include/ui_flex_list.h)
-* **Funções públicas:** `ui_flex_list_create(lv_obj_t *parent)`, `ui_flex_list_add_button(lv_obj_t *list, const char *symbol_icon, const char *txt)`, `ui_flex_list_is_item(lv_obj_t *obj)`.
-* **Notas:** Substitui `lv_list_*`. Itens criados com `ui_flex_list_add_button()` participam da navegação HID (inclusive quando `LV_OBJ_FLAG_CLICKABLE` é removido para itens somente-leitura).
+* **Funções públicas:** `ui_flex_list_create(lv_obj_t *parent)`, `ui_flex_list_add_button(lv_obj_t *list, const char *symbol_icon, const char *txt)`, `ui_flex_list_add_switch(lv_obj_t *list, const char *txt, bool checked, lv_event_cb_t on_change_cb, void *user_data)`, `ui_flex_list_bind_switch_row(lv_obj_t *row, lv_obj_t *sw)`, `ui_flex_list_is_item(lv_obj_t *obj)`.
+* **Notas:** Substitui `lv_list_*`. Em switches, a **linha inteira** é clicável (`lv_button`) e o `lv_switch` interno tem `clickable = false`, evitando duplo toggle e facilitando toque/HID.
 
 ### 1.3b `ui_fonts` — [ui_fonts.h](../../../../components/core/include/ui_fonts.h)
 * **Fontes globais:** `ui_font_10`, `ui_font_12`, `ui_font_14`, `ui_font_16` (cópias de `lv_font_montserrat_*` com `.fallback = &ui_font_latin1_*` para `U+00A0..U+00FF`).
 * **Inicialização:** `ui_fonts_init()` (idempotente; chamado em `shell_ui_init()`).
 * **Gerador:** `tools/gen_ptbr_fonts.c` (Win32 GDI a partir do `Montserrat-Medium.ttf` embutido do LVGL).
+
+### 1.3c `ui_status_bar` — [ui_status_bar.h](../../../../components/core/include/ui_status_bar.h)
+* **Constantes:** `UI_STATUS_BAR_HEIGHT_H = 26`, `UI_STATUS_BAR_HEIGHT_V = 22`.
+* **Enums/Structs:** `ui_status_bar_mode_t` (`LAUNCHER_H`, `LAUNCHER_V`, `TITLE`, `CLOCK_ONLY`), `ui_status_bar_t`.
+* **Funções públicas:** `ui_status_bar_voltage_to_pct(float voltage_v)`, `ui_status_bar_get_height(bool narrow)`, `ui_status_bar_create()`, `ui_status_bar_update()`, `ui_status_bar_get_rendered_gps_state()`.
+* **Notas:** Visual monocromático (`#0F131C`, linha `1 px` `#242A38`, ativos `#DCE3EC`, GPS sem fix `#8E98A8`, inativos `#4A5363` ou ocultos conforme NVS); preenchimento interno da bateria sem borda fica verde `#00B865` **apenas** quando `battery_charging == true`.
 
 ### 1.4 `app_manager` — [app_manager.h](../../../../components/core/include/app_manager.h)
 * **Constantes:** `APP_MAX_COUNT = 12`, `APP_MAX_TRIGGERS = 8`, `APP_MAX_PAGES = 6`.
@@ -52,8 +60,9 @@
 * **Funções puras (host-testáveis):** `hid_resolve_back_action()`, `hid_focus_sort_items()`, `hid_focus_step()`, `hid_stick_nav_reset()`, `hid_stick_nav_step()`, `hid_kbd_parse_report()`, `hid_kbd_parse_chars()`, `hid_mouse_parse_report()`, `hid_gamepad_parse_report()`.
 
 ### 1.6 `screen_power` — [screen_power.h](../../../../components/core/include/screen_power.h)
-* **Constante:** `SCREEN_POWER_DEFAULT_TIMEOUT_MS = 30000U`.
-* **Função pura:** `screen_power_evaluate(uint32_t now_ms, uint32_t last_activity_ms, uint32_t timeout_ms, bool keep_screen_on, bool is_currently_on)`.
+* **Constantes:** `SCREEN_POWER_DEFAULT_TIMEOUT_MS = 30000U`, `SCREEN_POWER_DIM_LEAD_MS = 10000U`, `SCREEN_POWER_DIM_SHORT_LEAD_MS = 5000U`, `SCREEN_POWER_DIM_BRIGHTNESS_PCT = 15U`, `SCREEN_POWER_DEEP_SLEEP_DELAY_MS = 10000U`.
+* **Enums/Structs:** `screen_sleep_mode_t` (`NONE`, `LIGHT`, `DEEP`), `screen_power_action_t` (`ON`, `DIM`, `OFF`, `LIGHT_SLEEP`, `DEEP_SLEEP`), `screen_power_input_t`, `screen_power_output_t`.
+* **Funções puras:** `screen_power_evaluate(...)` (legado), `screen_power_step(const screen_power_input_t *in, screen_power_output_t *out)`.
 
 ### 1.7 `auto_rotate` — [auto_rotate.h](../../../../components/core/include/auto_rotate.h)
 * **Constantes:** `AUTO_ROTATE_FLAT_Z_G = 0.80f`, `AUTO_ROTATE_MIN_AXIS_G = 0.55f`, `AUTO_ROTATE_HYST_RATIO = 1.45f`, `AUTO_ROTATE_MIN_MAG_SQ = 0.55f`, `AUTO_ROTATE_MAX_MAG_SQ = 1.55f`, `AUTO_ROTATE_DEFAULT_DEBOUNCE_MS = 500U`.
@@ -99,8 +108,8 @@
 * **Constantes:** `SYSTEM_CONFIG_MAX_PAIRED_HIDS = 4`, `SYSTEM_CONFIG_HID_NAME_LEN = 32`, `SYSTEM_CONFIG_MAX_WIFI_NETWORKS = 4`, `SYSTEM_CONFIG_WIFI_SSID_LEN = 33`, `SYSTEM_CONFIG_WIFI_PASS_LEN = 65`.
 * **Structs:** `system_paired_hid_t`, `system_wifi_network_t`.
 * **Funções públicas:**
-  * Validação pura: `system_config_is_valid_rotation()`, `system_config_clamp_brightness()`.
-  * Rotação/brilho/flags: `system_config_load/save_rotation()`, `system_config_load/save_auto_rotation()`, `system_config_load/save_brightness()`, `system_config_load/save_hid_auto_reconnect()`, `system_config_load/save_phone_sync_boot()`.
+  * Validação pura: `system_config_is_valid_rotation()`, `system_config_clamp_brightness()`, `system_config_is_valid_screen_timeout_s()`, `system_config_is_valid_sleep_mode()`.
+  * Rotação/brilho/tela/sleep/status bar/flags: `system_config_load/save_rotation()`, `system_config_load/save_auto_rotation()`, `system_config_load/save_brightness()`, `system_config_load/save_screen_timeout_s()`, `system_config_load/save_pre_dim()`, `system_config_load/save_sleep_mode()`, `system_config_load/save_status_bat_pct()`, `system_config_load/save_status_hide_inactive()`, `system_config_load/save_hid_auto_reconnect()`, `system_config_load/save_phone_sync_boot()`.
   * HIDs pareados (até 4, FIFO na evição): `system_config_load_paired_hids()`, `system_config_upsert_paired_hid()`, `system_config_remove_paired_hid()`, `system_config_clear_paired_hids()`.
   * Redes Wi-Fi (até 4, FIFO na evição, senha máx. 63 chars, `NULL`/`""` = aberta): `system_config_load_wifi_networks()`, `system_config_upsert_wifi_network()`, `system_config_remove_wifi_network()`, `system_config_clear_wifi_networks()`.
 * **Loader local:** [system_config_loader.h](../../../../components/services/storage_service/include/system_config_loader.h) (inclui `system_config.h` se existir ou `system_config.h.example`).
@@ -117,6 +126,7 @@
 ## 3. Camada HAL
 
 ### 3.1 `system_hal` — [system_hal.h](../../../../components/drivers/system_hal/include/system_hal.h)
-* **Structs:** `system_hal_info_t` (`chip_name`, `cpu_freq_mhz`, `chip_temp_c`, `has_temp`, `ram_free/total_bytes`, `psram_free/total_bytes`, `flash_free/total_bytes`, `sd_mounted`, `sd_free/total_bytes`, `battery_voltage_v`, `has_battery`), `system_hal_provider_fn_t`.
-* **Funções públicas:** `system_hal_init()`, `system_hal_set_provider()`, `system_hal_get_info()`, `system_hal_deinit()`.
+* **Constante:** `SYSTEM_HAL_CHARGING_VBAT_THRESHOLD_V = 4.22f`.
+* **Structs:** `system_hal_info_t` (`chip_name`, `cpu_freq_mhz`, `chip_temp_c`, `has_temp`, `ram_free/total_bytes`, `psram_free/total_bytes`, `flash_free/total_bytes`, `sd_mounted`, `sd_free/total_bytes`, `battery_voltage_v`, `has_battery`, `battery_charging`), `system_hal_provider_fn_t`.
+* **Funções públicas:** `system_hal_eval_battery_charging()`, `system_hal_init()`, `system_hal_set_provider()`, `system_hal_get_info()`, `system_hal_deinit()`.
 * **Notas:** No hardware Waveshare, a leitura de bateria (`ADC2_CH1`) deve ocorrer com Wi-Fi desligado.

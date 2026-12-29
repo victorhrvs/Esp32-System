@@ -77,7 +77,6 @@ typedef struct {
     lv_obj_t *sl_scroll_spd;
     lv_obj_t *lbl_scroll_spd_val;
     lv_obj_t *lbl_pair_status;
-    lv_obj_t *confirm_msgbox;
 } app_trackpad_ctx_t;
 
 void trackpad_screen_create(app_trackpad_ctx_t *ctx, lv_obj_t *parent);

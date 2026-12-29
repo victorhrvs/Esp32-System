@@ -38,11 +38,15 @@ Para tabelas exatas de cores RGB, dimensões e snippets em C, consulte [Design T
 
 ## 3. Convenções das Telas do Sistema
 
-- **Launcher horizontal**: fundo obsidiana `RGB(11, 13, 18)`, barra superior de `28 px` (relógio + data à esquerda; `GPS`, `BT`, `Wi-Fi`, bateria e botão clicável de engrenagem à direita), até **3 cards por página** (`94×104 px`, `radius = 13`), gradiente vertical suave + borda `1 px` tingida na cor do app, ícone *squircle* (`42×42`, `radius = 11`), título `montserrat_12`, subtítulo `montserrat_10` e pontos de paginação na base.
+- **Launcher horizontal**: fundo obsidiana `RGB(11, 13, 18)`, **status bar unificada `ui_status_bar`** (`26 px`, fundo `#0F131C`, borda inferior `1 px` `#242A38`, relógio + data à esquerda; `GPS · SD · BT · Wi-Fi · Bateria` **sem borda e sem engrenagem** à direita), até **3 cards por página** (`94×104 px`, `radius = 13`), sendo o card mais à direita da 1ª página o card **Configurações**. Cada card usa gradiente vertical suave + borda `1 px` tingida na cor do app, ícone *squircle* (`42×42`, `radius = 11`), título `ui_font_12`, subtítulo `ui_font_10` e pontos de paginação na base.
+- **Status bar unificada (`ui_status_bar`)**: paleta **100% monocromática** (`#DCE3EC` ativo, `#8E98A8` GPS conectado sem fix, `#4A5363` inativo ou oculto se *Ocultar ícones inativos* estiver ligado); ícone de bateria sem pílula/borda externa com preenchimento neutro `#DCE3EC` em descarga e **verde `#00B865` apenas quando carregando** (detecção híbrida USB-C ou `VBAT >= 4.22 V`).
 - **Tela de Saída de App (`Col 0`)**: fundo `RGB(24, 16, 18)` com ícone/borda de aviso em âmbar/vermelho, instrução clara de toque para sair e dica de swipe para retornar sem pausar.
-- **System Info**: cabeçalho com ícones de status (`GPS`, `SD`, `BT`, `Wi-Fi`), lista `ui_flex_list` com telemetria (`Hora`, `Chip`, `Temp`, `Freq`, `Brilho`, `RAM`, `PSRAM`, `Flash`, `SD`, `Bateria`), slider de brilho e itens de rodapé (`Config. <App>`, `Configurações`, `Voltar ao Launcher`).
-  - Ícone `GPS`: `LV_OPA_30` branco (desconectado), `LV_OPA_COVER` branco (celular conectado sem fix), `LV_OPA_COVER` verde `RGB(0, 168, 89)` (GPS/velocidade válidos).
-- **Sub-telas empilhadas**: botão `< Voltar` no canto superior esquerdo da barra de título de `30 px` (`lv_obj_set_ext_click_area(btn, 10)`), além de swipe para a direita retornando 1 nível.
+- **System Info**: mesma **`ui_status_bar`** unificada (`System Info` / `Sys Info`), lista `ui_flex_list` com ações no topo (`Config. <App>`, `Configurações`, `Voltar ao Launcher`), telemetria (`Hora`, `Chip`, `Temp`, `Freq`, `Brilho`, `RAM`, `PSRAM`, `Flash`, `SD`, `Bateria`) e slider de brilho sincronizado com **Tela e Rotação** na base.
+- **Sub-telas empilhadas (sem botão `< Voltar`)**: retorno por **swipe para a direita**, `ESC` (teclado), botão esquerdo (joystick) ou `BOOT`/Home.
+  - **Horizontal (`320×172`)**: barra única **`ui_status_bar` (`26 px`)** com título à esquerda + cluster monocromático à direita (`146 px` de corpo).
+  - **Vertical (`172×320`)**: **`ui_status_bar` (`22 px`, `HH:MM` + ícones)** no topo + barra de título (`24 px`, `#141822` + divisor `1 px` `#242A38`) abaixo (`274 px` de corpo).
+  - Todas as sub-telas devem calcular altura útil via `shell_ui_get_subscreen_body_height()`.
+- **Switches e exclusões**: use **`ui_flex_list_add_switch()`** (ou `ui_flex_list_bind_switch_row()`) para tornar a **linha inteira clicável**. Toda ação destrutiva/exclusão deve usar ícone **`LV_SYMBOL_TRASH`** e pedir confirmação via **`shell_ui_show_confirm()`** (foco inicial em `Cancelar`, botão destrutivo vermelho).
 
 ---
 
@@ -80,7 +84,7 @@ O sistema suporta rotação global persistida em NVS nos ângulos **`0°`**, **`
 
 Regras obrigatórias de responsividade:
 1. **Leia sempre a resolução via `lv_display_get_default()`** (`lv_display_get_horizontal_resolution` / `lv_display_get_vertical_resolution`), nunca `lv_obj_get_width(parent)` antes do layout pass (pode retornar `0`). Em sub-telas, a altura útil do corpo é `dh - 30`.
-2. **Launcher em `172×320`**: fundo obsidiana `RGB(11, 13, 18)`, barra de status slim (`172×22`: data + `GPS`/`BT`/`Wi-Fi`/bateria), relógio hero `montserrat_24` + botão clicável de engrenagem (`38×26`), layout **Bento inteligente**: 3 apps → **1+2** (card destaque `156×82` + 2 verticais `74×116`), 4 apps → grade **2×2** (`74×98`), 1–2 apps → cards horizontais (`156×84`). Cada app usa cor distinta, gradiente vertical, borda `1 px` tingida, ícone *squircle* e subtítulo curto (`app_desc_t.subtitle`).
+2. **Launcher em `172×320`**: fundo obsidiana `RGB(11, 13, 18)`, **`ui_status_bar` slim (`172×22`)** com data + `GPS · SD · BT · Wi-Fi · Bateria` monocromáticos, **relógio hero `montserrat_24` centralizado sem engrenagem**, layout **Bento inteligente** com card **Configurações** na 2ª linha à direita da 1ª página (`[App0, App1 / App2, Configurações]`; demais apps na pág. 2+).
 3. **System Info e listas em `172×320`**: fonte `montserrat_10`, `pad_hor = 6`, chaves concisas (`RAM`, `SD`, `Sincr. Bluetooth`, `Auto-recon. HID`), switches `34×18 px`, `lv_msgbox` com largura `160 px` e labels longos com `LV_LABEL_LONG_MODE_WRAP` ou `DOTS`.
 4. **OBD2 em `172×320`**:
    - **Dashboard**: Dynamic Island no topo + grade **2×2** de cápsulas verticais (`82×138 px`, barra `14×98 px`, ticks à direita, nome rotacionado curto e alerta piscante `> 102 °C`).

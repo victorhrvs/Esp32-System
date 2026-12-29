@@ -15,7 +15,8 @@ typedef struct {
     bool has_app_settings;
     bool has_active_app;
     uint8_t initial_brightness;
-    void (*on_brightness_changed)(uint8_t brightness);
+    uint8_t (*get_brightness)(void);
+    void (*on_brightness_changed)(uint8_t brightness, bool persist);
     void (*on_open_settings)(void);
     void (*on_open_app_settings)(void);
     void (*on_exit_app)(void);

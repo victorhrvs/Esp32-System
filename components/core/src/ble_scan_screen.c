@@ -1,4 +1,5 @@
 #include "ble_scan_screen.h"
+#include "shell_ui.h"
 #include "ui_fonts.h"
 #include "ui_flex_list.h"
 #include "ui_fonts.h"
@@ -100,6 +101,19 @@ static void paired_toggle_cb(lv_event_t *e)
     s_list_dirty = true;
 }
 
+static uint8_t s_pending_forget_mac[6] = {0};
+static bool s_pending_forget_valid = false;
+
+static void on_paired_forget_confirmed(bool confirmed, void *user_data)
+{
+    (void)user_data;
+    if (confirmed && s_pending_forget_valid) {
+        (void)ble_service_forget_paired_hid(s_pending_forget_mac);
+        s_list_dirty = true;
+    }
+    s_pending_forget_valid = false;
+}
+
 static void paired_forget_cb(lv_event_t *e)
 {
     if (lv_event_get_code(e) != LV_EVENT_CLICKED) {
@@ -109,8 +123,19 @@ static void paired_forget_cb(lv_event_t *e)
     if (idx < 0 || idx >= s_paired_count) {
         return;
     }
-    (void)ble_service_forget_paired_hid(s_paired[idx].mac);
-    s_list_dirty = true;
+    memcpy(s_pending_forget_mac, s_paired[idx].mac, 6);
+    s_pending_forget_valid = true;
+    static char s_msg[72];
+    const char *nm = (s_paired[idx].name[0] != '\0') ? s_paired[idx].name : "HID";
+    snprintf(s_msg, sizeof(s_msg), "Esquecer '%s'?", nm);
+    ui_confirm_opts_t opts = {
+        .title = "Esquecer HID?",
+        .message = s_msg,
+        .confirm_label = "Excluir",
+        .cancel_label = "Cancelar",
+        .destructive = true,
+    };
+    (void)shell_ui_show_confirm(&opts, on_paired_forget_confirmed, NULL);
 }
 
 static void filter_click_cb(lv_event_t *e)
@@ -275,12 +300,12 @@ void ble_scan_screen_init(lv_obj_t *parent)
     int32_t dh = (disp != NULL) ? lv_display_get_vertical_resolution(disp) : 172;
     if (dw <= 0) dw = 320;
     if (dh <= 0) dh = 172;
-    int32_t body_h = dh - 30;
+    int32_t body_h = shell_ui_get_subscreen_body_height();
     s_disp_w = dw;
     s_narrow = (dw < 240);
 
     s_list = ui_flex_list_create(parent);
-    lv_obj_set_size(s_list, s_narrow ? (dw - 8) : 304, s_narrow ? (body_h - 52) : 102);
+    lv_obj_set_size(s_list, s_narrow ? (dw - 8) : 304, s_narrow ? (body_h - 52) : (body_h - 40));
     lv_obj_align(s_list, LV_ALIGN_TOP_MID, 0, 4);
     lv_obj_set_style_bg_color(s_list, lv_color_make(22, 22, 30), 0);
     lv_obj_set_style_border_color(s_list, lv_color_make(45, 47, 60), 0);

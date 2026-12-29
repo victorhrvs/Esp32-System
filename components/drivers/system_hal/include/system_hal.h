@@ -24,10 +24,14 @@ typedef struct {
     uint64_t sd_total_bytes;
     float battery_voltage_v;
     bool has_battery;
+    bool battery_charging;
 } system_hal_info_t;
+
+#define SYSTEM_HAL_CHARGING_VBAT_THRESHOLD_V (4.22f)
 
 typedef bool (*system_hal_provider_fn_t)(system_hal_info_t *out);
 
+bool system_hal_eval_battery_charging(float vbat_v, bool has_battery, bool usb_connected);
 void system_hal_init(void);
 void system_hal_set_provider(system_hal_provider_fn_t provider);
 bool system_hal_get_info(system_hal_info_t *out);

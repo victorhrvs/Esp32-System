@@ -57,7 +57,8 @@ typedef struct {
     bool (*get_auto_rotation)(void);
     void (*set_auto_rotation)(bool enabled);
     uint8_t (*get_brightness)(void);
-    void (*on_set_brightness)(uint8_t brightness);
+    void (*on_set_brightness)(uint8_t brightness, bool persist);
+    void (*on_display_settings_changed)(void);
     void (*on_user_activity)(void);
     void (*on_set_orientation)(app_orientation_t orient);
     bool (*get_multitouch)(app_multitouch_state_t *out);
@@ -76,6 +77,16 @@ bool shell_swipe_tracker_move(shell_swipe_tracker_t *tr, int32_t x, int32_t y);
 shell_swipe_dir_t shell_swipe_tracker_end(shell_swipe_tracker_t *tr,
                                           int32_t x, int32_t y);
 
+typedef struct {
+    const char *title;
+    const char *message;
+    const char *confirm_label;
+    const char *cancel_label;
+    bool destructive;
+} ui_confirm_opts_t;
+
+typedef void (*ui_confirm_cb_t)(bool confirmed, void *user_data);
+
 void shell_ui_init(const shell_ui_config_t *cfg);
 void shell_ui_refresh_launcher(void);
 void shell_ui_on_rotation_changed(void);
@@ -93,6 +104,8 @@ int shell_ui_get_current_col(void);
 int shell_ui_get_total_cols(void);
 int shell_ui_get_subscreen_depth(void);
 shell_subscreen_t shell_ui_get_top_subscreen(void);
+int32_t shell_ui_get_subscreen_header_height(bool narrow);
+int32_t shell_ui_get_subscreen_body_height(void);
 bool shell_ui_wants_keep_screen_on(void);
 
 /* Navegacao multi-entrada / HID / Mouse BLE / Passkey */
@@ -115,6 +128,11 @@ bool shell_ui_show_keyboard(const ui_keyboard_opts_t *opts, ui_keyboard_cb_t cb,
 void shell_ui_close_keyboard(void);
 bool shell_ui_is_keyboard_open(void);
 void shell_ui_handle_text_input(char ch);
+
+/* Popup modal unico de confirmacao (sistema e aplicativos) */
+bool shell_ui_show_confirm(const ui_confirm_opts_t *opts, ui_confirm_cb_t cb, void *user_data);
+void shell_ui_close_confirm(void);
+bool shell_ui_is_confirm_open(void);
 
 #ifdef __cplusplus
 }

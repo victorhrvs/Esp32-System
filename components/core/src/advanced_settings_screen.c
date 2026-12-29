@@ -1,20 +1,15 @@
 #include "advanced_settings_screen.h"
+#include "shell_ui.h"
 #include "ui_fonts.h"
 #include "ui_flex_list.h"
-#include "ui_fonts.h"
 #include "storage_service.h"
-#include "ui_fonts.h"
 
 #include "esp_log.h"
-#include "ui_fonts.h"
 
 #if !defined(HOST_TESTING) && !defined(PC_SIMULATOR)
 #include "freertos/FreeRTOS.h"
-#include "ui_fonts.h"
 #include "freertos/task.h"
-#include "ui_fonts.h"
 #include "esp_lvgl_port.h"
-#include "ui_fonts.h"
 static const char *TAG = "adv_settings";
 #endif
 
@@ -22,7 +17,6 @@ static const char *TAG = "adv_settings";
 
 static advanced_settings_callbacks_t s_cbs = {0};
 static lv_obj_t *s_status_lbl = NULL;
-static lv_obj_t *s_confirm_box = NULL;
 
 static void ota_btn_cb(lv_event_t *e)
 {
@@ -61,17 +55,14 @@ static void format_sd_task(void *arg)
 }
 #endif
 
-static void confirm_yes_cb(lv_event_t *e)
+static void on_format_confirmed(bool confirmed, void *user_data)
 {
-    if (lv_event_get_code(e) != LV_EVENT_CLICKED) {
+    (void)user_data;
+    if (!confirmed) {
         return;
     }
-    if (s_confirm_box != NULL) {
-        lv_msgbox_close(s_confirm_box);
-        s_confirm_box = NULL;
-    }
     if (s_status_lbl != NULL) {
-        lv_label_set_text(s_status_lbl, "Formatando cartao SD...");
+        lv_label_set_text(s_status_lbl, "Formatando cartão SD...");
         lv_obj_set_style_text_color(s_status_lbl, lv_color_make(255, 200, 0), 0);
     }
 #if !defined(PC_SIMULATOR)
@@ -84,48 +75,19 @@ static void confirm_yes_cb(lv_event_t *e)
 #endif
 }
 
-static void confirm_no_cb(lv_event_t *e)
+static void format_btn_cb(lv_event_t *e)
 {
     if (lv_event_get_code(e) != LV_EVENT_CLICKED) {
         return;
     }
-    if (s_confirm_box != NULL) {
-        lv_msgbox_close(s_confirm_box);
-        s_confirm_box = NULL;
-    }
-}
-
-static void confirm_box_delete_cb(lv_event_t *e)
-{
-    if (lv_event_get_code(e) == LV_EVENT_DELETE) {
-        if ((lv_obj_t *)lv_event_get_target(e) == s_confirm_box) {
-            s_confirm_box = NULL;
-        }
-    }
-}
-
-static void format_btn_cb(lv_event_t *e)
-{
-    if (lv_event_get_code(e) != LV_EVENT_CLICKED || s_confirm_box != NULL) {
-        return;
-    }
-
-    lv_display_t *disp = lv_display_get_default();
-    int32_t dw = (disp != NULL) ? lv_display_get_horizontal_resolution(disp) : 320;
-    bool narrow = (dw > 0 && dw < 240);
-
-    s_confirm_box = lv_msgbox_create(NULL);
-    lv_obj_add_event_cb(s_confirm_box, confirm_box_delete_cb, LV_EVENT_DELETE, NULL);
-    lv_obj_set_width(s_confirm_box, narrow ? 160 : 250);
-    lv_msgbox_add_title(s_confirm_box, "Formatar SD");
-    lv_msgbox_add_text(s_confirm_box, "Apagar todos os dados do cartão SD?");
-    lv_obj_t *btn_cancel = lv_msgbox_add_footer_button(s_confirm_box, "Cancelar");
-    lv_obj_set_style_bg_color(btn_cancel, lv_color_make(55, 58, 74), 0);
-    lv_obj_t *btn_yes = lv_msgbox_add_footer_button(s_confirm_box, "Formatar");
-    lv_obj_set_style_bg_color(btn_yes, lv_color_make(190, 30, 30), 0);
-    lv_obj_add_event_cb(btn_cancel, confirm_no_cb, LV_EVENT_CLICKED, NULL);
-    lv_obj_add_event_cb(btn_yes, confirm_yes_cb, LV_EVENT_CLICKED, NULL);
-    lv_obj_center(s_confirm_box);
+    ui_confirm_opts_t opts = {
+        .title = "Formatar SD",
+        .message = "Apagar todos os dados do cartão SD?",
+        .confirm_label = "Formatar",
+        .cancel_label = "Cancelar",
+        .destructive = true,
+    };
+    (void)shell_ui_show_confirm(&opts, on_format_confirmed, NULL);
 }
 
 static void style_adv_btn(lv_obj_t *btn, bool narrow)
@@ -150,14 +112,12 @@ void advanced_settings_screen_init(lv_obj_t *parent, const advanced_settings_cal
 
     lv_display_t *disp = lv_display_get_default();
     int32_t dw = (disp != NULL) ? lv_display_get_horizontal_resolution(disp) : 320;
-    int32_t dh = (disp != NULL) ? lv_display_get_vertical_resolution(disp) : 172;
     if (dw <= 0) dw = 320;
-    if (dh <= 0) dh = 172;
-    int32_t body_h = dh - 30;
+    int32_t body_h = shell_ui_get_subscreen_body_height();
     bool narrow = (dw < 240);
 
     lv_obj_t *list = ui_flex_list_create(parent);
-    lv_obj_set_size(list, narrow ? (dw - 8) : 304, narrow ? (body_h - 28) : 112);
+    lv_obj_set_size(list, narrow ? (dw - 8) : 304, body_h - 28);
     lv_obj_align(list, LV_ALIGN_TOP_MID, 0, 4);
     lv_obj_set_style_bg_color(list, lv_color_make(22, 22, 30), 0);
     lv_obj_set_style_border_color(list, lv_color_make(45, 47, 60), 0);
@@ -173,7 +133,7 @@ void advanced_settings_screen_init(lv_obj_t *parent, const advanced_settings_cal
     style_adv_btn(btn_logs, narrow);
     lv_obj_add_event_cb(btn_logs, wifi_logs_btn_cb, LV_EVENT_CLICKED, NULL);
 
-    lv_obj_t *btn_fmt = ui_flex_list_add_button(list, LV_SYMBOL_SD_CARD,
+    lv_obj_t *btn_fmt = ui_flex_list_add_button(list, LV_SYMBOL_TRASH,
                                                 narrow ? "Formatar SD" : "Formatar Cartão SD");
     style_adv_btn(btn_fmt, narrow);
     lv_obj_set_style_border_color(btn_fmt, lv_color_make(140, 40, 40), 0);
@@ -191,10 +151,7 @@ void advanced_settings_screen_init(lv_obj_t *parent, const advanced_settings_cal
 
 void advanced_settings_screen_deinit(void)
 {
-    if (s_confirm_box != NULL) {
-        lv_msgbox_close(s_confirm_box);
-        s_confirm_box = NULL;
-    }
+    shell_ui_close_confirm();
     s_status_lbl = NULL;
 }
 

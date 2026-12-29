@@ -1,7 +1,7 @@
 #include "settings_screen.h"
+#include "shell_ui.h"
 #include "ui_fonts.h"
 #include "ui_flex_list.h"
-#include "ui_fonts.h"
 
 #ifndef HOST_TESTING
 
@@ -60,11 +60,11 @@ void settings_screen_init(lv_obj_t *parent, const settings_screen_callbacks_t *c
     int32_t dh = (disp != NULL) ? lv_display_get_vertical_resolution(disp) : 172;
     if (dw <= 0) dw = 320;
     if (dh <= 0) dh = 172;
-    int32_t body_h = dh - 30;
+    int32_t body_h = shell_ui_get_subscreen_body_height();
     bool narrow = (dw < 240);
 
     lv_obj_t *list = ui_flex_list_create(parent);
-    lv_obj_set_size(list, narrow ? (dw - 8) : 304, narrow ? (body_h - 12) : 132);
+    lv_obj_set_size(list, narrow ? (dw - 8) : 304, body_h - 10);
     lv_obj_align(list, LV_ALIGN_TOP_MID, 0, 4);
     lv_obj_set_style_bg_color(list, lv_color_make(22, 22, 30), 0);
     lv_obj_set_style_border_color(list, lv_color_make(45, 47, 60), 0);
@@ -81,7 +81,7 @@ void settings_screen_init(lv_obj_t *parent, const settings_screen_callbacks_t *c
     style_settings_btn(btn_bt, narrow);
     lv_obj_add_event_cb(btn_bt, bt_cfg_btn_cb, LV_EVENT_CLICKED, NULL);
 
-    lv_obj_t *btn_rot = ui_flex_list_add_button(list, LV_SYMBOL_REFRESH, "Rotação");
+    lv_obj_t *btn_rot = ui_flex_list_add_button(list, LV_SYMBOL_REFRESH, "Tela e Rotação");
     style_settings_btn(btn_rot, narrow);
     lv_obj_add_event_cb(btn_rot, rotation_btn_cb, LV_EVENT_CLICKED, NULL);
 

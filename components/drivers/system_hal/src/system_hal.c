@@ -4,7 +4,9 @@
 #include <stdio.h>
 #include "esp_log.h"
 
+#if !defined(HOST_TESTING) && !defined(PC_SIMULATOR)
 static const char *TAG = "system_hal";
+#endif
 static system_hal_provider_fn_t s_custom_provider = NULL;
 
 #if !defined(HOST_TESTING) && !defined(PC_SIMULATOR)
@@ -17,6 +19,10 @@ static system_hal_provider_fn_t s_custom_provider = NULL;
 #include "esp_private/esp_clk.h"
 #include "bsp_sdcard.h"
 #include "bsp_battery.h"
+#include "soc/soc_caps.h"
+#if SOC_USB_SERIAL_JTAG_SUPPORTED
+#include "driver/usb_serial_jtag.h"
+#endif
 
 static temperature_sensor_handle_t s_temp_handle = NULL;
 static bool s_flash_cached = false;
@@ -126,6 +132,12 @@ bool system_hal_get_info(system_hal_info_t *out)
         out->has_battery = true;
     }
 
+    bool usb_conn = false;
+#if SOC_USB_SERIAL_JTAG_SUPPORTED
+    usb_conn = usb_serial_jtag_is_connected();
+#endif
+    out->battery_charging = system_hal_eval_battery_charging(vbat, out->has_battery, usb_conn);
+
     return true;
 }
 #else
@@ -146,6 +158,14 @@ bool system_hal_get_info(system_hal_info_t *out)
     return true;
 }
 #endif
+
+bool system_hal_eval_battery_charging(float vbat_v, bool has_battery, bool usb_connected)
+{
+    if (!has_battery) {
+        return false;
+    }
+    return usb_connected || (vbat_v >= SYSTEM_HAL_CHARGING_VBAT_THRESHOLD_V);
+}
 
 void system_hal_set_provider(system_hal_provider_fn_t provider)
 {

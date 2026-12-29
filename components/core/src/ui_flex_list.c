@@ -57,6 +57,78 @@ lv_obj_t *ui_flex_list_add_button(lv_obj_t *list, const char *symbol_icon, const
     return btn;
 }
 
+static void switch_row_click_cb(lv_event_t *e)
+{
+    if (lv_event_get_code(e) != LV_EVENT_CLICKED) {
+        return;
+    }
+    lv_obj_t *sw = (lv_obj_t *)lv_event_get_user_data(e);
+    if (sw == NULL) {
+        return;
+    }
+    if (lv_obj_has_state(sw, LV_STATE_CHECKED)) {
+        lv_obj_remove_state(sw, LV_STATE_CHECKED);
+    } else {
+        lv_obj_add_state(sw, LV_STATE_CHECKED);
+    }
+    (void)lv_obj_send_event(sw, LV_EVENT_VALUE_CHANGED, NULL);
+}
+
+void ui_flex_list_bind_switch_row(lv_obj_t *row, lv_obj_t *sw)
+{
+    if (row == NULL || sw == NULL) {
+        return;
+    }
+    lv_obj_set_clickable(row, true);
+    lv_obj_set_clickable(sw, false);
+    lv_obj_add_event_cb(row, switch_row_click_cb, LV_EVENT_CLICKED, sw);
+}
+
+lv_obj_t *ui_flex_list_add_switch(lv_obj_t *list,
+                                  const char *txt,
+                                  bool checked,
+                                  lv_event_cb_t on_change_cb,
+                                  void *user_data)
+{
+    lv_display_t *disp = lv_display_get_default();
+    int32_t dw = (disp != NULL) ? lv_display_get_horizontal_resolution(disp) : 320;
+    bool narrow = (dw > 0 && dw < 240);
+
+    lv_obj_t *row = lv_button_create(list);
+    lv_obj_set_size(row, LV_PCT(100), narrow ? 30 : 34);
+    lv_obj_set_style_bg_color(row, lv_color_make(35, 35, 48), 0);
+    lv_obj_set_style_bg_color(row, lv_color_make(48, 52, 70), LV_STATE_PRESSED);
+    lv_obj_set_style_border_color(row, lv_color_make(60, 60, 80), 0);
+    lv_obj_set_style_border_width(row, 1, 0);
+    lv_obj_set_style_radius(row, 6, 0);
+    lv_obj_set_style_shadow_width(row, 0, 0);
+    lv_obj_set_style_pad_hor(row, narrow ? 6 : 8, 0);
+    lv_obj_set_style_pad_ver(row, 2, 0);
+    lv_obj_set_style_pad_column(row, 6, 0);
+    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_scrollable(row, false);
+    lv_obj_set_user_flag(row, 0U, true);
+
+    lv_obj_t *lbl = lv_label_create(row);
+    lv_label_set_text(lbl, txt != NULL ? txt : "");
+    lv_obj_set_flex_grow(lbl, 1);
+    lv_label_set_long_mode(lbl, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_style_text_font(lbl, narrow ? &ui_font_10 : &ui_font_12, 0);
+    lv_obj_set_style_text_color(lbl, lv_color_make(235, 238, 245), 0);
+
+    lv_obj_t *sw = lv_switch_create(row);
+    lv_obj_set_size(sw, narrow ? 34 : 38, narrow ? 18 : 20);
+    if (checked) {
+        lv_obj_add_state(sw, LV_STATE_CHECKED);
+    }
+    if (on_change_cb != NULL) {
+        lv_obj_add_event_cb(sw, on_change_cb, LV_EVENT_VALUE_CHANGED, user_data);
+    }
+    ui_flex_list_bind_switch_row(row, sw);
+    return sw;
+}
+
 bool ui_flex_list_is_item(lv_obj_t *obj)
 {
     return (obj != NULL) && lv_obj_get_user_flag(obj, 0U);
@@ -68,5 +140,15 @@ lv_obj_t *ui_flex_list_add_button(lv_obj_t *list, const char *symbol_icon, const
 {
     (void)list; (void)symbol_icon; (void)txt; return NULL;
 }
+lv_obj_t *ui_flex_list_add_switch(lv_obj_t *list,
+                                  const char *txt,
+                                  bool checked,
+                                  lv_event_cb_t on_change_cb,
+                                  void *user_data)
+{
+    (void)list; (void)txt; (void)checked; (void)on_change_cb; (void)user_data;
+    return NULL;
+}
+void ui_flex_list_bind_switch_row(lv_obj_t *row, lv_obj_t *sw) { (void)row; (void)sw; }
 bool ui_flex_list_is_item(lv_obj_t *obj) { (void)obj; return false; }
 #endif

@@ -13,6 +13,11 @@
 #include "esp_partition.h"
 #include "esp_timer.h"
 #include "esp_task_wdt.h"
+#include "esp_sleep.h"
+#include "driver/gpio.h"
+#if !CONFIG_IDF_TARGET_ESP32C6
+#include "driver/rtc_io.h"
+#endif
 #include "nvs_flash.h"
 
 #include "bsp_button.h"
@@ -40,6 +45,7 @@ void app_main(void)
 #include "storage_service.h"
 #include "system_config_storage.h"
 #include "ble_service.h"
+#include "wifi_service.h"
 #include "phone_sync.h"
 #include "system_config_loader.h"
 #include "hid_input.h"
@@ -70,6 +76,10 @@ static lv_display_t *s_disp = NULL;
 static uint16_t s_boot_rotation = 90U;
 static uint16_t s_current_rotation = 90U;
 static uint8_t s_brightness = 60U;
+static uint8_t s_applied_brightness = 60U;
+static uint16_t s_screen_timeout_s = 30U;
+static bool s_pre_dim = true;
+static uint8_t s_sleep_mode = SCREEN_SLEEP_NONE;
 static bool s_has_imu = false;
 static bool s_auto_rotation = false;
 static bool s_imu_hw_enabled = false;
@@ -211,8 +221,9 @@ static void ble_on_hid_report(ble_hid_type_t type,
 static void on_user_activity(void)
 {
     s_last_activity_ms = now_ms();
-    if (!s_screen_on) {
+    if (!s_screen_on || s_applied_brightness != s_brightness) {
         s_screen_on = true;
+        s_applied_brightness = s_brightness;
         bsp_display_set_brightness(s_brightness);
     }
 }
@@ -334,14 +345,113 @@ static uint8_t cb_get_brightness(void)
     return s_brightness;
 }
 
-static void cb_set_brightness(uint8_t brightness)
+static void cb_set_brightness(uint8_t brightness, bool persist)
 {
     s_brightness = system_config_clamp_brightness(brightness);
-    (void)system_config_save_brightness(s_brightness);
-    if (s_screen_on) {
-        bsp_display_set_brightness(s_brightness);
+    if (persist) {
+        (void)system_config_save_brightness(s_brightness);
     }
+    s_screen_on = true;
+    s_applied_brightness = s_brightness;
+    bsp_display_set_brightness(s_brightness);
+    s_last_activity_ms = now_ms();
+}
+
+static void cb_display_settings_changed(void)
+{
+    s_screen_timeout_s = system_config_load_screen_timeout_s(30U);
+    s_pre_dim = system_config_load_pre_dim(true);
+    s_sleep_mode = system_config_load_sleep_mode(SCREEN_SLEEP_NONE);
     on_user_activity();
+}
+
+static void enter_light_sleep_until_wake(void)
+{
+    if (s_imu_hw_enabled) {
+        bsp_qmi8658_set_enabled(false);
+        s_imu_hw_enabled = false;
+    }
+    if (s_applied_brightness != 0U) {
+        s_applied_brightness = 0U;
+        s_screen_on = false;
+        bsp_display_set_brightness(0U);
+    }
+
+    /* Aguarda soltura breve para nao acordar instantaneamente */
+    uint32_t wait_start = now_ms();
+    while (gpio_get_level(BSP_PIN_HOME_BTN) == 0 && (uint32_t)(now_ms() - wait_start) < 300U) {
+        (void)esp_task_wdt_reset();
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+
+    bool wake_btn = (gpio_get_level(BSP_PIN_HOME_BTN) == 1);
+    bool wake_tp = false;
+#ifdef BSP_PIN_TP_INT
+    wake_tp = (gpio_get_level(BSP_PIN_TP_INT) == 1);
+#endif
+    if (!wake_btn && !wake_tp) {
+        return;
+    }
+
+    (void)esp_task_wdt_delete(NULL);
+    if (wake_btn) {
+        (void)gpio_wakeup_enable(BSP_PIN_HOME_BTN, GPIO_INTR_LOW_LEVEL);
+    }
+#ifdef BSP_PIN_TP_INT
+    if (wake_tp) {
+        (void)gpio_wakeup_enable(BSP_PIN_TP_INT, GPIO_INTR_LOW_LEVEL);
+    }
+#endif
+    (void)esp_sleep_enable_gpio_wakeup();
+    ESP_LOGI(TAG, "Entering Light Sleep (btn=%d touch=%d)", (int)wake_btn, (int)wake_tp);
+    (void)esp_light_sleep_start();
+
+    if (wake_btn) {
+        (void)gpio_wakeup_disable(BSP_PIN_HOME_BTN);
+    }
+#ifdef BSP_PIN_TP_INT
+    if (wake_tp) {
+        (void)gpio_wakeup_disable(BSP_PIN_TP_INT);
+    }
+#endif
+    (void)esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_GPIO);
+    (void)esp_task_wdt_add(NULL);
+
+    /* Drena clique de despertar no botao BOOT para nao acionar Home */
+    uint32_t rel_start = now_ms();
+    while (gpio_get_level(BSP_PIN_HOME_BTN) == 0 && (uint32_t)(now_ms() - rel_start) < 400U) {
+        (void)esp_task_wdt_reset();
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+    bsp_button_reset_for_test();
+    on_user_activity();
+    ESP_LOGI(TAG, "Woke from Light Sleep");
+}
+
+static void enter_deep_sleep_now(void)
+{
+    if (s_imu_hw_enabled) {
+        bsp_qmi8658_set_enabled(false);
+        s_imu_hw_enabled = false;
+    }
+    s_screen_on = false;
+    s_applied_brightness = 0U;
+    bsp_display_set_brightness(0U);
+    if (s_panel_handle != NULL) {
+        (void)esp_lcd_panel_disp_on_off(s_panel_handle, false);
+    }
+
+#if CONFIG_IDF_TARGET_ESP32C6
+    (void)esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
+    ESP_LOGI(TAG, "Entering Deep Sleep on ESP32-C6 (press physical RESET to wake)");
+#else
+    (void)rtc_gpio_pullup_en(BSP_PIN_HOME_BTN);
+    (void)rtc_gpio_pulldown_dis(BSP_PIN_HOME_BTN);
+    (void)esp_sleep_enable_ext0_wakeup(BSP_PIN_HOME_BTN, 0);
+    ESP_LOGI(TAG, "Entering Deep Sleep (press BOOT to wake)");
+#endif
+    vTaskDelay(pdMS_TO_TICKS(50));
+    esp_deep_sleep_start();
 }
 
 static void screen_power_task(void *arg)
@@ -397,17 +507,40 @@ static void screen_power_task(void *arg)
         ota_service_tick(t);
 
         bool keep_on = app_manager_wants_keep_screen_on() || shell_ui_wants_keep_screen_on();
+        bool has_active_app = (app_manager_get_active() != NULL);
+        bool radios_busy = ble_service_is_active() || wifi_service_is_active() ||
+                           ota_service_is_busy() || ota_service_is_log_active();
         uint32_t last_act = s_last_activity_ms;
         uint32_t eval_now = now_ms();
-        bool desired = screen_power_evaluate(eval_now,
-                                             last_act,
-                                             SCREEN_POWER_DEFAULT_TIMEOUT_MS,
-                                             keep_on,
-                                             s_screen_on);
-        if (desired != s_screen_on) {
-            s_screen_on = desired;
-            bsp_display_set_brightness(desired ? s_brightness : 0U);
-            ESP_LOGI(TAG, "Backlight -> %s", desired ? "ON" : "OFF");
+        screen_power_input_t pwr_in = {
+            .now_ms = eval_now,
+            .last_activity_ms = last_act,
+            .timeout_ms = (uint32_t)s_screen_timeout_s * 1000U,
+            .pre_dim_enabled = s_pre_dim,
+            .sleep_mode = (screen_sleep_mode_t)s_sleep_mode,
+            .configured_brightness = s_brightness,
+            .keep_screen_on = keep_on,
+            .has_active_app = has_active_app,
+            .radios_busy = radios_busy,
+            .is_currently_on = s_screen_on,
+        };
+        screen_power_output_t pwr_out = {0};
+        screen_power_step(&pwr_in, &pwr_out);
+
+        if (pwr_out.target_brightness != s_applied_brightness) {
+            bool was_on = s_screen_on;
+            s_applied_brightness = pwr_out.target_brightness;
+            s_screen_on = (pwr_out.target_brightness > 0U);
+            bsp_display_set_brightness(s_applied_brightness);
+            if (was_on != s_screen_on) {
+                ESP_LOGI(TAG, "Backlight -> %s", s_screen_on ? "ON" : "OFF");
+            }
+        }
+
+        if (pwr_out.action == SCREEN_POWER_ACT_LIGHT_SLEEP) {
+            enter_light_sleep_until_wake();
+        } else if (pwr_out.action == SCREEN_POWER_ACT_DEEP_SLEEP) {
+            enter_deep_sleep_now();
         }
 
         bool want_imu = s_has_imu && s_auto_rotation && s_screen_on &&
@@ -474,6 +607,10 @@ void app_main(void)
     s_boot_rotation = 90U;
     s_current_rotation = system_config_load_rotation(90U);
     s_brightness = system_config_load_brightness(60U);
+    s_applied_brightness = s_brightness;
+    s_screen_timeout_s = system_config_load_screen_timeout_s(30U);
+    s_pre_dim = system_config_load_pre_dim(true);
+    s_sleep_mode = system_config_load_sleep_mode(SCREEN_SLEEP_NONE);
 
     bsp_spi_init();
     i2c_master_bus_handle_t i2c_bus = bsp_i2c_init();
@@ -557,6 +694,7 @@ void app_main(void)
             .set_auto_rotation = cb_set_auto_rotation,
             .get_brightness = cb_get_brightness,
             .on_set_brightness = cb_set_brightness,
+            .on_display_settings_changed = cb_display_settings_changed,
             .on_user_activity = on_user_activity,
             .on_set_orientation = cb_set_orientation,
             .get_multitouch = cb_get_multitouch,

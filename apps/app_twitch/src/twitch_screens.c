@@ -88,6 +88,39 @@ static void on_enter_chan_click(lv_event_t *e)
     }
 }
 
+static char s_pending_del_chan[TWITCH_MAX_CHANNEL_LEN] = {0};
+
+static void on_remove_chan_confirmed(bool confirmed, void *user_data)
+{
+    app_twitch_ctx_t *ctx = (app_twitch_ctx_t *)user_data;
+    if (!confirmed || ctx == NULL || s_pending_del_chan[0] == '\0') {
+        s_pending_del_chan[0] = '\0';
+        return;
+    }
+    char target[TWITCH_MAX_CHANNEL_LEN];
+    snprintf(target, sizeof(target), "%s", s_pending_del_chan);
+    s_pending_del_chan[0] = '\0';
+
+    twitch_client_lock();
+    int idx = -1;
+    for (int i = 0; i < (int)ctx->channels.count; i++) {
+        if (strcmp(ctx->channels.names[i], target) == 0) {
+            idx = i;
+            break;
+        }
+    }
+    if (idx >= 0 && twitch_storage_remove_channel(&ctx->channels, target)) {
+        (void)twitch_storage_save(&ctx->channels);
+        for (int j = idx; j < TWITCH_MAX_CHANNELS - 1; j++) {
+            ctx->status[j] = ctx->status[j + 1];
+        }
+        ctx->status[TWITCH_MAX_CHANNELS - 1] = TWITCH_CHAN_UNKNOWN;
+        ctx->channels_dirty = true;
+    }
+    twitch_client_unlock();
+    rebuild_channel_cards(ctx);
+}
+
 static void on_remove_chan_click(lv_event_t *e)
 {
     if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
@@ -96,21 +129,25 @@ static void on_remove_chan_click(lv_event_t *e)
     lv_obj_t *btn = (lv_obj_t *)lv_event_get_target(e);
     int idx = (int)(intptr_t)lv_obj_get_user_data(btn);
 
+    s_pending_del_chan[0] = '\0';
     twitch_client_lock();
     if (idx >= 0 && idx < (int)ctx->channels.count) {
-        char target[TWITCH_MAX_CHANNEL_LEN];
-        snprintf(target, sizeof(target), "%s", ctx->channels.names[idx]);
-        if (twitch_storage_remove_channel(&ctx->channels, target)) {
-            (void)twitch_storage_save(&ctx->channels);
-            for (int j = idx; j < TWITCH_MAX_CHANNELS - 1; j++) {
-                ctx->status[j] = ctx->status[j + 1];
-            }
-            ctx->status[TWITCH_MAX_CHANNELS - 1] = TWITCH_CHAN_UNKNOWN;
-            ctx->channels_dirty = true;
-        }
+        snprintf(s_pending_del_chan, sizeof(s_pending_del_chan), "%s", ctx->channels.names[idx]);
     }
     twitch_client_unlock();
-    rebuild_channel_cards(ctx);
+    if (s_pending_del_chan[0] == '\0') {
+        return;
+    }
+    static char s_msg[64];
+    snprintf(s_msg, sizeof(s_msg), "Remover '#%s' da lista?", s_pending_del_chan);
+    ui_confirm_opts_t opts = {
+        .title = "Remover canal?",
+        .message = s_msg,
+        .confirm_label = "Remover",
+        .cancel_label = "Cancelar",
+        .destructive = true,
+    };
+    (void)shell_ui_show_confirm(&opts, on_remove_chan_confirmed, ctx);
 }
 
 static void on_add_chan_kbd_done(bool confirmed, const char *text, void *user_data)
@@ -266,7 +303,7 @@ static void rebuild_channel_cards(app_twitch_ctx_t *ctx)
         lv_obj_add_event_cb(btn_del, on_remove_chan_click, LV_EVENT_CLICKED, ctx);
 
         lv_obj_t *lbl_del = lv_label_create(btn_del);
-        lv_label_set_text(lbl_del, LV_SYMBOL_CLOSE);
+        lv_label_set_text(lbl_del, LV_SYMBOL_TRASH);
         lv_obj_set_style_text_font(lbl_del, &ui_font_10, 0);
         lv_obj_set_style_text_color(lbl_del, lv_color_make(235, 130, 135), 0);
         lv_obj_center(lbl_del);
@@ -691,8 +728,9 @@ void twitch_settings_create(app_twitch_ctx_t *ctx, lv_obj_t *parent)
     int32_t dw = disp_w();
     bool narrow = (dw < 240);
 
+    int32_t body_h = shell_ui_get_subscreen_body_height();
     ctx->settings_list = ui_flex_list_create(parent);
-    lv_obj_set_size(ctx->settings_list, narrow ? (dw - 8) : 304, narrow ? 240 : 124);
+    lv_obj_set_size(ctx->settings_list, narrow ? (dw - 8) : 304, body_h - 12);
     lv_obj_align(ctx->settings_list, LV_ALIGN_TOP_MID, 0, 6);
     lv_obj_set_style_bg_color(ctx->settings_list, TWITCH_COL_HEADER, 0);
     lv_obj_set_style_border_color(ctx->settings_list, TWITCH_COL_BORDER, 0);
@@ -719,29 +757,11 @@ void twitch_settings_create(app_twitch_ctx_t *ctx, lv_obj_t *parent)
     lv_obj_add_event_cb(btn_def, on_settings_reset_defaults, LV_EVENT_CLICKED, ctx);
 
 #ifdef PC_SIMULATOR
-    lv_obj_t *row = lv_obj_create(ctx->settings_list);
-    lv_obj_set_size(row, lv_pct(100), narrow ? 30 : 34);
-    lv_obj_set_style_bg_color(row, TWITCH_COL_CARD, 0);
-    lv_obj_set_style_border_color(row, TWITCH_COL_BORDER, 0);
-    lv_obj_set_style_border_width(row, 1, 0);
-    lv_obj_set_style_radius(row, 6, 0);
-    lv_obj_set_style_pad_hor(row, 8, 0);
-    lv_obj_set_style_pad_ver(row, 2, 0);
-    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_scrollable(row, false);
-
-    lv_obj_t *lbl = lv_label_create(row);
-    lv_label_set_text(lbl, narrow ? "IRC Winsock" : "IRC Real (Winsock)");
-    lv_obj_set_style_text_font(lbl, narrow ? &ui_font_10 : &ui_font_12, 0);
-    lv_obj_set_style_text_color(lbl, TWITCH_COL_TEXT, 0);
-
-    lv_obj_t *sw = lv_switch_create(row);
-    lv_obj_set_size(sw, narrow ? 34 : 38, narrow ? 18 : 20);
-    if (ctx->pc_real_irc) {
-        lv_obj_add_state(sw, LV_STATE_CHECKED);
-    }
-    lv_obj_add_event_cb(sw, on_settings_pc_real_irc, LV_EVENT_VALUE_CHANGED, ctx);
+    (void)ui_flex_list_add_switch(ctx->settings_list,
+                                  narrow ? "IRC Winsock" : "IRC Real (Winsock)",
+                                  ctx->pc_real_irc,
+                                  on_settings_pc_real_irc,
+                                  ctx);
 #endif
 }
 

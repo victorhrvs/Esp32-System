@@ -17,6 +17,7 @@ static uint16_t s_cur_rot = 90U;
 static bool s_has_rot_sensor = true;
 static bool s_auto_rot = false;
 static uint8_t s_brightness = 65U;
+static bool s_battery_charging = false;
 static bool s_trigger_pending = false;
 
 bool lvgl_port_lock(uint32_t timeout_ms) { (void)timeout_ms; return true; }
@@ -53,6 +54,7 @@ static bool mock_sys_hal_provider(system_hal_info_t *out)
     out->sd_total_bytes = 32ULL * 1024ULL * 1024ULL * 1024ULL;
     out->has_battery = true;
     out->battery_voltage_v = 4.12f;
+    out->battery_charging = s_battery_charging;
     return true;
 }
 
@@ -148,10 +150,22 @@ uint8_t pc_mocks_get_brightness(void)
     return s_brightness;
 }
 
-void pc_mocks_set_brightness(uint8_t brightness)
+void pc_mocks_set_brightness(uint8_t brightness, bool persist)
 {
     s_brightness = system_config_clamp_brightness(brightness);
-    (void)system_config_save_brightness(s_brightness);
+    if (persist) {
+        (void)system_config_save_brightness(s_brightness);
+    }
+}
+
+void pc_mocks_set_battery_charging(bool charging)
+{
+    s_battery_charging = charging;
+}
+
+bool pc_mocks_get_battery_charging(void)
+{
+    return s_battery_charging;
 }
 
 void pc_mocks_trigger_example(void)

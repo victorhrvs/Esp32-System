@@ -23,7 +23,7 @@
 #include "wifi_log_screen.h"
 #include "ui_fonts.h"
 #include "ui_flex_list.h"
-#include "ui_fonts.h"
+#include "ui_status_bar.h"
 #include "ota_service.h"
 #include "ui_fonts.h"
 
@@ -138,7 +138,13 @@ static int s_current_col = 0;
 static shell_subscreen_t s_sub_stack[MAX_SUB_DEPTH];
 static int s_sub_depth = 0;
 static lv_obj_t *s_sub_overlay = NULL;
-static lv_obj_t *s_back_btn = NULL;
+static ui_status_bar_t s_sub_status_bar;
+static lv_timer_t *s_sub_status_timer = NULL;
+
+/* Popup modal unico de confirmacao */
+static lv_obj_t *s_confirm_box = NULL;
+static ui_confirm_cb_t s_confirm_cb = NULL;
+static void *s_confirm_user_data = NULL;
 
 /* Rastreamento sÃ­ncrono de swipe no indev (cancela clique de botÃ£o sem brigar com slider/lista) */
 static shell_swipe_tracker_t s_tracker = {0};
@@ -234,10 +240,22 @@ static void on_launcher_open_app(const char *app_id)
     (void)shell_ui_open_app(app_id);
 }
 
-static void on_sys_brightness(uint8_t b)
+static void on_sys_brightness(uint8_t b, bool persist)
 {
     if (s_cfg.on_set_brightness != NULL) {
-        s_cfg.on_set_brightness(b);
+        s_cfg.on_set_brightness(b, persist);
+    }
+}
+
+static void on_display_settings_changed_cb(void)
+{
+    launcher_screen_refresh_status();
+    system_info_screen_refresh_now();
+    if (s_sub_overlay != NULL) {
+        ui_status_bar_update(&s_sub_status_bar, NULL);
+    }
+    if (s_cfg.on_display_settings_changed != NULL) {
+        s_cfg.on_display_settings_changed();
     }
 }
 
@@ -370,9 +388,23 @@ static void build_exit_warning_page(lv_obj_t *parent, const app_desc_t *app)
     lv_obj_set_style_text_color(hint, lv_color_make(190, 170, 175), 0);
 }
 
+static void sub_status_timer_cb(lv_timer_t *t)
+{
+    (void)t;
+    if (s_sub_overlay != NULL) {
+        ui_status_bar_update(&s_sub_status_bar, NULL);
+    }
+}
+
 static void clear_sub_overlay(void)
 {
+    shell_ui_close_confirm();
     clear_focus_obj();
+    if (s_sub_status_timer != NULL) {
+        lv_timer_del(s_sub_status_timer);
+        s_sub_status_timer = NULL;
+    }
+    memset(&s_sub_status_bar, 0, sizeof(s_sub_status_bar));
     if (s_sub_depth > 0) {
         shell_subscreen_t cur = s_sub_stack[s_sub_depth - 1];
         if (cur == SHELL_SUBSCREEN_SETTINGS) {
@@ -398,22 +430,33 @@ static void clear_sub_overlay(void)
             }
         }
     }
-    s_back_btn = NULL;
     if (s_sub_overlay != NULL) {
         lv_obj_delete(s_sub_overlay);
         s_sub_overlay = NULL;
     }
 }
 
-static void back_btn_cb(lv_event_t *e)
+int32_t shell_ui_get_subscreen_header_height(bool narrow)
 {
-    if (lv_event_get_code(e) == LV_EVENT_CLICKED) {
-        shell_ui_pop_subscreen();
-    }
+    return narrow ? (UI_STATUS_BAR_HEIGHT_V + 24) : UI_STATUS_BAR_HEIGHT_H;
+}
+
+int32_t shell_ui_get_subscreen_body_height(void)
+{
+    int32_t dw = get_disp_w();
+    int32_t dh = get_disp_h();
+    bool narrow = (dw < 240);
+    int32_t body_h = dh - shell_ui_get_subscreen_header_height(narrow);
+    return (body_h > 0) ? body_h : dh;
 }
 
 static void render_top_subscreen(void)
 {
+    if (s_sub_status_timer != NULL) {
+        lv_timer_del(s_sub_status_timer);
+        s_sub_status_timer = NULL;
+    }
+    memset(&s_sub_status_bar, 0, sizeof(s_sub_status_bar));
     if (s_sub_overlay != NULL) {
         lv_obj_delete(s_sub_overlay);
         s_sub_overlay = NULL;
@@ -427,6 +470,25 @@ static void render_top_subscreen(void)
     int32_t dw = get_disp_w();
     int32_t dh = get_disp_h();
     bool narrow = (dw < 240);
+    int32_t hdr_h = shell_ui_get_subscreen_header_height(narrow);
+
+    char app_title_buf[48];
+    const char *sub_title = "";
+    switch (top) {
+        case SHELL_SUBSCREEN_SETTINGS:     sub_title = "Configurações"; break;
+        case SHELL_SUBSCREEN_WIFI_CONFIG:  sub_title = "Configurar Wi-Fi"; break;
+        case SHELL_SUBSCREEN_BT_CONFIG:    sub_title = "Config. Bluetooth"; break;
+        case SHELL_SUBSCREEN_BLE_SCAN:     sub_title = "Buscar Bluetooth"; break;
+        case SHELL_SUBSCREEN_ROTATION:     sub_title = "Tela e Rotação"; break;
+        case SHELL_SUBSCREEN_ADVANCED:     sub_title = "Config. Avançadas"; break;
+        case SHELL_SUBSCREEN_OTA:          sub_title = "Atualização OTA"; break;
+        case SHELL_SUBSCREEN_WIFI_LOGS:    sub_title = "Logs Wi-Fi"; break;
+        case SHELL_SUBSCREEN_APP_SETTINGS:
+            snprintf(app_title_buf, sizeof(app_title_buf), "Config. %s", active != NULL ? active->name : "App");
+            sub_title = app_title_buf;
+            break;
+        default: break;
+    }
 
     s_sub_overlay = lv_obj_create(s_root);
     lv_obj_set_size(s_sub_overlay, dw, dh);
@@ -438,51 +500,40 @@ static void render_top_subscreen(void)
     lv_obj_set_style_pad_all(s_sub_overlay, 0, 0);
     lv_obj_set_scrollable(s_sub_overlay, false);
 
-    /* Barra de tÃ­tulo com botÃ£o < Voltar */
-    lv_obj_t *bar = lv_obj_create(s_sub_overlay);
-    lv_obj_set_size(bar, dw, 30);
-    lv_obj_align(bar, LV_ALIGN_TOP_MID, 0, 0);
-    lv_obj_set_style_bg_color(bar, lv_color_make(30, 32, 44), 0);
-    lv_obj_set_style_border_width(bar, 0, 0);
-    lv_obj_set_style_radius(bar, 0, 0);
-    lv_obj_set_style_pad_hor(bar, narrow ? 4 : 6, 0);
-    lv_obj_set_style_pad_ver(bar, 0, 0);
-    lv_obj_set_scrollable(bar, false);
-
-    s_back_btn = lv_button_create(bar);
-    lv_obj_t *back = s_back_btn;
-    lv_obj_set_size(back, narrow ? 32 : 68, 22);
-    lv_obj_align(back, LV_ALIGN_LEFT_MID, 0, 0);
-    lv_obj_set_style_bg_color(back, lv_color_make(45, 48, 64), 0);
-    lv_obj_set_style_border_width(back, 0, 0);
-    lv_obj_set_style_radius(back, 6, 0);
-    lv_obj_set_style_shadow_width(back, 0, 0);
-    lv_obj_set_ext_click_area(back, 10);
-    lv_obj_add_event_cb(back, back_btn_cb, LV_EVENT_CLICKED, NULL);
-    if (ota_service_is_busy()) {
-        lv_obj_add_state(back, LV_STATE_DISABLED);
-        lv_obj_set_style_opa(back, LV_OPA_40, 0);
-    }
-
-    lv_obj_t *back_lbl = lv_label_create(back);
-    lv_label_set_text(back_lbl, narrow ? LV_SYMBOL_LEFT : (LV_SYMBOL_LEFT " Voltar"));
-    lv_obj_set_style_text_font(back_lbl, &ui_font_10, 0);
-    lv_obj_center(back_lbl);
-
-    lv_obj_t *title = lv_label_create(bar);
-    lv_obj_set_style_text_font(title, narrow ? &ui_font_12 : &ui_font_14, 0);
-    lv_obj_set_style_text_color(title, lv_color_make(255, 255, 255), 0);
     if (narrow) {
-        lv_obj_set_width(title, dw - 44);
+        /* Vertical: status bar 22px (HH:MM + icones) + faixa de titulo 24px (sem botao voltar) */
+        ui_status_bar_create(&s_sub_status_bar, s_sub_overlay, UI_STATUS_BAR_CLOCK_ONLY, NULL);
+
+        lv_obj_t *title_bar = lv_obj_create(s_sub_overlay);
+        lv_obj_set_size(title_bar, dw, 24);
+        lv_obj_align(title_bar, LV_ALIGN_TOP_MID, 0, UI_STATUS_BAR_HEIGHT_V);
+        lv_obj_set_style_bg_color(title_bar, lv_color_make(20, 24, 34), 0);
+        lv_obj_set_style_bg_opa(title_bar, LV_OPA_COVER, 0);
+        lv_obj_set_style_border_color(title_bar, lv_color_make(36, 42, 56), 0);
+        lv_obj_set_style_border_width(title_bar, 1, 0);
+        lv_obj_set_style_border_side(title_bar, LV_BORDER_SIDE_BOTTOM, 0);
+        lv_obj_set_style_radius(title_bar, 0, 0);
+        lv_obj_set_style_pad_hor(title_bar, 8, 0);
+        lv_obj_set_style_pad_ver(title_bar, 0, 0);
+        lv_obj_set_scrollable(title_bar, false);
+        lv_obj_set_clickable(title_bar, false);
+
+        lv_obj_t *title = lv_label_create(title_bar);
+        lv_label_set_text(title, sub_title);
+        lv_obj_set_width(title, dw - 16);
         lv_label_set_long_mode(title, LV_LABEL_LONG_MODE_DOTS);
-        lv_obj_set_style_text_align(title, LV_TEXT_ALIGN_LEFT, 0);
-        lv_obj_align(title, LV_ALIGN_LEFT_MID, 38, 0);
+        lv_obj_set_style_text_align(title, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_style_text_font(title, &ui_font_12, 0);
+        lv_obj_set_style_text_color(title, lv_color_make(245, 247, 250), 0);
+        lv_obj_align(title, LV_ALIGN_CENTER, 0, 0);
     } else {
-        lv_obj_align(title, LV_ALIGN_CENTER, 24, 0);
+        /* Horizontal: barra unica 26px (titulo + icones monocromaticos, sem botao voltar) */
+        ui_status_bar_create(&s_sub_status_bar, s_sub_overlay, UI_STATUS_BAR_TITLE, sub_title);
     }
+    s_sub_status_timer = lv_timer_create(sub_status_timer_cb, 1000, NULL);
 
     lv_obj_t *body = lv_obj_create(s_sub_overlay);
-    lv_obj_set_size(body, dw, dh - 30);
+    lv_obj_set_size(body, dw, dh - hdr_h);
     lv_obj_align(body, LV_ALIGN_BOTTOM_MID, 0, 0);
     lv_obj_set_style_bg_opa(body, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(body, 0, 0);
@@ -490,7 +541,6 @@ static void render_top_subscreen(void)
     lv_obj_set_scrollable(body, false);
 
     if (top == SHELL_SUBSCREEN_SETTINGS) {
-        lv_label_set_text(title, "Configurações");
         settings_screen_callbacks_t scbs = {
             .on_open_wifi_config = on_settings_open_wifi_config,
             .on_open_bt_config = on_settings_open_bt_config,
@@ -499,44 +549,37 @@ static void render_top_subscreen(void)
         };
         settings_screen_init(body, &scbs);
     } else if (top == SHELL_SUBSCREEN_WIFI_CONFIG) {
-        lv_label_set_text(title, "Configurar Wi-Fi");
         wifi_config_screen_init(body);
     } else if (top == SHELL_SUBSCREEN_BT_CONFIG) {
-        lv_label_set_text(title, "Config. Bluetooth");
         bt_config_screen_callbacks_t bcbs = {
             .on_open_ble_scan = on_settings_open_ble,
         };
         bt_config_screen_init(body, &bcbs);
     } else if (top == SHELL_SUBSCREEN_BLE_SCAN) {
-        lv_label_set_text(title, "Buscar Bluetooth");
         ble_scan_screen_init(body);
     } else if (top == SHELL_SUBSCREEN_ROTATION) {
-        lv_label_set_text(title, "Rotação");
         rotation_screen_callbacks_t rcbs = {
+            .get_brightness = s_cfg.get_brightness,
+            .set_brightness = on_sys_brightness,
             .has_sensor = s_cfg.has_rotation_sensor,
             .get_auto_rotation = s_cfg.get_auto_rotation,
             .set_auto_rotation = s_cfg.set_auto_rotation,
             .get_rotation = s_cfg.get_rotation,
             .on_toggle_rotation = on_settings_toggle_rotation,
+            .on_display_settings_changed = on_display_settings_changed_cb,
         };
         rotation_screen_init(body, &rcbs);
     } else if (top == SHELL_SUBSCREEN_ADVANCED) {
-        lv_label_set_text(title, "Config. Avançadas");
         advanced_settings_callbacks_t acbs = {
             .on_open_ota = on_settings_open_ota,
             .on_open_wifi_logs = on_settings_open_wifi_logs,
         };
         advanced_settings_screen_init(body, &acbs);
     } else if (top == SHELL_SUBSCREEN_OTA) {
-        lv_label_set_text(title, "Atualizacao OTA");
         ota_screen_init(body);
     } else if (top == SHELL_SUBSCREEN_WIFI_LOGS) {
-        lv_label_set_text(title, "Logs Wi-Fi");
         wifi_log_screen_init(body);
     } else if (top == SHELL_SUBSCREEN_APP_SETTINGS) {
-        char buf[48];
-        snprintf(buf, sizeof(buf), "Config. %s", active != NULL ? active->name : "App");
-        lv_label_set_text(title, buf);
         if (active != NULL && active->on_open_settings != NULL) {
             active->on_open_settings(body);
         }
@@ -590,6 +633,7 @@ static void rebuild_strip_at_col(int desired_col)
         .has_app_settings = (active != NULL && active->on_open_settings != NULL),
         .has_active_app = (active != NULL),
         .initial_brightness = (s_cfg.get_brightness != NULL) ? s_cfg.get_brightness() : 60U,
+        .get_brightness = s_cfg.get_brightness,
         .on_brightness_changed = on_sys_brightness,
         .on_open_settings = on_sys_open_settings,
         .on_open_app_settings = on_sys_open_app_settings,
@@ -814,18 +858,6 @@ static void detach_pointer_indevs(void)
 static void swipe_poll_timer_cb(lv_timer_t *t)
 {
     (void)t;
-    if (s_back_btn != NULL) {
-        bool busy = ota_service_is_busy();
-        bool is_disabled = lv_obj_has_state(s_back_btn, LV_STATE_DISABLED);
-        if (busy && !is_disabled) {
-            lv_obj_add_state(s_back_btn, LV_STATE_DISABLED);
-            lv_obj_set_style_opa(s_back_btn, LV_OPA_40, 0);
-        } else if (!busy && is_disabled) {
-            lv_obj_remove_state(s_back_btn, LV_STATE_DISABLED);
-            lv_obj_set_style_opa(s_back_btn, LV_OPA_COVER, 0);
-        }
-    }
-
     attach_pointer_indevs();
 
     if (should_suppress_shell_swipe()) {
@@ -1030,6 +1062,7 @@ void shell_ui_on_rotation_changed(void)
 void shell_ui_deinit(void)
 {
     s_relayout_pending = false;
+    shell_ui_close_confirm();
     shell_ui_close_keyboard();
     shell_ui_hide_passkey_popup();
     shell_ui_set_mouse_visible(false);
@@ -1453,6 +1486,7 @@ void shell_ui_handle_hid_event(const hid_event_t *ev)
             return;
         }
         if (ev->action == HID_ACTION_ENTER || ev->action == HID_ACTION_BACK) {
+            (void)lv_obj_send_event(s_focused_obj, LV_EVENT_RELEASED, NULL);
             s_slider_editing = false;
             apply_focus_style(s_focused_obj);
             return;
@@ -1505,6 +1539,9 @@ void shell_ui_handle_hid_event(const hid_event_t *ev)
                 }
                 break;
             case HID_BACK_EXIT_SLIDER_EDIT:
+                if (s_focused_obj != NULL) {
+                    (void)lv_obj_send_event(s_focused_obj, LV_EVENT_RELEASED, NULL);
+                }
                 s_slider_editing = false;
                 apply_focus_style(s_focused_obj);
                 break;
@@ -1929,6 +1966,97 @@ void shell_ui_handle_text_input(char ch)
     shell_ui_handle_hid_event(&ev);
 }
 
+static void confirm_box_delete_cb(lv_event_t *e)
+{
+    if (lv_event_get_code(e) == LV_EVENT_DELETE) {
+        if ((lv_obj_t *)lv_event_get_target(e) == s_confirm_box) {
+            s_confirm_box = NULL;
+            s_confirm_cb = NULL;
+            s_confirm_user_data = NULL;
+        }
+    }
+}
+
+static void confirm_action_cb(lv_event_t *e)
+{
+    if (lv_event_get_code(e) != LV_EVENT_CLICKED) {
+        return;
+    }
+    bool confirmed = ((intptr_t)lv_event_get_user_data(e) != 0);
+    ui_confirm_cb_t cb = s_confirm_cb;
+    void *ud = s_confirm_user_data;
+    lv_obj_t *mb = s_confirm_box;
+    s_confirm_box = NULL;
+    s_confirm_cb = NULL;
+    s_confirm_user_data = NULL;
+    clear_focus_obj();
+    if (mb != NULL) {
+        lv_msgbox_close(mb);
+    }
+    if (cb != NULL) {
+        cb(confirmed, ud);
+    }
+}
+
+bool shell_ui_show_confirm(const ui_confirm_opts_t *opts, ui_confirm_cb_t cb, void *user_data)
+{
+    if (opts == NULL || s_confirm_box != NULL) {
+        return false;
+    }
+    int32_t dw = get_disp_w();
+    bool narrow = (dw < 240);
+
+    s_confirm_cb = cb;
+    s_confirm_user_data = user_data;
+
+    lv_obj_t *mb = lv_msgbox_create(NULL);
+    s_confirm_box = mb;
+    lv_obj_add_event_cb(mb, confirm_box_delete_cb, LV_EVENT_DELETE, NULL);
+    lv_obj_set_width(mb, narrow ? 160 : 250);
+    lv_msgbox_add_title(mb, opts->title != NULL ? opts->title : "Confirmar");
+    lv_msgbox_add_text(mb, opts->message != NULL ? opts->message : "Deseja continuar?");
+
+    const char *cancel_txt = (opts->cancel_label != NULL && opts->cancel_label[0] != '\0')
+                                 ? opts->cancel_label
+                                 : "Cancelar";
+    const char *confirm_txt = (opts->confirm_label != NULL && opts->confirm_label[0] != '\0')
+                                  ? opts->confirm_label
+                                  : "Excluir";
+
+    lv_obj_t *btn_cancel = lv_msgbox_add_footer_button(mb, cancel_txt);
+    lv_obj_set_style_bg_color(btn_cancel, lv_color_make(55, 58, 74), 0);
+    lv_obj_add_event_cb(btn_cancel, confirm_action_cb, LV_EVENT_CLICKED, (void *)(intptr_t)0);
+
+    lv_obj_t *btn_confirm = lv_msgbox_add_footer_button(mb, confirm_txt);
+    lv_obj_set_style_bg_color(btn_confirm,
+                              opts->destructive ? lv_color_make(190, 30, 30) : lv_color_make(0, 120, 215),
+                              0);
+    lv_obj_add_event_cb(btn_confirm, confirm_action_cb, LV_EVENT_CLICKED, (void *)(intptr_t)1);
+
+    lv_obj_center(mb);
+    if (s_focus_visible) {
+        set_focus_obj(btn_cancel);
+    }
+    return true;
+}
+
+void shell_ui_close_confirm(void)
+{
+    if (s_confirm_box != NULL) {
+        lv_obj_t *mb = s_confirm_box;
+        s_confirm_box = NULL;
+        s_confirm_cb = NULL;
+        s_confirm_user_data = NULL;
+        clear_focus_obj();
+        lv_msgbox_close(mb);
+    }
+}
+
+bool shell_ui_is_confirm_open(void)
+{
+    return (s_confirm_box != NULL);
+}
+
 #else
 void shell_ui_init(const shell_ui_config_t *cfg) { (void)cfg; }
 void shell_ui_refresh_launcher(void) {}
@@ -1977,4 +2105,13 @@ bool shell_ui_show_keyboard(const ui_keyboard_opts_t *opts, ui_keyboard_cb_t cb,
 void shell_ui_close_keyboard(void) {}
 bool shell_ui_is_keyboard_open(void) { return false; }
 void shell_ui_handle_text_input(char ch) { (void)ch; }
+int32_t shell_ui_get_subscreen_header_height(bool narrow) { return narrow ? 46 : 26; }
+int32_t shell_ui_get_subscreen_body_height(void) { return 146; }
+bool shell_ui_show_confirm(const ui_confirm_opts_t *opts, ui_confirm_cb_t cb, void *user_data)
+{
+    (void)opts; (void)cb; (void)user_data;
+    return false;
+}
+void shell_ui_close_confirm(void) {}
+bool shell_ui_is_confirm_open(void) { return false; }
 #endif

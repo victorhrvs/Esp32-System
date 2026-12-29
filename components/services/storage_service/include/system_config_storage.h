@@ -29,6 +29,8 @@ typedef struct {
 
 bool system_config_is_valid_rotation(uint16_t rotation);
 uint8_t system_config_clamp_brightness(int brightness);
+bool system_config_is_valid_screen_timeout_s(uint16_t seconds);
+bool system_config_is_valid_sleep_mode(uint8_t mode);
 
 uint16_t system_config_load_rotation(uint16_t default_rotation);
 bool system_config_save_rotation(uint16_t rotation);
@@ -38,6 +40,21 @@ bool system_config_save_auto_rotation(bool enabled);
 
 uint8_t system_config_load_brightness(uint8_t default_brightness);
 bool system_config_save_brightness(uint8_t brightness);
+
+uint16_t system_config_load_screen_timeout_s(uint16_t default_seconds);
+bool system_config_save_screen_timeout_s(uint16_t seconds);
+
+bool system_config_load_pre_dim(bool default_enabled);
+bool system_config_save_pre_dim(bool enabled);
+
+uint8_t system_config_load_sleep_mode(uint8_t default_mode);
+bool system_config_save_sleep_mode(uint8_t mode);
+
+bool system_config_load_status_bat_pct(bool default_enabled);
+bool system_config_save_status_bat_pct(bool enabled);
+
+bool system_config_load_status_hide_inactive(bool default_enabled);
+bool system_config_save_status_hide_inactive(bool enabled);
 
 bool system_config_load_hid_auto_reconnect(bool default_enabled);
 bool system_config_save_hid_auto_reconnect(bool enabled);

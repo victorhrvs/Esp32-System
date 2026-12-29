@@ -1,13 +1,8 @@
 #include "system_info_screen.h"
 #include "ui_fonts.h"
 #include "ui_flex_list.h"
-#include "ui_fonts.h"
+#include "ui_status_bar.h"
 #include "system_hal.h"
-#include "ui_fonts.h"
-#include "ble_service.h"
-#include "ui_fonts.h"
-#include "wifi_service.h"
-#include "ui_fonts.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -17,18 +12,14 @@
 
 static system_info_callbacks_t s_cbs = {0};
 static lv_timer_t *s_timer = NULL;
-
-static lv_obj_t *s_gps_icon = NULL;
-static lv_obj_t *s_sd_icon = NULL;
-static lv_obj_t *s_bt_icon = NULL;
-static lv_obj_t *s_wifi_icon = NULL;
-static phone_gps_status_t s_rendered_gps_state = PHONE_GPS_DISCONNECTED;
+static ui_status_bar_t s_status_bar;
 
 static lv_obj_t *s_lbl_time = NULL;
 static lv_obj_t *s_lbl_chip = NULL;
 static lv_obj_t *s_lbl_temp = NULL;
 static lv_obj_t *s_lbl_freq = NULL;
 static lv_obj_t *s_lbl_bright = NULL;
+static lv_obj_t *s_slider_bright = NULL;
 static lv_obj_t *s_lbl_ram = NULL;
 static lv_obj_t *s_lbl_psram = NULL;
 static lv_obj_t *s_lbl_flash = NULL;
@@ -58,10 +49,24 @@ static void refresh_cb(lv_timer_t *t)
         set_label_if_changed(s_lbl_time, buf);
     }
 
+    if (s_cbs.get_brightness != NULL) {
+        uint8_t b = s_cbs.get_brightness();
+        if (b < 1U) b = 1U;
+        if (b > 100U) b = 100U;
+        snprintf(buf, sizeof(buf), "%u%%", (unsigned)b);
+        set_label_if_changed(s_lbl_bright, buf);
+        if (s_slider_bright != NULL && lv_slider_get_value(s_slider_bright) != (int32_t)b) {
+            lv_slider_set_value(s_slider_bright, (int32_t)b, LV_ANIM_OFF);
+        }
+    }
+
     system_hal_info_t info;
     if (!system_hal_get_info(&info)) {
+        ui_status_bar_update(&s_status_bar, NULL);
         return;
     }
+
+    ui_status_bar_update(&s_status_bar, &info);
 
     set_label_if_changed(s_lbl_chip, info.chip_name);
 
@@ -69,7 +74,7 @@ static void refresh_cb(lv_timer_t *t)
     set_label_if_changed(s_lbl_freq, buf);
 
     if (info.has_temp) {
-        snprintf(buf, sizeof(buf), "%.1f C", info.chip_temp_c);
+        snprintf(buf, sizeof(buf), "%.1f °C", info.chip_temp_c);
         set_label_if_changed(s_lbl_temp, buf);
     } else {
         set_label_if_changed(s_lbl_temp, "--");
@@ -108,34 +113,12 @@ static void refresh_cb(lv_timer_t *t)
     }
 
     if (info.has_battery) {
-        snprintf(buf, sizeof(buf), "%.2f V", info.battery_voltage_v);
+        snprintf(buf, sizeof(buf), "%.2f V%s",
+                 info.battery_voltage_v,
+                 info.battery_charging ? " (USB)" : "");
         set_label_if_changed(s_lbl_bat, buf);
     } else {
         set_label_if_changed(s_lbl_bat, "--");
-    }
-
-    if (s_gps_icon != NULL) {
-        phone_gps_status_t gst = phone_sync_get_gps_status_now();
-        s_rendered_gps_state = gst;
-        if (gst == PHONE_GPS_VALID) {
-            lv_obj_set_style_text_color(s_gps_icon, lv_color_make(0, 168, 89), 0);
-            lv_obj_set_style_text_opa(s_gps_icon, LV_OPA_COVER, 0);
-        } else if (gst == PHONE_GPS_CONNECTED_NO_FIX) {
-            lv_obj_set_style_text_color(s_gps_icon, lv_color_make(255, 255, 255), 0);
-            lv_obj_set_style_text_opa(s_gps_icon, LV_OPA_COVER, 0);
-        } else {
-            lv_obj_set_style_text_color(s_gps_icon, lv_color_make(255, 255, 255), 0);
-            lv_obj_set_style_text_opa(s_gps_icon, LV_OPA_30, 0);
-        }
-    }
-    if (s_sd_icon != NULL) {
-        lv_obj_set_style_text_opa(s_sd_icon, info.sd_mounted ? LV_OPA_COVER : LV_OPA_30, 0);
-    }
-    if (s_bt_icon != NULL) {
-        lv_obj_set_style_text_opa(s_bt_icon, ble_service_is_active() ? LV_OPA_COVER : LV_OPA_30, 0);
-    }
-    if (s_wifi_icon != NULL) {
-        lv_obj_set_style_text_opa(s_wifi_icon, wifi_service_is_active() ? LV_OPA_COVER : LV_OPA_30, 0);
     }
 }
 
@@ -158,7 +141,8 @@ static lv_obj_t *add_info_row(lv_obj_t *list, const char *key, const char *val_i
 
 static void slider_cb(lv_event_t *e)
 {
-    if (lv_event_get_code(e) != LV_EVENT_VALUE_CHANGED) {
+    lv_event_code_t code = lv_event_get_code(e);
+    if (code != LV_EVENT_VALUE_CHANGED && code != LV_EVENT_RELEASED) {
         return;
     }
     lv_obj_t *slider = lv_event_get_target_obj(e);
@@ -171,7 +155,7 @@ static void slider_cb(lv_event_t *e)
     set_label_if_changed(s_lbl_bright, buf);
 
     if (s_cbs.on_brightness_changed != NULL) {
-        s_cbs.on_brightness_changed((uint8_t)v);
+        s_cbs.on_brightness_changed((uint8_t)v, (code == LV_EVENT_RELEASED));
     }
     lv_event_stop_bubbling(e);
 }
@@ -222,59 +206,19 @@ void system_info_screen_init(lv_obj_t *parent, const system_info_callbacks_t *cb
     lv_obj_set_style_border_width(parent, 0, 0);
     lv_obj_set_scrollable(parent, false);
 
-    /* CabeÃ§alho */
-    lv_obj_t *bar = lv_obj_create(parent);
-    lv_obj_set_size(bar, dw, 26);
-    lv_obj_align(bar, LV_ALIGN_TOP_MID, 0, 0);
-    lv_obj_set_style_bg_color(bar, lv_color_make(30, 32, 44), 0);
-    lv_obj_set_style_border_width(bar, 0, 0);
-    lv_obj_set_style_radius(bar, 0, 0);
-    lv_obj_set_style_pad_hor(bar, narrow ? 6 : 10, 0);
-    lv_obj_set_style_pad_ver(bar, 0, 0);
-    lv_obj_set_scrollable(bar, false);
+    ui_status_bar_create(&s_status_bar,
+                         parent,
+                         UI_STATUS_BAR_TITLE,
+                         narrow ? "Sys Info" : "System Info");
 
-    lv_obj_t *title = lv_label_create(bar);
-    lv_label_set_text(title, "System Info");
-    lv_obj_set_style_text_font(title, narrow ? &ui_font_12 : &ui_font_14, 0);
-    lv_obj_set_style_text_color(title, lv_color_make(255, 255, 255), 0);
-    lv_obj_align(title, LV_ALIGN_LEFT_MID, 0, 0);
+    int32_t list_y = ui_status_bar_get_height(narrow) + 4;
+    int32_t list_h = narrow ? (dh - list_y - 26) : (dh - list_y - 24);
+    if (list_h < 60) list_h = 60;
 
-    lv_obj_t *icons = lv_obj_create(bar);
-    lv_obj_set_size(icons, narrow ? 72 : 88, 20);
-    lv_obj_align(icons, LV_ALIGN_RIGHT_MID, 0, 0);
-    lv_obj_set_style_bg_opa(icons, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_width(icons, 0, 0);
-    lv_obj_set_style_pad_all(icons, 0, 0);
-    lv_obj_set_scrollable(icons, false);
-    lv_obj_set_flex_flow(icons, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(icons, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-
-    const lv_font_t *icon_font = narrow ? &ui_font_10 : &ui_font_12;
-    s_gps_icon = lv_label_create(icons);
-    lv_label_set_text(s_gps_icon, LV_SYMBOL_GPS);
-    lv_obj_set_style_text_font(s_gps_icon, icon_font, 0);
-    lv_obj_set_style_text_color(s_gps_icon, lv_color_make(255, 255, 255), 0);
-    lv_obj_set_style_text_opa(s_gps_icon, LV_OPA_30, 0);
-
-    s_sd_icon = lv_label_create(icons);
-    lv_label_set_text(s_sd_icon, LV_SYMBOL_SD_CARD);
-    lv_obj_set_style_text_font(s_sd_icon, icon_font, 0);
-    lv_obj_set_style_text_color(s_sd_icon, lv_color_make(255, 255, 255), 0);
-
-    s_bt_icon = lv_label_create(icons);
-    lv_label_set_text(s_bt_icon, LV_SYMBOL_BLUETOOTH);
-    lv_obj_set_style_text_font(s_bt_icon, icon_font, 0);
-    lv_obj_set_style_text_color(s_bt_icon, lv_color_make(255, 255, 255), 0);
-
-    s_wifi_icon = lv_label_create(icons);
-    lv_label_set_text(s_wifi_icon, LV_SYMBOL_WIFI);
-    lv_obj_set_style_text_font(s_wifi_icon, icon_font, 0);
-    lv_obj_set_style_text_color(s_wifi_icon, lv_color_make(255, 255, 255), 0);
-
-    /* Lista rolÃ¡vel */
+    /* Lista rolável */
     lv_obj_t *list = ui_flex_list_create(parent);
-    lv_obj_set_size(list, narrow ? (dw - 8) : 304, narrow ? (dh - 56) : 118);
-    lv_obj_align(list, LV_ALIGN_TOP_MID, 0, 30);
+    lv_obj_set_size(list, narrow ? (dw - 8) : 304, list_h);
+    lv_obj_align(list, LV_ALIGN_TOP_MID, 0, list_y);
     lv_obj_set_style_bg_color(list, lv_color_make(22, 22, 30), 0);
     lv_obj_set_style_bg_opa(list, LV_OPA_COVER, 0);
     lv_obj_set_style_border_color(list, lv_color_make(45, 47, 60), 0);
@@ -282,7 +226,7 @@ void system_info_screen_init(lv_obj_t *parent, const system_info_callbacks_t *cb
     lv_obj_set_style_radius(list, 6, 0);
     lv_obj_set_style_pad_all(list, 4, 0);
 
-    /* BotÃµes de aÃ§Ã£o no topo da lista (sistema e apps) */
+    /* Botões de ação no topo da lista (sistema e apps) */
     if (s_cbs.has_active_app && s_cbs.has_app_settings) {
         char app_cfg_txt[64];
         snprintf(app_cfg_txt, sizeof(app_cfg_txt), "Config. %s",
@@ -297,7 +241,7 @@ void system_info_screen_init(lv_obj_t *parent, const system_info_callbacks_t *cb
         lv_obj_add_event_cb(btn_app_cfg, open_app_settings_cb, LV_EVENT_CLICKED, NULL);
     }
 
-    lv_obj_t *btn_cfg = ui_flex_list_add_button(list, LV_SYMBOL_SETTINGS, "Configuracoes");
+    lv_obj_t *btn_cfg = ui_flex_list_add_button(list, LV_SYMBOL_SETTINGS, "Configurações");
     if (narrow) {
         lv_obj_set_style_pad_hor(btn_cfg, 6, 0);
         lv_obj_set_style_text_font(btn_cfg, &ui_font_10, 0);
@@ -322,8 +266,11 @@ void system_info_screen_init(lv_obj_t *parent, const system_info_callbacks_t *cb
     s_lbl_temp = add_info_row(list, "Temp", "--", narrow);
     s_lbl_freq = add_info_row(list, "Freq", "--", narrow);
 
+    uint8_t init_b = (s_cbs.get_brightness != NULL) ? s_cbs.get_brightness() : s_cbs.initial_brightness;
+    if (init_b < 1U) init_b = 1U;
+    if (init_b > 100U) init_b = 100U;
     char bright_buf[16];
-    snprintf(bright_buf, sizeof(bright_buf), "%u%%", (unsigned)s_cbs.initial_brightness);
+    snprintf(bright_buf, sizeof(bright_buf), "%u%%", (unsigned)init_b);
     s_lbl_bright = add_info_row(list, "Brilho", bright_buf, narrow);
 
     s_lbl_ram = add_info_row(list, narrow ? "RAM" : "RAM Interna", "--", narrow);
@@ -332,14 +279,15 @@ void system_info_screen_init(lv_obj_t *parent, const system_info_callbacks_t *cb
     s_lbl_sd = add_info_row(list, narrow ? "SD" : "SD Card", "--", narrow);
     s_lbl_bat = add_info_row(list, "Bateria", "--", narrow);
 
-    /* Slider de brilho na base */
-    lv_obj_t *slider = lv_slider_create(parent);
-    lv_slider_set_range(slider, 1, 100);
-    lv_slider_set_value(slider, s_cbs.initial_brightness, LV_ANIM_OFF);
-    lv_obj_set_size(slider, narrow ? (dw - 36) : 220, 8);
-    lv_obj_align(slider, LV_ALIGN_BOTTOM_MID, 0, -9);
-    lv_obj_set_ext_click_area(slider, 10);
-    lv_obj_add_event_cb(slider, slider_cb, LV_EVENT_VALUE_CHANGED, NULL);
+    /* Slider de brilho na base (sincronizado com Tela e Rotação) */
+    s_slider_bright = lv_slider_create(parent);
+    lv_slider_set_range(s_slider_bright, 1, 100);
+    lv_slider_set_value(s_slider_bright, init_b, LV_ANIM_OFF);
+    lv_obj_set_size(s_slider_bright, narrow ? (dw - 36) : 220, 8);
+    lv_obj_align(s_slider_bright, LV_ALIGN_BOTTOM_MID, 0, -9);
+    lv_obj_set_ext_click_area(s_slider_bright, 10);
+    lv_obj_add_event_cb(s_slider_bright, slider_cb, LV_EVENT_VALUE_CHANGED, NULL);
+    lv_obj_add_event_cb(s_slider_bright, slider_cb, LV_EVENT_RELEASED, NULL);
 
     refresh_cb(NULL);
     s_timer = lv_timer_create(refresh_cb, 1000, NULL);
@@ -351,16 +299,13 @@ void system_info_screen_deinit(void)
         lv_timer_del(s_timer);
         s_timer = NULL;
     }
-    s_gps_icon = NULL;
-    s_sd_icon = NULL;
-    s_bt_icon = NULL;
-    s_wifi_icon = NULL;
-    s_rendered_gps_state = PHONE_GPS_DISCONNECTED;
+    memset(&s_status_bar, 0, sizeof(s_status_bar));
     s_lbl_time = NULL;
     s_lbl_chip = NULL;
     s_lbl_temp = NULL;
     s_lbl_freq = NULL;
     s_lbl_bright = NULL;
+    s_slider_bright = NULL;
     s_lbl_ram = NULL;
     s_lbl_psram = NULL;
     s_lbl_flash = NULL;
@@ -375,7 +320,7 @@ void system_info_screen_refresh_now(void)
 
 phone_gps_status_t system_info_screen_get_rendered_gps_state(void)
 {
-    return s_rendered_gps_state;
+    return ui_status_bar_get_rendered_gps_state(&s_status_bar);
 }
 
 #else

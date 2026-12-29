@@ -1,4 +1,5 @@
 #include "ota_screen.h"
+#include "shell_ui.h"
 #include "ui_fonts.h"
 #include "ota_service.h"
 #include "ui_fonts.h"
@@ -159,10 +160,10 @@ void ota_screen_init(lv_obj_t *parent)
     int32_t dh = (disp != NULL) ? lv_display_get_vertical_resolution(disp) : 172;
     if (dw <= 0) dw = 320;
     if (dh <= 0) dh = 172;
-    int32_t body_h = dh - 30;
+    int32_t body_h = shell_ui_get_subscreen_body_height();
     s_narrow = (dw < 240);
     int32_t card_w = s_narrow ? (dw - 12) : 304;
-    int32_t card_h = s_narrow ? (body_h - 20) : 128;
+    int32_t card_h = s_narrow ? (body_h - 20) : (body_h - 14);
     int32_t lbl_w = card_w - 16;
 
     s_cache_ssid[0] = s_cache_pass[0] = s_cache_pin[0] = '\0';
