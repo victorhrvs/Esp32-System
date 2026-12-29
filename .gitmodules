@@ -1,0 +1,3 @@
+[submodule "other_projects/AutoMonitor"]
+	path = other_projects/AutoMonitor
+	url = https://github.com/victorhrvs/AutoMonitor.git
