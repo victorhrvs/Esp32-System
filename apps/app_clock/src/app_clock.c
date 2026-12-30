@@ -27,6 +27,9 @@ typedef struct {
     uint32_t tick_count;
     clock_sync_ui_state_t sync_state;
     uint8_t active_page;
+    lv_timer_t *ui_timer;
+    uint32_t last_lv_tick_ms;
+    int last_hand_sec;
 
     /* Page 0: Clock */
     lv_obj_t *page0;
@@ -165,6 +168,7 @@ static void apply_theme_and_face(void)
     if (s_ctx == NULL) {
         return;
     }
+    s_ctx->last_hand_sec = -1;
     lv_color_t accent = current_accent();
     bool is_analog = (s_ctx->prefs.face_style == (uint8_t)CLOCK_FACE_ANALOG);
 
@@ -247,7 +251,9 @@ static void refresh_page0(void)
     set_label_dirty(s_ctx->p0_ana_info_hm, hm);
     set_label_dirty(s_ctx->p0_ana_info_date, date_buf);
 
-    if (s_ctx->p0_hand_h != NULL && s_ctx->p0_hand_m != NULL && s_ctx->p0_hand_s != NULL) {
+    if (s_ctx->p0_hand_h != NULL && s_ctx->p0_hand_m != NULL && s_ctx->p0_hand_s != NULL &&
+        lt.tm_sec != s_ctx->last_hand_sec) {
+        s_ctx->last_hand_sec = lt.tm_sec;
         clock_hands_pts_t pts;
         clock_calc_hands(lt.tm_hour, lt.tm_min, lt.tm_sec,
                          s_ctx->dial_cx, s_ctx->dial_cy,
@@ -521,12 +527,32 @@ static void on_cfg_adjust_time_clicked(lv_event_t *e)
     int dh = (packed == 1) ? 1 : (packed == -1) ? -1 : 0;
     int dm = (packed == 60) ? 1 : (packed == -60) ? -1 : 0;
     (void)clock_time_adjust_hm(dh, dm);
+    s_ctx->last_hand_sec = -1;
     refresh_page0();
     refresh_settings_labels();
     if (s_ctx->api && s_ctx->api->notify_activity) s_ctx->api->notify_activity();
 }
 
 /* ---------- Lifecycle callbacks ---------- */
+
+static void clock_on_periodic_tick(uint32_t dt_ms);
+
+static void clock_ui_timer_cb(lv_timer_t *timer)
+{
+    (void)timer;
+    if (s_ctx == NULL) {
+        return;
+    }
+    uint32_t now = lv_tick_get();
+    uint32_t dt = (uint32_t)(now - s_ctx->last_lv_tick_ms);
+    s_ctx->last_lv_tick_ms = now;
+    if (dt > 2000U) {
+        dt = 2000U;
+    }
+    if (dt > 0U) {
+        clock_on_periodic_tick(dt);
+    }
+}
 
 static bool clock_on_start(const app_runtime_api_t *api)
 {
@@ -539,11 +565,17 @@ static bool clock_on_start(const app_runtime_api_t *api)
         return false;
     }
     s_ctx->api = api;
+    s_ctx->last_hand_sec = -1;
     s_sync_notified = false;
     (void)clock_storage_load_prefs(&s_ctx->prefs);
     clock_sw_reset(&s_ctx->sw);
     clock_tmr_init(&s_ctx->tmr, CLOCK_TIMER_DEFAULT_SEC);
     wifi_service_register_time_sync_cb(on_wifi_time_synced_cb);
+
+    if (lv_is_initialized()) {
+        s_ctx->last_lv_tick_ms = lv_tick_get();
+        s_ctx->ui_timer = lv_timer_create(clock_ui_timer_cb, 100, NULL);
+    }
 
     ESP_LOGI(TAG, "app_clock started (ctx=%u B, face=%u, keep_on=%d)",
              (unsigned)sizeof(app_clock_ctx_t),
@@ -556,6 +588,10 @@ static void clock_on_stop(void)
 {
     if (s_ctx == NULL) {
         return;
+    }
+    if (s_ctx->ui_timer != NULL) {
+        lv_timer_delete(s_ctx->ui_timer);
+        s_ctx->ui_timer = NULL;
     }
     wifi_service_unregister_time_sync_cb(on_wifi_time_synced_cb);
     s_sync_notified = false;
