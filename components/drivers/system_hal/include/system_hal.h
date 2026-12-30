@@ -25,6 +25,7 @@ typedef struct {
     float battery_voltage_v;
     bool has_battery;
     bool battery_charging;
+    char reset_reason_str[16];
 } system_hal_info_t;
 
 #define SYSTEM_HAL_CHARGING_VBAT_THRESHOLD_V (4.22f)
@@ -32,6 +33,7 @@ typedef struct {
 typedef bool (*system_hal_provider_fn_t)(system_hal_info_t *out);
 
 bool system_hal_eval_battery_charging(float vbat_v, bool has_battery, bool usb_connected);
+const char *system_hal_reset_reason_to_str(int reason);
 void system_hal_init(void);
 void system_hal_set_provider(system_hal_provider_fn_t provider);
 bool system_hal_get_info(system_hal_info_t *out);

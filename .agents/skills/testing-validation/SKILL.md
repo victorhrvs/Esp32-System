@@ -32,7 +32,7 @@ Para a matriz completa de casos de fronteira por domínio, catálogo de anti-pad
    - Restaure `*_set_ops(NULL)` e `system_hal_set_provider(NULL)` ao final do teste para não vazar mocks para os testes seguintes.
 4. **Invariantes críticos do sistema**:
    - Apenas **1 aplicativo** ativo por vez; `on_stop()` do anterior roda antes de `on_start()` do próximo.
-   - `app_example` e todo novo app alocam contexto em `on_start()` e liberam/zeram tudo em `on_stop()`.
+   - `app_clock` e todo novo app alocam contexto em `on_start()` e liberam/zeram tudo em `on_stop()`.
    - Rádios (`ble_service`, `wifi_service`) mantêm `refcount == 0` fora de uso e só inicializam/desinicializam nas transições `0 -> 1` e `1 -> 0`.
 
 ---

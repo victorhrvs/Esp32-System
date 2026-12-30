@@ -28,6 +28,12 @@ const char *storage_service_sdcard_get_mount_point(void);
 bool storage_service_sdcard_lock(uint32_t timeout_ms);
 void storage_service_sdcard_unlock(void);
 
+/* Restauracao offline do relogio: max(ultimo arquivo SD + 1s, NVS last_ts) */
+#define STORAGE_SERVICE_MIN_VALID_EPOCH 1767225600U /* 2026-01-01 00:00:00 UTC */
+bool storage_service_parse_log_filename_epoch(const char *filename, uint32_t *out_epoch);
+uint32_t storage_service_select_restore_epoch(uint32_t sd_latest_epoch, uint32_t nvs_saved_epoch);
+bool storage_service_restore_offline_clock(void);
+
 #ifdef __cplusplus
 }
 #endif

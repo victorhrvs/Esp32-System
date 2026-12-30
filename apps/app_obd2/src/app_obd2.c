@@ -254,3 +254,13 @@ car_state_t app_obd2_get_car_state(void)
 {
     return obd_reader_get_car_state();
 }
+
+void app_obd2_get_stack_hwm(int *out_reader_bytes, int *out_logger_bytes)
+{
+    if (out_reader_bytes != NULL) {
+        *out_reader_bytes = (s_ctx != NULL) ? obd_reader_get_stack_hwm_bytes() : -1;
+    }
+    if (out_logger_bytes != NULL) {
+        *out_logger_bytes = (s_ctx != NULL) ? obd_logger_get_stack_hwm_bytes() : -1;
+    }
+}

@@ -58,6 +58,7 @@ bool wifi_service_is_ble_time_synced(void);
 bool wifi_service_is_time_synced(void);
 void wifi_service_start_sntp_fallback(uint32_t delay_ms);
 void wifi_service_stop_sntp_fallback(void);
+bool wifi_service_request_sntp_sync_now(void);
 
 #ifdef __cplusplus
 }

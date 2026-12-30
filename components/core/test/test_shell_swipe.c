@@ -77,3 +77,21 @@ TEST_CASE("shell_swipe_tracker detecta flick rapido em 1 unico passo", "[core]")
     TEST_ASSERT_TRUE(tr.click_canceled);
     TEST_ASSERT_FALSE(tr.active);
 }
+
+TEST_CASE("shell_ui paginacao do modal SD respeita fronteiras", "[core]")
+{
+    TEST_ASSERT_EQUAL_INT(1, shell_ui_calc_sd_page_count(0, 20));
+    TEST_ASSERT_EQUAL_INT(1, shell_ui_calc_sd_page_count(-5, 20));
+    TEST_ASSERT_EQUAL_INT(1, shell_ui_calc_sd_page_count(25, 0));
+    TEST_ASSERT_EQUAL_INT(1, shell_ui_calc_sd_page_count(1, 20));
+    TEST_ASSERT_EQUAL_INT(1, shell_ui_calc_sd_page_count(20, 20));
+    TEST_ASSERT_EQUAL_INT(2, shell_ui_calc_sd_page_count(21, 20));
+    TEST_ASSERT_EQUAL_INT(2, shell_ui_calc_sd_page_count(40, 20));
+    TEST_ASSERT_EQUAL_INT(3, shell_ui_calc_sd_page_count(41, 20));
+
+    TEST_ASSERT_EQUAL_INT(0, shell_ui_clamp_sd_page(-1, 25, 20));
+    TEST_ASSERT_EQUAL_INT(0, shell_ui_clamp_sd_page(0, 25, 20));
+    TEST_ASSERT_EQUAL_INT(1, shell_ui_clamp_sd_page(1, 25, 20));
+    TEST_ASSERT_EQUAL_INT(1, shell_ui_clamp_sd_page(5, 25, 20));
+    TEST_ASSERT_EQUAL_INT(0, shell_ui_clamp_sd_page(2, 0, 20));
+}

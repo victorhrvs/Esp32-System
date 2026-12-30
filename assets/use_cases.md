@@ -23,9 +23,9 @@
 - **Camada alvo:** `app_obd2`
 - **Já existe:** Sequência ELM327 (`ATZ -> ATE0 -> ATSP3 -> 0100 -> settle`), polling rotativo de 8 PIDs de baixa prioridade (`01, 03, 04, 06, 07, 0E, 15, 1C`) e decodificação em `obd_reader_decode_clean_response()`.
 - **Subitens faltantes:**
-  - [ ] Decodificar a máscara de bits `4100` (`parse_pid_00_response`) para manter flags `supported` por PID e pular PIDs não suportados pela ECU (ex.: PID `0x02`).
-  - [ ] Gravar os PIDs de baixa prioridade (`0x01`, `0x03`, `0x04`, `0x06`, `0x07`, `0x0E`, `0x15`, `0x1C`) no CSV via `obd_logger_write_row()` dentro de `process_response_line()` em `apps/app_obd2/src/obd_reader.c` (hoje eles são decodificados e descartados no `default` do `switch`).
-  - [ ] Reconhecer adaptadores OBD2 por nome (`OBDII` / `ODBII`) além do MAC configurado quando o usuário conecta manualmente pela tela de Busca BLE, iniciando segurança (`ble_gap_security_initiate`) quando necessário.
+  - [x] Decodificar a máscara de bits `4100` (`parse_pid_00_response`) para manter flags `supported` por PID e pular PIDs não suportados pela ECU (ex.: PID `0x02`).
+  - [x] Gravar os PIDs de baixa prioridade (`0x01`, `0x03`, `0x04`, `0x06`, `0x07`, `0x0E`, `0x15`, `0x1C`) no CSV via `obd_logger_write_row()` dentro de `process_response_line()` em `apps/app_obd2/src/obd_reader.c` (hoje eles são decodificados e descartados no `default` do `switch`).
+  - [x] Reconhecer adaptadores OBD2 por nome (`OBDII` / `ODBII`) além do MAC configurado quando o usuário conecta manualmente pela tela de Busca BLE, iniciando segurança (`ble_gap_security_initiate`) quando necessário.
 - **Referências C6:** `components/business_logic/src/obd_reader.c` (`obd_pids[]`, `parse_pid_00_response`, `query_next_low_priority`, `process_complete_response`), `components/services/bluetooth/src/ble_service.c` (`connect_discovered_device`, `BLE_GAP_EVENT_CONNECT`); commits `4072d8f`, `76c43ae`.
 
 ### UC-OBD-02 — Ciclo de vida do estado do veículo (`CAR_STATE_ON` / `CAR_STATE_OFF`) e efeitos colaterais
@@ -33,18 +33,18 @@
 - **Camada alvo:** `app_obd2`
 - **Já existe:** Transição `OFF -> ON` ao receber frame `41xx`, `ON -> OFF` por inatividade da ECU, despertar do app Android ao ligar (`phone_sync_trigger_wake`), re-init periódico `ATZ` a cada 10 s quando `OFF` e manutenção da tela acesa enquanto `CAR_STATE_ON`.
 - **Subitens faltantes:**
-  - [ ] Resetar automaticamente os acumulados da viagem (`eff_tracker_reset_trip()`) na transição `CAR_STATE_OFF -> CAR_STATE_ON` (atualmente só zera manualmente em Config. OBD2).
-  - [ ] Fechar/limpar o arquivo CSV ativo (`obd_logger_clear_active_file()`) em toda transição `CAR_STATE_ON <-> CAR_STATE_OFF` para separar cada ciclo de ignição em arquivo próprio.
-  - [ ] Disparar automaticamente o upload de logs pendentes (`obd_logger_trigger_pending_uploads()`) ao transitar para `CAR_STATE_OFF`.
-  - [ ] Evitar disparar wake do app Android quando o modo simulação estiver ativo e alinhar timeout de inatividade da ECU (`10 s` no C6 vs `15 s` no S3).
-  - [ ] Enviar notificações BLE `0xFF53` de telemetria para o smartphone também durante o Modo Simulação (hoje `obd_task()` só notifica quando o adaptador OBD2 físico está `ready`).
+  - [x] Resetar automaticamente os acumulados da viagem (`eff_tracker_reset_trip()`) na transição `CAR_STATE_OFF -> CAR_STATE_ON` (atualmente só zera manualmente em Config. OBD2).
+  - [x] Fechar/limpar o arquivo CSV ativo (`obd_logger_clear_active_file()`) em toda transição `CAR_STATE_ON <-> CAR_STATE_OFF` para separar cada ciclo de ignição em arquivo próprio.
+  - [x] Disparar automaticamente o upload de logs pendentes (`obd_logger_trigger_pending_uploads()`) ao transitar para `CAR_STATE_OFF`.
+  - [x] Evitar disparar wake do app Android quando o modo simulação estiver ativo e alinhar timeout de inatividade da ECU (`10 s` no C6 vs `15 s` no S3).
+  - [x] Enviar notificações BLE `0xFF53` de telemetria para o smartphone também durante o Modo Simulação (hoje `obd_task()` só notifica quando o adaptador OBD2 físico está `ready`).
 - **Referências C6:** `components/business_logic/src/obd_reader.c` (`obd_reader_set_car_state`, `obd_reader_task`, `obd_sim_task`); commits `af094d9`, `3fca80d`, `ea80fe3`.
 
 ### UC-OBD-03 — Monitoramento por Watchdog (TWDT) nas tasks do `app_obd2`
 - **Status:** `Não implementado`
 - **Camada alvo:** `app_obd2`
 - **O que falta implementar:**
-  - [ ] Registrar `obd_task` (`apps/app_obd2/src/obd_reader.c`) e `logger_task` (`apps/app_obd2/src/obd_logger.c`) no Task Watchdog Timer (`esp_task_wdt_add(NULL)` / `esp_task_wdt_reset()`), pausando temporariamente o WDT apenas durante operações longas de limpeza/upload no SD.
+  - [x] Registrar `obd_task` (`apps/app_obd2/src/obd_reader.c`) e `logger_task` (`apps/app_obd2/src/obd_logger.c`) no Task Watchdog Timer (`esp_task_wdt_add(NULL)` / `esp_task_wdt_reset()`), pausando temporariamente o WDT apenas durante operações longas de limpeza/upload no SD.
 - **Referências C6:** `components/business_logic/src/obd_reader.c` (`obd_reader_task`), `components/business_logic/src/obd_logger.c` (`obd_logger_task`, `flush_sd_batch`); commit `81d6486`.
 
 ---
@@ -92,29 +92,29 @@
 - **Camada alvo:** `app_obd2`
 - **Já existe:** Gravação assíncrona por fila FreeRTOS em task dedicada (desativada em simulação), renomeação de arquivo após sync de relógio e upload HTTPS POST para Google Drive (Apps Script).
 - **Subitens faltantes:**
-  - [ ] Incluir colunas `LATITUDE,LONGTITUDE` (preenchidas via `phone_sync_get_coords()` com fallback configurável) e timestamp monotônico em segundos de alta precisão (`SECONDS`, `esp_timer_get_time()/1e6`) no formato de 7 colunas do C6 (hoje grava 5 colunas `timestamp,pid,desc,value,unit`).
-  - [ ] Implementar escrita em lote (batch buffer de 1 KB com flush a cada 3 s + `fflush`/`fsync`) para reduzir desgaste e contenção no microSD (hoje abre e fecha o arquivo a cada linha).
-  - [ ] Diferenciar arquivos gravados com carro desligado usando sufixo `" Desligado.csv"` (preservado na renomeação pós-sync via `obd_logger_build_renamed_path`) e aplicar URL-encoding (`%20`) no parâmetro `filename` do HTTPS POST.
-  - [ ] Renomear o arquivo ativo sempre que houver discrepância de relógio `>= 3600 s` após sincronização (hoje só renomeia se o nome contiver `"unsynced"`).
-  - [ ] Enviar arquivos no upload HTTPS em streaming por chunks de 2 KB (`perform_http_post_stream`) em vez de alocar o arquivo inteiro em RAM (hoje `perform_post_file` faz `malloc(sz)` e rejeita arquivos `> 256 KB`, crítico no ESP32-C6 sem PSRAM).
-  - [ ] Implementar fallback de buffer circular em RAM (20 KB sob demanda, upload automático em 15 KB via `ram_upload_task`, descarte de 15 KB em estouro aos 19 KB) para continuar registrando quando não houver cartão microSD inserido.
+  - [x] Incluir colunas `LATITUDE,LONGTITUDE` (preenchidas via `phone_sync_get_coords()` com fallback vazio `""`) e timestamp monotônico em segundos de alta precisão (`SECONDS`, `esp_timer_get_time()/1e6`) no formato de 7 colunas do C6.
+  - [x] Implementar escrita em lote (batch buffer de 1 KB com flush a cada 3 s + `fflush`/`fsync`) para reduzir desgaste e contenção no microSD.
+  - [x] Diferenciar arquivos gravados com carro desligado usando sufixo `" Desligado.csv"` (preservado na renomeação pós-sync via `obd_logger_build_renamed_path`) e aplicar URL-encoding (`%20`) no parâmetro `filename` do HTTPS POST.
+  - [x] Renomear o arquivo ativo sempre que houver discrepância de relógio `>= 3600 s` após sincronização.
+  - [x] Enviar arquivos no upload HTTPS em streaming por chunks de 2 KB (`perform_http_post_stream`) em vez de alocar o arquivo inteiro em RAM.
+  - [-] *Omitido por decisão de projeto:* fallback de buffer circular em RAM (20 KB) sem cartão microSD (para poupar heap interno no ESP32-C6 sem PSRAM).
 - **Referências C6:** `components/business_logic/src/obd_logger.c` (`flush_sd_batch`, `handle_ram_row_append`, `ram_upload_task`, `perform_http_post_stream`, `handle_time_synced_internal`, `obd_logger_build_renamed_path`); commits `2925d55`, `f4c5ef6`, `03e23a9`.
 
 ### UC-LOG-02 — Restauração automática do relógio pelo último arquivo de log no microSD
 - **Status:** `Não implementado`
 - **Camada alvo:** `app_obd2` (ou `Sistema`)
 - **O que falta implementar:**
-  - [ ] No início do logger, se o ano do RTC for `< 2026` e o microSD estiver montado, varrer os nomes de arquivos de log, encontrar a data/hora mais recente e ajustar o relógio (`settimeofday`) para `latest_time + 1 s`, garantindo ordem cronológica monotônica mesmo sem conexão BLE ou Wi-Fi.
+  - [x] No boot (`main.c` via `storage_service_restore_offline_clock()`), se o ano do RTC for `< 2026`, restaurar com `max(ultimo_arquivo_SD + 1s, last_ts_NVS)` (NVS atualizada apenas em eventos: sync BLE/SNTP, `CAR_STATE_OFF` e Deep Sleep) + tentativa silenciosa de sync BLE (`0xFF50` sem `CAR_ON`) -> fallback SNTP.
 - **Referências C6:** `components/business_logic/src/obd_logger.c` (`obd_logger_restore_system_time`); commit `06dee59`.
 
 ### UC-LOG-03 — Limpeza seletiva FIFO de espaço no SD e upload não bloqueante em background
 - **Status:** `Parcialmente implementado`
 - **Camada alvo:** `app_obd2`
-- **Já existe:** Limiares de espaço baixo (`384 MB`) e crítico (`64 MB`), exclusão de `.csv.uploaded`, disparo de upload em espaço baixo e exclusão de pendentes em espaço crítico protegendo o arquivo ativo.
+- **Já existe:** Limiares de espaço baixo (`1024 MB`) e crítico (`64 MB`), exclusão de `.csv.uploaded`, disparo de upload em espaço baixo e exclusão de pendentes em espaço crítico protegendo o arquivo ativo.
 - **Subitens faltantes:**
-  - [ ] Excluir incrementalmente **apenas o arquivo mais antigo por iteração**, reavaliando o espaço livre até ficar acima de `384 MB` (atualmente `cleanup_sd_files()` apaga todos os `.csv.uploaded` e, em nível crítico, apaga todos os `.csv` pendentes de uma só vez).
-  - [ ] Executar a checagem de espaço apenas ao abrir um novo arquivo de log, evitando chamar `storage_service_sdcard_get_free_bytes()` a cada linha gravada.
-  - [ ] Desacoplar o upload automático em task FreeRTOS dedicada (`auto_upload_task` com trava de reentrância), para não bloquear a `logger_task` de gravar amostras durante toda a transmissão Wi-Fi/HTTPS.
+  - [x] Excluir incrementalmente **apenas o arquivo mais antigo por iteração**, reavaliando o espaço livre até ficar acima de `1024 MB`.
+  - [x] Executar a checagem de espaço apenas ao abrir um novo arquivo de log, evitando chamar `storage_service_sdcard_get_free_bytes()` a cada linha gravada.
+  - [x] Desacoplar o upload automático em task FreeRTOS dedicada (`auto_upload_task` com trava de reentrância), para não bloquear a `logger_task` de gravar amostras durante toda a transmissão Wi-Fi/HTTPS.
 - **Referências C6:** `components/business_logic/src/obd_logger.c` (`obd_logger_check_and_cleanup_space`, `obd_logger_decide_sd_cleanup`, `auto_upload_task`); commits `f530840`, `f4c5ef6`, `d90fd22`.
 
 ### UC-LOG-04 — Visualizador modal de arquivos do SD e utilitários de diagnóstico não bloqueantes
@@ -122,10 +122,10 @@
 - **Camada alvo:** `app_obd2` (visualizador SD reutilizável pelo `Sistema`)
 - **Já existe:** Ações `"Listar Logs SD"`, `"Forçar Upload Drive"`, `"Testar Apps Script"` e `"Testar Despertar Android"` em `obd_settings_screen.c`.
 - **Subitens faltantes:**
-  - [ ] Abrir um popup modal rolável exibindo os nomes reais dos arquivos em `/sdcard` com botão `"Fechar"` (hoje `"Listar Logs SD"` mostra apenas a contagem `"Logs no SD: N arquivo(s)"` no rótulo de status).
-  - [ ] Executar `"Testar Apps Script"` em task FreeRTOS assíncrona com feedback progressivo (`"Conectando ao Wi-Fi..."` -> `"Enviando arquivo de teste..."` -> resultado), eliminando o bloqueio da thread LVGL de até 20 s presente hoje em `test_script_cb()`.
-  - [ ] Validar escrita real no Google Drive no `"Testar Apps Script"` via `POST` de um CSV de teste (`teste_conexao.csv`), em vez de apenas `GET`.
-  - [ ] Reportar contagem de arquivos enviados no feedback de `"Forçar Upload Drive"` (`"Upload Concluido: N arquivo(s)"`) e diferenciar no `"Testar Despertar Android"` o envio direto via GATT conectado vs. fallback por advertising temporário (`CAR_ON:seq`).
+  - [x] Abrir um popup modal rolável **paginado (20 arquivos/página, RAM `O(1)`)** em `shell_ui_show_sd_files_modal()` exibindo os nomes reais dos arquivos em `/sdcard` com `< Ant.`, `Fechar` e `Próx. >`.
+  - [x] Executar `"Testar Apps Script"` em task FreeRTOS assíncrona com feedback progressivo (`"Conectando Wi-Fi..."` -> `"Enviando teste..."` -> resultado) e guarda de ciclo de vida (`s_screen_gen`).
+  - [x] Validar escrita real no Google Drive no `"Testar Apps Script"` via `POST` de um CSV de teste (`teste_conexao.csv`).
+  - [x] Reportar contagem de arquivos enviados no feedback de `"Forçar Upload Drive"` (`"Upload Concluido: N arquivo(s)"`) e diferenciar no `"Testar Despertar Android"` o envio direto via GATT conectado vs. fallback por advertising temporário (`CAR_ON:seq`).
 - **Referências C6:** `components/ui/src/screens/test_screen.c`, `components/business_logic/src/obd_logger.c` (`obd_logger_test_upload`), `main/main.c` (`app_trigger_test_app_wake`); commits `65ea96e`, `bff3970`, `e5e5b5b`.
 
 ### UC-WIFI-01 — Coordenador SNTP com servidor secundário, pausa BLE e auto-upload pós-SNTP
@@ -159,15 +159,15 @@
 - **Status:** `Não implementado`
 - **Camada alvo:** `Sistema` (`main/main.c`)
 - **O que falta implementar:**
-  - [ ] Desabilitar o dispositivo touch do LVGL (`lv_indev_enable(touch_indev, false)`) sempre que o backlight apagar por inatividade (`SCREEN_SLEEP_NONE`), monitorar o toque físico bruto (`esp_lcd_touch_read_data`), acordar o display no toque e só reabilitar o `lv_indev` após o dedo ser solto — evitando acionamentos acidentais em botões com a tela apagada.
+  - [x] Desabilitar o dispositivo touch do LVGL (`lv_indev_enable(touch_indev, false)`) sempre que o backlight apagar por inatividade (`SCREEN_SLEEP_NONE` e `Light Sleep`), monitorar o toque físico bruto (`esp_lcd_touch_read_data`), acordar o display no toque e só reabilitar o `lv_indev` após o dedo ser solto.
 - **Referências C6:** `main/main.c` (`set_screen_power`, `screen_power_task`); commits `61dd599`, `6bca454`.
 
 ### UC-SYS-02 — Log de motivo de reset no boot e telemetria periódica de saúde (RAM/Heap/Stacks)
 - **Status:** `Não implementado`
 - **Camada alvo:** `Sistema` (`main/main.c`)
 - **O que falta implementar:**
-  - [ ] Registrar no boot o motivo do último reset via `esp_reset_reason()` com descrição legível (`POWERON`, `PANIC`, `TASK_WDT`, `BROWNOUT`, etc.).
-  - [ ] Registrar periodicamente (ex.: a cada 60 s) `free_heap`, `min_free_heap`, `largest_free_block` e `uxTaskGetStackHighWaterMark()` das tasks críticas para diagnóstico de vazamentos e margem de stack (especialmente no ESP32-C6 sem PSRAM).
+  - [x] Registrar no boot o motivo do último reset via `esp_reset_reason()` com descrição legível (`POWERON`, `PANIC`, `TASK_WDT`, `BROWNOUT`, etc.) **e exibir a linha `"Último Reset"` em `System Info`**.
+  - [x] Registrar periodicamente (a cada 60 s) `free_heap` interno, `min_free_heap`, `largest_free_block`, `psram` e `uxTaskGetStackHighWaterMark()` das tasks (`screen_power`, `obd_reader`, `obd_logger`).
 - **Referências C6:** `main/main.c` (`reset_reason_to_str`, `log_system_health_telemetry`); commits `eb97a89`, `6cb159e`, `81d6486`.
 
 ### UC-SYS-03 — Animação de scan Bluetooth na status bar, fuso horário e cache de consulta SD no System Info

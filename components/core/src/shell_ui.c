@@ -25,18 +25,44 @@
 #include "ui_flex_list.h"
 #include "ui_status_bar.h"
 #include "ota_service.h"
+#include "storage_service.h"
 #include "ui_fonts.h"
 
 #include <stdio.h>
 #include <string.h>
+#if !defined(HOST_TESTING) && !defined(PC_SIMULATOR)
+#include <dirent.h>
+#endif
 #include "esp_log.h"
 #include "ui_fonts.h"
+
+int shell_ui_calc_sd_page_count(int total_items, int page_size)
+{
+    if (total_items <= 0 || page_size <= 0) {
+        return 1;
+    }
+    return (total_items + page_size - 1) / page_size;
+}
+
+int shell_ui_clamp_sd_page(int page, int total_items, int page_size)
+{
+    int count = shell_ui_calc_sd_page_count(total_items, page_size);
+    if (page < 0) {
+        return 0;
+    }
+    if (page >= count) {
+        return count - 1;
+    }
+    return page;
+}
 
 static const char *TAG = "shell_ui";
 
 #define MAX_SUB_DEPTH     4
 #define MAX_STRIP_COLS    (APP_MAX_PAGES + 2)
 #define MAX_HOOKED_INDEVS 4
+
+static void sd_modal_change_page(int delta);
 
 static int32_t abs_i32(int32_t v)
 {
@@ -145,6 +171,7 @@ static lv_timer_t *s_sub_status_timer = NULL;
 static lv_obj_t *s_confirm_box = NULL;
 static ui_confirm_cb_t s_confirm_cb = NULL;
 static void *s_confirm_user_data = NULL;
+static lv_obj_t *s_sd_overlay = NULL;
 
 /* Rastreamento sÃ­ncrono de swipe no indev (cancela clique de botÃ£o sem brigar com slider/lista) */
 static shell_swipe_tracker_t s_tracker = {0};
@@ -398,6 +425,7 @@ static void sub_status_timer_cb(lv_timer_t *t)
 
 static void clear_sub_overlay(void)
 {
+    shell_ui_close_sd_files_modal();
     shell_ui_close_confirm();
     clear_focus_obj();
     if (s_sub_status_timer != NULL) {
@@ -1052,6 +1080,7 @@ void shell_ui_refresh_launcher(void)
 
 void shell_ui_on_rotation_changed(void)
 {
+    shell_ui_close_sd_files_modal();
     if (s_root == NULL || s_relayout_pending) {
         return;
     }
@@ -1062,6 +1091,7 @@ void shell_ui_on_rotation_changed(void)
 void shell_ui_deinit(void)
 {
     s_relayout_pending = false;
+    shell_ui_close_sd_files_modal();
     shell_ui_close_confirm();
     shell_ui_close_keyboard();
     shell_ui_hide_passkey_popup();
@@ -1411,6 +1441,9 @@ static lv_obj_t *get_active_focus_root(void)
     if (s_passkey_popup != NULL) {
         return s_passkey_popup;
     }
+    if (s_sd_overlay != NULL) {
+        return s_sd_overlay;
+    }
     lv_obj_t *mb = find_active_msgbox();
     if (mb != NULL) {
         return mb;
@@ -1474,6 +1507,26 @@ void shell_ui_handle_hid_event(const hid_event_t *ev)
             shell_ui_hide_passkey_popup();
         }
         return;
+    }
+
+    if (shell_ui_is_sd_files_modal_open()) {
+        if (ev->action == HID_ACTION_BACK) {
+            shell_ui_close_sd_files_modal();
+            return;
+        }
+        if (ev->action == HID_ACTION_HOME) {
+            shell_ui_close_sd_files_modal();
+            shell_ui_handle_home_button();
+            return;
+        }
+        if (ev->action == HID_ACTION_PAGE_PREV) {
+            sd_modal_change_page(-1);
+            return;
+        }
+        if (ev->action == HID_ACTION_PAGE_NEXT) {
+            sd_modal_change_page(1);
+            return;
+        }
     }
 
     if (s_slider_editing && s_focused_obj != NULL && lv_obj_check_type(s_focused_obj, &lv_slider_class)) {
@@ -1582,7 +1635,7 @@ void shell_ui_handle_hid_event(const hid_event_t *ev)
         if (mv.kind == HID_FOCUS_MOVE_TO && mv.target_index >= 0 && mv.target_index < count) {
             set_focus_obj((lv_obj_t *)items[mv.target_index].user_ptr);
         } else if ((mv.kind == HID_FOCUS_MOVE_EDGE_LEFT || mv.kind == HID_FOCUS_MOVE_EDGE_RIGHT) &&
-                   s_sub_depth == 0 && find_active_msgbox() == NULL) {
+                   s_sub_depth == 0 && s_sd_overlay == NULL && find_active_msgbox() == NULL) {
             int target_col = s_current_col + (mv.kind == HID_FOCUS_MOVE_EDGE_RIGHT ? 1 : -1);
             if (target_col >= 0 && target_col < s_total_cols) {
                 shell_ui_goto_col(target_col);
@@ -2057,6 +2110,323 @@ bool shell_ui_is_confirm_open(void)
     return (s_confirm_box != NULL);
 }
 
+/* --- Visualizador modal paginado de arquivos do SD (RAM O(1)) --- */
+
+static lv_obj_t *s_sd_title_lbl = NULL;
+static lv_obj_t *s_sd_list = NULL;
+static lv_obj_t *s_sd_btn_prev = NULL;
+static lv_obj_t *s_sd_btn_next = NULL;
+static lv_obj_t *s_sd_btn_close = NULL;
+static char s_sd_title_base[40] = "Arquivos no SD";
+static char s_sd_filter[24] = "";
+static int s_sd_page = 0;
+static int s_sd_total = 0;
+static int s_sd_page_count = 1;
+
+static bool sd_name_matches_filter(const char *name)
+{
+    if (name == NULL || name[0] == '\0') {
+        return false;
+    }
+    if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0) {
+        return false;
+    }
+    if (s_sd_filter[0] == '\0') {
+        return true;
+    }
+    size_t nl = strlen(name);
+    size_t fl = strlen(s_sd_filter);
+    return (nl >= fl && strcmp(name + (nl - fl), s_sd_filter) == 0);
+}
+
+static void sd_modal_populate_page(void)
+{
+    if (s_sd_list == NULL) {
+        return;
+    }
+    clear_focus_obj();
+    lv_obj_clean(s_sd_list);
+
+    int start_idx = s_sd_page * SHELL_SD_MODAL_PAGE_SIZE;
+    int end_idx = start_idx + SHELL_SD_MODAL_PAGE_SIZE;
+    int total = 0;
+    int shown = 0;
+    bool narrow = (get_disp_w() < 240);
+
+    if (!storage_service_sdcard_is_mounted()) {
+        lv_obj_t *lbl = lv_label_create(s_sd_list);
+        lv_label_set_text(lbl, "Cartão SD não montado");
+        lv_obj_set_style_text_color(lbl, lv_color_make(255, 110, 110), 0);
+        lv_obj_set_style_text_font(lbl, &ui_font_10, 0);
+        s_sd_total = 0;
+        s_sd_page_count = 1;
+        s_sd_page = 0;
+    } else {
+#if !defined(HOST_TESTING) && !defined(PC_SIMULATOR)
+        if (storage_service_sdcard_lock(1000)) {
+            const char *mp = storage_service_sdcard_get_mount_point();
+            DIR *dir = (mp != NULL) ? opendir(mp) : NULL;
+            if (dir == NULL) {
+                lv_obj_t *lbl = lv_label_create(s_sd_list);
+                lv_label_set_text(lbl, "Erro ao abrir SD");
+                lv_obj_set_style_text_color(lbl, lv_color_make(255, 110, 110), 0);
+                lv_obj_set_style_text_font(lbl, &ui_font_10, 0);
+            } else {
+                struct dirent *ent;
+                while ((ent = readdir(dir)) != NULL) {
+                    if (!sd_name_matches_filter(ent->d_name)) {
+                        continue;
+                    }
+                    if (total >= start_idx && total < end_idx) {
+                        lv_obj_t *item = ui_flex_list_add_button(s_sd_list, LV_SYMBOL_FILE, ent->d_name);
+                        lv_obj_set_style_pad_ver(item, narrow ? 3 : 4, 0);
+                        lv_obj_set_style_pad_hor(item, 6, 0);
+                        lv_obj_set_style_text_font(item, &ui_font_10, 0);
+                        shown++;
+                    }
+                    total++;
+                }
+                closedir(dir);
+            }
+            storage_service_sdcard_unlock();
+        }
+#else
+        /* Lista deterministica de 25 arquivos no Simulador PC para validar paginacao */
+        for (int i = 0; i < 25; i++) {
+            char name[48];
+            if (i % 3 == 0) {
+                snprintf(name, sizeof(name), "2026-12-28 08-%02d-01.csv.uploaded", i);
+            } else if (i % 5 == 0) {
+                snprintf(name, sizeof(name), "2026-12-28 08-%02d-01 Desligado.csv", i);
+            } else {
+                snprintf(name, sizeof(name), "2026-12-28 08-%02d-01.csv", i);
+            }
+            if (!sd_name_matches_filter(name)) {
+                continue;
+            }
+            if (total >= start_idx && total < end_idx) {
+                lv_obj_t *item = ui_flex_list_add_button(s_sd_list, LV_SYMBOL_FILE, name);
+                lv_obj_set_style_pad_ver(item, narrow ? 3 : 4, 0);
+                lv_obj_set_style_pad_hor(item, 6, 0);
+                lv_obj_set_style_text_font(item, &ui_font_10, 0);
+                shown++;
+            }
+            total++;
+        }
+#endif
+        s_sd_total = total;
+        s_sd_page_count = shell_ui_calc_sd_page_count(s_sd_total, SHELL_SD_MODAL_PAGE_SIZE);
+        s_sd_page = shell_ui_clamp_sd_page(s_sd_page, s_sd_total, SHELL_SD_MODAL_PAGE_SIZE);
+
+        if (total == 0) {
+            lv_obj_t *lbl = lv_label_create(s_sd_list);
+            lv_label_set_text(lbl, "Nenhum arquivo encontrado");
+            lv_obj_set_style_text_color(lbl, lv_color_make(180, 185, 200), 0);
+            lv_obj_set_style_text_font(lbl, &ui_font_10, 0);
+        } else if (shown == 0 && s_sd_page * SHELL_SD_MODAL_PAGE_SIZE < s_sd_total) {
+            /* Reposicionamento defensivo se arquivos foram removidos */
+            sd_modal_populate_page();
+            return;
+        }
+    }
+
+    if (s_sd_title_lbl != NULL) {
+        char title_buf[72];
+        if (s_sd_total > 0) {
+            snprintf(title_buf, sizeof(title_buf), "%s (%d/%d · %d)",
+                     s_sd_title_base, s_sd_page + 1, s_sd_page_count, s_sd_total);
+        } else {
+            snprintf(title_buf, sizeof(title_buf), "%s", s_sd_title_base);
+        }
+        lv_label_set_text(s_sd_title_lbl, title_buf);
+    }
+    if (s_sd_btn_prev != NULL) {
+        if (s_sd_page <= 0) {
+            lv_obj_add_state(s_sd_btn_prev, LV_STATE_DISABLED);
+        } else {
+            lv_obj_remove_state(s_sd_btn_prev, LV_STATE_DISABLED);
+        }
+    }
+    if (s_sd_btn_next != NULL) {
+        if (s_sd_page + 1 >= s_sd_page_count) {
+            lv_obj_add_state(s_sd_btn_next, LV_STATE_DISABLED);
+        } else {
+            lv_obj_remove_state(s_sd_btn_next, LV_STATE_DISABLED);
+        }
+    }
+    lv_obj_scroll_to_y(s_sd_list, 0, LV_ANIM_OFF);
+    if (s_focus_visible && s_sd_btn_close != NULL) {
+        set_focus_obj(s_sd_btn_close);
+    }
+}
+
+static void sd_modal_change_page(int delta)
+{
+    if (s_sd_overlay == NULL) {
+        return;
+    }
+    int next = shell_ui_clamp_sd_page(s_sd_page + delta, s_sd_total, SHELL_SD_MODAL_PAGE_SIZE);
+    if (next == s_sd_page) {
+        return;
+    }
+    s_sd_page = next;
+    sd_modal_populate_page();
+}
+
+static void sd_modal_btn_cb(lv_event_t *e)
+{
+    if (lv_event_get_code(e) != LV_EVENT_CLICKED) {
+        return;
+    }
+    intptr_t act = (intptr_t)lv_event_get_user_data(e);
+    if (act == -1) {
+        sd_modal_change_page(-1);
+    } else if (act == 1) {
+        sd_modal_change_page(1);
+    } else {
+        shell_ui_close_sd_files_modal();
+    }
+}
+
+static lv_obj_t *make_sd_footer_btn(lv_obj_t *parent, const char *txt, int32_t w, int32_t h, intptr_t act)
+{
+    lv_obj_t *btn = lv_button_create(parent);
+    lv_obj_set_size(btn, w, h);
+    lv_obj_set_style_bg_color(btn, lv_color_make(45, 48, 64), 0);
+    lv_obj_set_style_bg_color(btn, lv_color_make(30, 32, 42), LV_STATE_DISABLED);
+    lv_obj_set_style_text_opa(btn, LV_OPA_40, LV_STATE_DISABLED);
+    lv_obj_set_style_border_color(btn, lv_color_make(75, 80, 102), 0);
+    lv_obj_set_style_border_width(btn, 1, 0);
+    lv_obj_set_style_radius(btn, 4, 0);
+    lv_obj_set_style_pad_all(btn, 0, 0);
+    lv_obj_add_event_cb(btn, sd_modal_btn_cb, LV_EVENT_CLICKED, (void *)act);
+    lv_obj_t *lbl = lv_label_create(btn);
+    lv_label_set_text(lbl, txt);
+    lv_obj_set_style_text_font(lbl, &ui_font_10, 0);
+    lv_obj_set_style_text_color(lbl, lv_color_make(240, 244, 250), 0);
+    lv_obj_center(lbl);
+    return btn;
+}
+
+bool shell_ui_show_sd_files_modal(const ui_sd_files_opts_t *opts)
+{
+    if (s_sd_overlay != NULL) {
+        shell_ui_close_sd_files_modal();
+    }
+    int32_t dw = get_disp_w();
+    int32_t dh = get_disp_h();
+    bool narrow = (dw < 240);
+
+    snprintf(s_sd_title_base, sizeof(s_sd_title_base), "%s",
+             (opts != NULL && opts->title != NULL && opts->title[0] != '\0') ? opts->title : "Arquivos no SD");
+    snprintf(s_sd_filter, sizeof(s_sd_filter), "%s",
+             (opts != NULL && opts->suffix_filter != NULL) ? opts->suffix_filter : "");
+    s_sd_page = 0;
+    s_sd_total = 0;
+    s_sd_page_count = 1;
+
+    lv_obj_t *overlay = lv_obj_create(lv_layer_top());
+    s_sd_overlay = overlay;
+    lv_obj_set_size(overlay, dw, dh);
+    lv_obj_center(overlay);
+    lv_obj_set_style_bg_color(overlay, lv_color_make(0, 0, 0), 0);
+    lv_obj_set_style_bg_opa(overlay, LV_OPA_70, 0);
+    lv_obj_set_style_border_width(overlay, 0, 0);
+    lv_obj_set_style_radius(overlay, 0, 0);
+    lv_obj_set_style_pad_all(overlay, 0, 0);
+    lv_obj_set_scrollable(overlay, false);
+
+    int32_t pw = narrow ? (dw - 12) : (dw - 16);
+    int32_t ph = narrow ? (dh - 40) : (dh - 16);
+    if (pw > 304) pw = 304;
+    if (ph > 280) ph = 280;
+
+    lv_obj_t *card = lv_obj_create(overlay);
+    lv_obj_set_size(card, pw, ph);
+    lv_obj_center(card);
+    lv_obj_set_style_bg_color(card, lv_color_make(24, 26, 36), 0);
+    lv_obj_set_style_border_color(card, lv_color_make(68, 74, 96), 0);
+    lv_obj_set_style_border_width(card, 1, 0);
+    lv_obj_set_style_radius(card, 6, 0);
+    lv_obj_set_style_pad_all(card, 6, 0);
+    lv_obj_set_scrollable(card, false);
+
+    s_sd_title_lbl = lv_label_create(card);
+    lv_label_set_text(s_sd_title_lbl, s_sd_title_base);
+    lv_obj_set_width(s_sd_title_lbl, pw - 12);
+    lv_label_set_long_mode(s_sd_title_lbl, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_style_text_align(s_sd_title_lbl, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_text_font(s_sd_title_lbl, narrow ? &ui_font_10 : &ui_font_12, 0);
+    lv_obj_set_style_text_color(s_sd_title_lbl, lv_color_make(240, 244, 252), 0);
+    lv_obj_align(s_sd_title_lbl, LV_ALIGN_TOP_MID, 0, 0);
+
+    int32_t title_h = narrow ? 16 : 18;
+    int32_t footer_h = 24;
+    int32_t list_h = ph - 12 - title_h - footer_h - 8;
+    if (list_h < 40) list_h = 40;
+
+    s_sd_list = ui_flex_list_create(card);
+    lv_obj_set_size(s_sd_list, pw - 12, list_h);
+    lv_obj_align(s_sd_list, LV_ALIGN_TOP_MID, 0, title_h + 4);
+    lv_obj_set_style_bg_color(s_sd_list, lv_color_make(16, 18, 25), 0);
+    lv_obj_set_style_border_color(s_sd_list, lv_color_make(45, 48, 64), 0);
+    lv_obj_set_style_border_width(s_sd_list, 1, 0);
+    lv_obj_set_style_radius(s_sd_list, 4, 0);
+    lv_obj_set_style_pad_all(s_sd_list, 2, 0);
+
+    lv_obj_t *footer = lv_obj_create(card);
+    lv_obj_set_size(footer, pw - 12, footer_h);
+    lv_obj_align(footer, LV_ALIGN_BOTTOM_MID, 0, 0);
+    lv_obj_set_style_bg_opa(footer, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(footer, 0, 0);
+    lv_obj_set_style_pad_all(footer, 0, 0);
+    lv_obj_set_flex_flow(footer, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(footer, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_scrollable(footer, false);
+
+    int32_t bw_nav = narrow ? 44 : 76;
+    int32_t bw_cls = narrow ? 52 : 84;
+    s_sd_btn_prev = make_sd_footer_btn(footer, narrow ? "<" : "< Ant.", bw_nav, 22, -1);
+    s_sd_btn_close = make_sd_footer_btn(footer, "Fechar", bw_cls, 22, 0);
+    s_sd_btn_next = make_sd_footer_btn(footer, narrow ? ">" : "Próx. >", bw_nav, 22, 1);
+
+    sd_modal_populate_page();
+    if (s_focus_visible) {
+        set_focus_obj(s_sd_btn_close);
+    }
+    return true;
+}
+
+void shell_ui_close_sd_files_modal(void)
+{
+    if (s_sd_overlay != NULL) {
+        lv_obj_t *ov = s_sd_overlay;
+        s_sd_overlay = NULL;
+        s_sd_title_lbl = NULL;
+        s_sd_list = NULL;
+        s_sd_btn_prev = NULL;
+        s_sd_btn_next = NULL;
+        s_sd_btn_close = NULL;
+        clear_focus_obj();
+        lv_obj_del(ov);
+    }
+}
+
+bool shell_ui_is_sd_files_modal_open(void)
+{
+    return (s_sd_overlay != NULL);
+}
+
+int shell_ui_get_sd_files_modal_page(void)
+{
+    return s_sd_page;
+}
+
+int shell_ui_get_sd_files_modal_page_count(void)
+{
+    return s_sd_page_count;
+}
+
 #else
 void shell_ui_init(const shell_ui_config_t *cfg) { (void)cfg; }
 void shell_ui_refresh_launcher(void) {}
@@ -2114,4 +2484,13 @@ bool shell_ui_show_confirm(const ui_confirm_opts_t *opts, ui_confirm_cb_t cb, vo
 }
 void shell_ui_close_confirm(void) {}
 bool shell_ui_is_confirm_open(void) { return false; }
+bool shell_ui_show_sd_files_modal(const ui_sd_files_opts_t *opts)
+{
+    (void)opts;
+    return false;
+}
+void shell_ui_close_sd_files_modal(void) {}
+bool shell_ui_is_sd_files_modal_open(void) { return false; }
+int shell_ui_get_sd_files_modal_page(void) { return 0; }
+int shell_ui_get_sd_files_modal_page_count(void) { return 1; }
 #endif

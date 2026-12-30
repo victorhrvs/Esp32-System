@@ -11,7 +11,7 @@
 
 #include "shell_ui.h"
 #include "app_manager.h"
-#include "app_example.h"
+#include "app_clock.h"
 #include "app_obd2.h"
 #include "app_trackpad.h"
 #include "ble_service.h"
@@ -208,7 +208,7 @@ static void run_full_ui_cycle(void)
     };
 
     shell_ui_init(&cfg);
-    TEST_ASSERT_TRUE(app_manager_register(app_example_get_desc()));
+    TEST_ASSERT_TRUE(app_manager_register(app_clock_get_desc()));
     TEST_ASSERT_TRUE(app_manager_register(app_obd2_get_desc()));
     TEST_ASSERT_TRUE(app_manager_register(app_trackpad_get_desc()));
     shell_ui_refresh_launcher();
@@ -293,7 +293,7 @@ static void run_full_ui_cycle(void)
     TEST_ASSERT_EQUAL_INT(172, lv_display_get_vertical_resolution(disp));
 
     /* Abertura e saida dos 3 aplicativos */
-    TEST_ASSERT_TRUE(shell_ui_open_app("app_example"));
+    TEST_ASSERT_TRUE(shell_ui_open_app("app_clock"));
     pump_lvgl(5);
     TEST_ASSERT_NOT_NULL(app_manager_get_active());
     shell_ui_exit_app();

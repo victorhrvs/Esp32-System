@@ -1,5 +1,6 @@
 #include "unity.h"
 #include "system_config_storage.h"
+#include "storage_service.h"
 
 TEST_CASE("system_config valida rotacao 0, 90, 180 ou 270", "[storage_service]")
 {
@@ -215,4 +216,39 @@ TEST_CASE("system_config gerencia redes Wi-Fi com limite de 4, upsert e fronteir
     TEST_ASSERT_EQUAL_INT(3, system_config_load_wifi_networks(list, 4));
 
     TEST_ASSERT_TRUE(system_config_clear_wifi_networks());
+}
+
+TEST_CASE("storage_service restaura epoch offline com NVS e nomes de arquivo SD", "[storage_service]")
+{
+    /* NVS rejeita epoch < 2026-01-01 */
+    TEST_ASSERT_FALSE(system_config_save_last_epoch(1000U));
+    TEST_ASSERT_FALSE(system_config_save_last_epoch(1767225599U));
+    TEST_ASSERT_TRUE(system_config_save_last_epoch(1767225600U));
+    TEST_ASSERT_EQUAL_UINT32(1767225600U, system_config_load_last_epoch(0U));
+    /* Ignora regressao e delta < 60s */
+    TEST_ASSERT_TRUE(system_config_save_last_epoch(1767225630U));
+    TEST_ASSERT_EQUAL_UINT32(1767225600U, system_config_load_last_epoch(0U));
+    TEST_ASSERT_TRUE(system_config_save_last_epoch(1767225700U));
+    TEST_ASSERT_EQUAL_UINT32(1767225700U, system_config_load_last_epoch(0U));
+
+    /* Parse de nomes de arquivo */
+    uint32_t ep1 = 0U, ep2 = 0U, ep3 = 0U;
+    TEST_ASSERT_TRUE(storage_service_parse_log_filename_epoch("2026-12-28 08-15-30.csv", &ep1));
+    TEST_ASSERT_TRUE(ep1 >= STORAGE_SERVICE_MIN_VALID_EPOCH);
+    TEST_ASSERT_TRUE(storage_service_parse_log_filename_epoch("/sdcard/2026-12-28 08-15-30 Desligado.csv", &ep2));
+    TEST_ASSERT_EQUAL_UINT32(ep1, ep2);
+    TEST_ASSERT_TRUE(storage_service_parse_log_filename_epoch("obd_20261228_081530.csv.uploaded", &ep3));
+    TEST_ASSERT_EQUAL_UINT32(ep1, ep3);
+
+    /* Rejeita ano < 2026 e datas invalidas */
+    TEST_ASSERT_FALSE(storage_service_parse_log_filename_epoch(NULL, &ep1));
+    TEST_ASSERT_FALSE(storage_service_parse_log_filename_epoch("2025-12-31 23-59-59.csv", &ep1));
+    TEST_ASSERT_FALSE(storage_service_parse_log_filename_epoch("2026-13-01 00-00-00.csv", &ep1));
+    TEST_ASSERT_FALSE(storage_service_parse_log_filename_epoch("obd_unsynced.csv", &ep1));
+
+    /* Selecao max(sd + 1s, nvs) */
+    TEST_ASSERT_EQUAL_UINT32(0U, storage_service_select_restore_epoch(0U, 0U));
+    TEST_ASSERT_EQUAL_UINT32(1767225601U, storage_service_select_restore_epoch(1767225600U, 0U));
+    TEST_ASSERT_EQUAL_UINT32(1767226000U, storage_service_select_restore_epoch(1767225600U, 1767226000U));
+    TEST_ASSERT_EQUAL_UINT32(1767226501U, storage_service_select_restore_epoch(1767226500U, 1767226000U));
 }

@@ -45,7 +45,9 @@ set(EMBEDDED_SOURCES
     "${REPO_ROOT}/components/services/wifi/src/wifi_service.c"
     "${REPO_ROOT}/components/services/phone_sync/src/phone_sync.c"
     "${REPO_ROOT}/components/services/ota_service/src/ota_service.c"
-    "${REPO_ROOT}/apps/app_example/src/app_example.c"
+    "${REPO_ROOT}/apps/app_clock/src/clock_logic.c"
+    "${REPO_ROOT}/apps/app_clock/src/clock_storage.c"
+    "${REPO_ROOT}/apps/app_clock/src/app_clock.c"
     "${REPO_ROOT}/apps/app_obd2/src/obd_storage.c"
     "${REPO_ROOT}/apps/app_obd2/src/efficiency_model.c"
     "${REPO_ROOT}/apps/app_obd2/src/obd_reader.c"
@@ -65,6 +67,11 @@ set(EMBEDDED_SOURCES
     "${REPO_ROOT}/apps/app_twitch/src/twitch_client.c"
     "${REPO_ROOT}/apps/app_twitch/src/twitch_screens.c"
     "${REPO_ROOT}/apps/app_twitch/src/app_twitch.c"
+    "${REPO_ROOT}/apps/app_youtube/src/youtube_proto.c"
+    "${REPO_ROOT}/apps/app_youtube/src/youtube_storage.c"
+    "${REPO_ROOT}/apps/app_youtube/src/youtube_client.c"
+    "${REPO_ROOT}/apps/app_youtube/src/youtube_screens.c"
+    "${REPO_ROOT}/apps/app_youtube/src/app_youtube.c"
 )
 
 add_executable(system_pc_sim
@@ -94,10 +101,11 @@ target_include_directories(system_pc_sim PRIVATE
     "${REPO_ROOT}/components/services/phone_sync/include"
     "${REPO_ROOT}/components/services/ota_service/include"
     "${REPO_ROOT}/components/bench/supermini_bench/include"
-    "${REPO_ROOT}/apps/app_example/include"
+    "${REPO_ROOT}/apps/app_clock/include"
     "${REPO_ROOT}/apps/app_obd2/include"
     "${REPO_ROOT}/apps/app_trackpad/include"
     "${REPO_ROOT}/apps/app_twitch/include"
+    "${REPO_ROOT}/apps/app_youtube/include"
 )
 
 target_compile_definitions(system_pc_sim PRIVATE

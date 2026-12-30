@@ -17,7 +17,7 @@ system/
 │   └── main.c                   # Orquestrador enxuto (boot, NVS, BSP, LVGL, registro de apps)
 │
 ├── apps/                        # Cada aplicativo isolado em sua própria pasta
-│   └── app_example/
+│   └── app_clock/
 │       ├── CMakeLists.txt
 │       ├── include/
 │       ├── src/

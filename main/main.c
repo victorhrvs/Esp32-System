@@ -14,6 +14,8 @@
 #include "esp_timer.h"
 #include "esp_task_wdt.h"
 #include "esp_sleep.h"
+#include "esp_system.h"
+#include "esp_heap_caps.h"
 #include "driver/gpio.h"
 #if !CONFIG_IDF_TARGET_ESP32C6
 #include "driver/rtc_io.h"
@@ -53,10 +55,11 @@ void app_main(void)
 #include "shell_ui.h"
 #include "screen_power.h"
 #include "auto_rotate.h"
-#include "app_example.h"
+#include "app_clock.h"
 #include "app_obd2.h"
 #include "app_trackpad.h"
 #include "app_twitch.h"
+#include "app_youtube.h"
 #include "esp_lcd_touch_axs5106.h"
 #include <stdlib.h>
 #include <time.h>
@@ -72,6 +75,8 @@ static esp_lcd_panel_io_handle_t s_io_handle = NULL;
 static esp_lcd_panel_handle_t s_panel_handle = NULL;
 static esp_lcd_touch_handle_t s_touch_handle = NULL;
 static lv_display_t *s_disp = NULL;
+static lv_indev_t *s_touch_indev = NULL;
+static volatile bool s_touch_indev_disabled = false;
 
 static uint16_t s_boot_rotation = 90U;
 static uint16_t s_current_rotation = 90U;
@@ -365,6 +370,78 @@ static void cb_display_settings_changed(void)
     on_user_activity();
 }
 
+static void set_touch_indev_enabled(bool enabled)
+{
+    if (s_touch_indev == NULL) {
+        return;
+    }
+    if (lvgl_port_lock(50)) {
+        lv_indev_enable(s_touch_indev, enabled);
+        s_touch_indev_disabled = !enabled;
+        lvgl_port_unlock();
+    }
+}
+
+static uint8_t read_raw_touch_count(void)
+{
+    if (s_touch_handle == NULL) {
+        return 0U;
+    }
+    (void)esp_lcd_touch_read_data(s_touch_handle);
+    esp_lcd_touch_point_data_t pt[1];
+    uint8_t cnt = 0U;
+    (void)esp_lcd_touch_get_data(s_touch_handle, pt, &cnt, 1);
+    return cnt;
+}
+
+static void log_system_health_telemetry(void)
+{
+    size_t free_int = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+    size_t min_int = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL);
+    size_t max_blk = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    size_t free_psram = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+    int pwr_hwm = (int)(uxTaskGetStackHighWaterMark(NULL) * sizeof(StackType_t));
+    int obd_hwm = -1;
+    int log_hwm = -1;
+    app_obd2_get_stack_hwm(&obd_hwm, &log_hwm);
+    ESP_LOGI(TAG, "Health: heap_int=%u B min=%u B max_blk=%u B psram=%u B | stack_free(B) pwr=%d obd=%d log=%d",
+             (unsigned)free_int, (unsigned)min_int, (unsigned)max_blk,
+             (unsigned)free_psram, pwr_hwm, obd_hwm, log_hwm);
+}
+
+static void boot_time_sync_task(void *arg)
+{
+    (void)arg;
+    /* Aguarda estabilizacao inicial antes de anunciar BLE para sync silencioso */
+    vTaskDelay(pdMS_TO_TICKS(1500));
+
+    if (!wifi_service_is_time_synced() && !ota_service_is_busy() && !ble_service_hid_mouse_is_active()) {
+        ESP_LOGI(TAG, "Boot time sync: advertising BLE 0xFF50 (up to 15s)...");
+        bool acquired = phone_sync_acquire();
+        uint32_t waited_ms = 0U;
+        while (waited_ms < 15000U) {
+            if (wifi_service_is_time_synced() || ota_service_is_busy() || ble_service_hid_mouse_is_active()) {
+                break;
+            }
+            vTaskDelay(pdMS_TO_TICKS(250));
+            waited_ms += 250U;
+        }
+        if (acquired) {
+            phone_sync_release();
+        }
+        if (wifi_service_is_time_synced()) {
+            ESP_LOGI(TAG, "Boot time sync: synchronized via BLE");
+        }
+    }
+
+    if (!wifi_service_is_time_synced() && !ota_service_is_busy() && !wifi_service_is_softap_active()) {
+        ESP_LOGI(TAG, "Boot time sync: BLE timeout -> triggering SNTP fallback");
+        wifi_service_start_sntp_fallback(0U);
+    }
+
+    vTaskDelete(NULL);
+}
+
 static void enter_light_sleep_until_wake(void)
 {
     if (s_imu_hw_enabled) {
@@ -374,6 +451,7 @@ static void enter_light_sleep_until_wake(void)
     if (s_applied_brightness != 0U) {
         s_applied_brightness = 0U;
         s_screen_on = false;
+        set_touch_indev_enabled(false);
         bsp_display_set_brightness(0U);
     }
 
@@ -430,6 +508,10 @@ static void enter_light_sleep_until_wake(void)
 
 static void enter_deep_sleep_now(void)
 {
+    time_t t_now = time(NULL);
+    if (t_now >= (time_t)STORAGE_SERVICE_MIN_VALID_EPOCH) {
+        (void)system_config_save_last_epoch((uint32_t)t_now);
+    }
     if (s_imu_hw_enabled) {
         bsp_qmi8658_set_enabled(false);
         s_imu_hw_enabled = false;
@@ -458,9 +540,25 @@ static void screen_power_task(void *arg)
 {
     (void)arg;
     (void)esp_task_wdt_add(NULL);
+    uint32_t next_telemetry_ms = now_ms() + 15000U;
+    uint32_t touch_wait_release_ms = 0U;
 
     while (true) {
         uint32_t t = now_ms();
+
+        /* UC-SYS-01: acorda no toque bruto mantendo lv_indev bloqueado ate soltar o dedo */
+        if (!s_screen_on && s_touch_handle != NULL) {
+            if (read_raw_touch_count() > 0U) {
+                touch_wait_release_ms = t;
+                on_user_activity();
+                ESP_LOGI(TAG, "Touch wake (ghost-touch guarded)");
+            }
+        } else if (s_screen_on && s_touch_indev_disabled) {
+            uint8_t cnt = read_raw_touch_count();
+            if (cnt == 0U || (uint32_t)(t - touch_wait_release_ms) >= 2000U) {
+                set_touch_indev_enabled(true);
+            }
+        }
 
         if (bsp_button_poll_home_short_press(t)) {
             ESP_LOGI(TAG, "BOOT/Home short press -> Launcher");
@@ -531,6 +629,11 @@ static void screen_power_task(void *arg)
             bool was_on = s_screen_on;
             s_applied_brightness = pwr_out.target_brightness;
             s_screen_on = (pwr_out.target_brightness > 0U);
+            if (!s_screen_on) {
+                set_touch_indev_enabled(false);
+            } else if (!was_on) {
+                touch_wait_release_ms = eval_now;
+            }
             bsp_display_set_brightness(s_applied_brightness);
             if (was_on != s_screen_on) {
                 ESP_LOGI(TAG, "Backlight -> %s", s_screen_on ? "ON" : "OFF");
@@ -578,6 +681,11 @@ static void screen_power_task(void *arg)
             }
         }
 
+        if ((int32_t)(eval_now - next_telemetry_ms) >= 0) {
+            log_system_health_telemetry();
+            next_telemetry_ms = eval_now + 60000U;
+        }
+
         (void)esp_task_wdt_reset();
         vTaskDelay(pdMS_TO_TICKS(50));
     }
@@ -590,6 +698,8 @@ void app_main(void)
 #else
     ESP_LOGI(TAG, "Booting Waveshare ESP32-S3-Touch-LCD-1.47 Modular System");
 #endif
+    esp_reset_reason_t rr = esp_reset_reason();
+    ESP_LOGI(TAG, "Last reset reason: %s (%d)", system_hal_reset_reason_to_str((int)rr), (int)rr);
 
     (void)setenv("TZ", SYS_TIMEZONE, 1);
     tzset();
@@ -624,6 +734,7 @@ void app_main(void)
     bsp_qmi8658_set_enabled(s_auto_rotation);
     s_imu_hw_enabled = s_auto_rotation;
     (void)storage_service_sdcard_init();
+    (void)storage_service_restore_offline_clock();
     bsp_battery_init();
     bsp_button_init();
     system_hal_init();
@@ -669,7 +780,7 @@ void app_main(void)
             .disp = s_disp,
             .handle = s_touch_handle,
         };
-        (void)lvgl_port_add_touch(&touch_cfg);
+        s_touch_indev = lvgl_port_add_touch(&touch_cfg);
     }
 
     s_last_activity_ms = now_ms();
@@ -704,8 +815,9 @@ void app_main(void)
         /* Registra aplicativos disponíveis (nenhum é iniciado no boot) */
         (void)app_manager_register(app_obd2_get_desc());
         (void)app_manager_register(app_trackpad_get_desc());
-        (void)app_manager_register(app_example_get_desc());
+        (void)app_manager_register(app_clock_get_desc());
         (void)app_manager_register(app_twitch_get_desc());
+        (void)app_manager_register(app_youtube_get_desc());
         shell_ui_refresh_launcher();
         lvgl_port_unlock();
     }
@@ -724,6 +836,8 @@ void app_main(void)
 
     if (has_post_ota_log) {
         (void)ota_service_boot_start_pending_log_server();
+    } else if (xTaskCreate(boot_time_sync_task, "boot_tsync", 4096, NULL, 2, NULL) != pdPASS) {
+        ESP_LOGW(TAG, "Failed to create boot_tsync task");
     }
 }
 

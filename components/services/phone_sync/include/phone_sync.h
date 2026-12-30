@@ -4,6 +4,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stddef.h>
+#include "ble_service.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -57,6 +58,7 @@ bool phone_sync_get_coords(char *lat_out, size_t lat_sz, char *lon_out, size_t l
 /* Telemetria e wake enviados ao AutoMonitor Android */
 void phone_sync_register_telemetry_provider(phone_sync_telemetry_provider_t provider);
 bool phone_sync_notify_obd(const char *csv);
+ble_wake_result_t phone_sync_trigger_wake_ex(void);
 bool phone_sync_trigger_wake(void);
 
 void phone_sync_reset_for_test(void);

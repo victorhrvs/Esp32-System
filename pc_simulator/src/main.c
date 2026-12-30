@@ -15,13 +15,16 @@
 #include "launcher_screen.h"
 #include "hid_input.h"
 #include "app_manager.h"
-#include "app_example.h"
+#include "app_clock.h"
+#include "clock_storage.h"
 #include "app_obd2.h"
 #include "obd_reader.h"
 #include "app_trackpad.h"
 #include "trackpad_storage.h"
 #include "app_twitch.h"
 #include "twitch_storage.h"
+#include "app_youtube.h"
+#include "youtube_storage.h"
 #include "phone_sync.h"
 #include "system_info_screen.h"
 #include "ui_keyboard.h"
@@ -316,6 +319,133 @@ static int run_twitch_e2e_test(void)
         return 1;
     }
     twitch_storage_reset_for_test();
+    return 0;
+}
+
+static int run_youtube_e2e_test(void)
+{
+    youtube_storage_reset_for_test();
+    shell_ui_handle_home_button();
+    run_frames(2);
+
+    if (!shell_ui_open_app("app_youtube") || !app_youtube_is_running()) {
+        fprintf(stderr, "FAIL: app_youtube failed to open\n");
+        return 1;
+    }
+    if (wifi_service_get_refcount() != 1) {
+        fprintf(stderr, "FAIL: app_youtube expected wifi refcount=1 got %d\n",
+                wifi_service_get_refcount());
+        return 1;
+    }
+    run_frames(4);
+
+    /* Vai para Pag. 2 (Chat Ao Vivo) e alimenta JSON InnerTube fragmentado (com isca em responseContext) */
+    shell_ui_goto_col(2);
+    run_frames(2);
+    static const char *const k_hdr =
+        "{\"responseContext\":{\"renderers\":[\"liveChatTextMessageRenderer\",\"liveChatPaidMessageRenderer\"]},"
+        "\"continuationContents\":{\"liveChatContinuation\":{\"actions\":[";
+    if (!app_youtube_inject_mock_json_chunk(k_hdr, strlen(k_hdr))) {
+        fprintf(stderr, "FAIL: app_youtube_inject_mock_json_chunk header failed\n");
+        return 1;
+    }
+    for (int i = 0; i < 30; i++) {
+        char item[280];
+        int n;
+        if (i == 0) {
+            n = snprintf(item, sizeof(item),
+                         "{\"addChatItemAction\":{\"item\":{\"liveChatPaidMessageRenderer\":{"
+                         "\"id\":\"p%d\",\"authorName\":{\"simpleText\":\"@Apoiador\"},"
+                         "\"purchaseAmountText\":{\"simpleText\":\"R$ 10,00\"},"
+                         "\"message\":{\"runs\":[{\"text\":\"A\\u00e7\\u00e3o #0\"}]}}}}}",
+                         i);
+        } else {
+            n = snprintf(item, sizeof(item),
+                         ",{\"addChatItemAction\":{\"item\":{\"liveChatTextMessageRenderer\":{"
+                         "\"id\":\"m%d\",\"authorName\":{\"simpleText\":\"@User%d\"},"
+                         "\"authorBadges\":[{\"liveChatAuthorBadgeRenderer\":{\"icon\":{\"iconType\":\"%s\"}}}],"
+                         "\"message\":{\"runs\":[{\"text\":\"Ol\\u00e1 çÇ áéíóú %d\"}]}}}}}",
+                         i, i, (i % 5 == 0) ? "MODERATOR" : "NORMAL", i);
+        }
+        /* Divide cada item em 2 fragmentos arbitrarios para validar streaming */
+        size_t half = (size_t)n / 2U;
+        if (!app_youtube_inject_mock_json_chunk(item, half) ||
+            !app_youtube_inject_mock_json_chunk(item + half, (size_t)n - half)) {
+            fprintf(stderr, "FAIL: app_youtube_inject_mock_json_chunk failed at %d\n", i);
+            return 1;
+        }
+        if ((i % 8) == 7) {
+            run_frames(8);
+        }
+    }
+    static const char *const k_ftr = "]}}}";
+    (void)app_youtube_inject_mock_json_chunk(k_ftr, strlen(k_ftr));
+    run_frames(10);
+    if (app_youtube_get_feed_count() != YT_MAX_FEED_MSGS) {
+        fprintf(stderr, "FAIL: app_youtube feed count expected %d got %d\n",
+                YT_MAX_FEED_MSGS, app_youtube_get_feed_count());
+        return 1;
+    }
+
+    /* Rotacao (0° e 90°) deve preservar as ultimas 24 mensagens no chat ativo */
+    pc_mocks_set_rotation(0U);
+    run_frames(4);
+    if (app_youtube_get_feed_count() != YT_MAX_FEED_MSGS) {
+        fprintf(stderr, "FAIL: app_youtube lost messages after rotating to portrait (got %d)\n",
+                app_youtube_get_feed_count());
+        pc_mocks_set_rotation(90U);
+        return 1;
+    }
+    pc_mocks_set_rotation(90U);
+    run_frames(4);
+    if (app_youtube_get_feed_count() != YT_MAX_FEED_MSGS) {
+        fprintf(stderr, "FAIL: app_youtube lost messages after rotating back to landscape (got %d)\n",
+                app_youtube_get_feed_count());
+        return 1;
+    }
+
+    /* Config. YouTube: cicla Tamanho da fonte (MEDIUM -> LARGE -> SMALL -> MEDIUM) e valida persistencia */
+    shell_ui_push_subscreen(SHELL_SUBSCREEN_APP_SETTINGS);
+    run_frames(2);
+    if (app_youtube_get_font_size() != YT_FONT_MEDIUM) {
+        fprintf(stderr, "FAIL: expected default YouTube font MEDIUM got %d\n",
+                (int)app_youtube_get_font_size());
+        return 1;
+    }
+    send_hid_key(HID_ACTION_DOWN); /* 0 = Tamanho da fonte */
+    send_hid_key(HID_ACTION_ENTER);
+    run_frames(2);
+    if (app_youtube_get_font_size() != YT_FONT_LARGE ||
+        youtube_storage_load_font_size() != YT_FONT_LARGE) {
+        fprintf(stderr, "FAIL: YouTube font expected LARGE got %d\n", (int)app_youtube_get_font_size());
+        return 1;
+    }
+    send_hid_key(HID_ACTION_ENTER);
+    run_frames(2);
+    if (app_youtube_get_font_size() != YT_FONT_SMALL ||
+        youtube_storage_load_font_size() != YT_FONT_SMALL) {
+        fprintf(stderr, "FAIL: YouTube font expected SMALL got %d\n", (int)app_youtube_get_font_size());
+        return 1;
+    }
+    send_hid_key(HID_ACTION_ENTER);
+    run_frames(2);
+    if (app_youtube_get_font_size() != YT_FONT_MEDIUM ||
+        youtube_storage_load_font_size() != YT_FONT_MEDIUM) {
+        fprintf(stderr, "FAIL: YouTube font expected MEDIUM got %d\n", (int)app_youtube_get_font_size());
+        return 1;
+    }
+    shell_ui_pop_subscreen();
+    run_frames(2);
+
+    /* Sai do app e valida liberacao completa de Wi-Fi */
+    shell_ui_handle_home_button();
+    run_frames(4);
+    if (app_youtube_is_running() || wifi_service_get_refcount() != 0) {
+        fprintf(stderr, "FAIL: exiting app_youtube did not release resources (run=%d wifi_ref=%d)\n",
+                (int)app_youtube_is_running(), wifi_service_get_refcount());
+        return 1;
+    }
+    youtube_storage_reset_for_test();
     return 0;
 }
 
@@ -661,6 +791,95 @@ static int run_keyboard_and_wifi_e2e_test(lv_display_t *disp)
         return 1;
     }
 
+    /* 6b. Feedback visual de toque: sem repeticao em letras, deslize entre teclas, cancela fora e repeat so no Backspace */
+    memset(&res, 0, sizeof(res));
+    (void)shell_ui_show_keyboard(&opts_text, kbd_test_cb, &res);
+    run_frames(2);
+    lv_indev_t *kbd_ptr = lv_indev_create();
+    lv_indev_set_type(kbd_ptr, LV_INDEV_TYPE_POINTER);
+    lv_indev_set_read_cb(kbd_ptr, sim_ptr_read_cb);
+
+    /* Segurar 'q' por ~560 ms (> long_press_time 400 ms) -> preview 'q', NAO pode repetir/digitar */
+    sim_ptr_step(kbd_ptr, true, 20, 54, 35);
+    if (!ui_keyboard_is_preview_visible() ||
+        strcmp(ui_keyboard_get_preview_text(), "q") != 0 ||
+        strcmp(ui_keyboard_get_text(), "") != 0) {
+        fprintf(stderr, "FAIL: keyboard hold on 'q' unexpected (vis=%d prev='%s' txt='%s')\n",
+                (int)ui_keyboard_is_preview_visible(),
+                ui_keyboard_get_preview_text(),
+                ui_keyboard_get_text());
+        lv_indev_delete(kbd_ptr);
+        shell_ui_close_keyboard();
+        return 1;
+    }
+    /* Deslizar com o dedo pressionado: 'q' -> 'w' -> 'e' e soltar em 'e' -> digita 'e' */
+    sim_ptr_step(kbd_ptr, true, 52, 54, 2);
+    if (!ui_keyboard_is_preview_visible() ||
+        strcmp(ui_keyboard_get_preview_text(), "w") != 0 ||
+        strcmp(ui_keyboard_get_text(), "") != 0) {
+        fprintf(stderr, "FAIL: keyboard slide to 'w' failed (vis=%d prev='%s' txt='%s')\n",
+                (int)ui_keyboard_is_preview_visible(),
+                ui_keyboard_get_preview_text(),
+                ui_keyboard_get_text());
+        lv_indev_delete(kbd_ptr);
+        shell_ui_close_keyboard();
+        return 1;
+    }
+    sim_ptr_step(kbd_ptr, true, 84, 54, 2);
+    if (!ui_keyboard_is_preview_visible() ||
+        strcmp(ui_keyboard_get_preview_text(), "e") != 0 ||
+        strcmp(ui_keyboard_get_text(), "") != 0) {
+        fprintf(stderr, "FAIL: keyboard slide to 'e' failed (vis=%d prev='%s' txt='%s')\n",
+                (int)ui_keyboard_is_preview_visible(),
+                ui_keyboard_get_preview_text(),
+                ui_keyboard_get_text());
+        lv_indev_delete(kbd_ptr);
+        shell_ui_close_keyboard();
+        return 1;
+    }
+    sim_ptr_step(kbd_ptr, false, 84, 54, 2);
+    if (ui_keyboard_is_preview_visible() || strcmp(ui_keyboard_get_text(), "e") != 0) {
+        fprintf(stderr, "FAIL: keyboard release on 'e' failed (vis=%d txt='%s')\n",
+                (int)ui_keyboard_is_preview_visible(), ui_keyboard_get_text());
+        lv_indev_delete(kbd_ptr);
+        shell_ui_close_keyboard();
+        return 1;
+    }
+    /* Deslizar para fora da matriz (barra superior) e soltar -> cancela digitacao */
+    sim_ptr_step(kbd_ptr, true, 20, 54, 2);
+    sim_ptr_step(kbd_ptr, true, 160, 16, 2);
+    if (ui_keyboard_is_preview_visible()) {
+        fprintf(stderr, "FAIL: keyboard slide outside matrix kept preview visible\n");
+        lv_indev_delete(kbd_ptr);
+        shell_ui_close_keyboard();
+        return 1;
+    }
+    sim_ptr_step(kbd_ptr, false, 160, 16, 2);
+    if (strcmp(ui_keyboard_get_text(), "e") != 0) {
+        fprintf(stderr, "FAIL: keyboard slide outside matrix typed char (txt='%s')\n",
+                ui_keyboard_get_text());
+        lv_indev_delete(kbd_ptr);
+        shell_ui_close_keyboard();
+        return 1;
+    }
+    /* Segurar Backspace -> DEVE repetir e apagar multiplos caracteres */
+    shell_ui_handle_text_input('a');
+    shell_ui_handle_text_input('b');
+    shell_ui_handle_text_input('c');
+    shell_ui_handle_text_input('d');
+    sim_ptr_step(kbd_ptr, true, 290, 119, 55);
+    sim_ptr_step(kbd_ptr, false, 290, 119, 2);
+    if (strlen(ui_keyboard_get_text()) > 3U) {
+        fprintf(stderr, "FAIL: keyboard Backspace hold did not repeat (txt='%s')\n",
+                ui_keyboard_get_text());
+        lv_indev_delete(kbd_ptr);
+        shell_ui_close_keyboard();
+        return 1;
+    }
+    lv_indev_delete(kbd_ptr);
+    shell_ui_close_keyboard();
+    run_frames(2);
+
     /* 7. Modo Vertical (0 deg, 172x320): TEXT rotaciona para 320x172 e restaura; NUMBER fica 172x320 */
     pc_mocks_set_rotation(0U);
     run_frames(3);
@@ -888,23 +1107,35 @@ static int run_hid_e2e_test(void)
     send_hid_key(HID_ACTION_BACK);
     run_frames(2);
 
-    /* Pag 2 (col 1) -> primeiro card = Exemplo -> ENTER */
+    /* Pag 2 (col 1) -> primeiro card = Relogio -> ENTER */
     send_hid_key(HID_ACTION_PAGE_NEXT);
     run_frames(2);
     send_hid_key(HID_ACTION_DOWN);
     send_hid_key(HID_ACTION_ENTER);
     run_frames(3);
-    if (!app_example_is_running() || shell_ui_get_current_col() != 1) {
+    if (!app_clock_is_running() || shell_ui_get_current_col() != 1) {
         fprintf(stderr, "FAIL: ENTER on focused Launcher card did not open app (running=%d col=%d)\n",
-                (int)app_example_is_running(), shell_ui_get_current_col());
+                (int)app_clock_is_running(), shell_ui_get_current_col());
         return 1;
     }
 
-    /* 3. Hierarquia BACK: pag 2 -> pag 1 -> Sair? -> BACK volta ao app -> Sair? -> ENTER sai */
+    /* 3. Hierarquia BACK: pag 3 -> pag 2 -> pag 1 -> Sair? -> BACK volta ao app -> Sair? -> ENTER sai */
     send_hid_key(HID_ACTION_PAGE_NEXT);
     run_frames(2);
     if (shell_ui_get_current_col() != 2) {
         fprintf(stderr, "FAIL: PAGE_NEXT did not advance to col 2 (got %d)\n", shell_ui_get_current_col());
+        return 1;
+    }
+    send_hid_key(HID_ACTION_PAGE_NEXT);
+    run_frames(2);
+    if (shell_ui_get_current_col() != 3) {
+        fprintf(stderr, "FAIL: PAGE_NEXT did not advance to col 3 (got %d)\n", shell_ui_get_current_col());
+        return 1;
+    }
+    send_hid_key(HID_ACTION_BACK);
+    run_frames(2);
+    if (shell_ui_get_current_col() != 2) {
+        fprintf(stderr, "FAIL: BACK on col 3 should go to col 2 (got %d)\n", shell_ui_get_current_col());
         return 1;
     }
     send_hid_key(HID_ACTION_BACK);
@@ -915,36 +1146,36 @@ static int run_hid_e2e_test(void)
     }
     send_hid_key(HID_ACTION_BACK);
     run_frames(2);
-    if (shell_ui_get_current_col() != 0 || !app_example_is_running()) {
+    if (shell_ui_get_current_col() != 0 || !app_clock_is_running()) {
         fprintf(stderr, "FAIL: BACK on col 1 must open Exit Confirm keeping app running (col=%d running=%d)\n",
-                shell_ui_get_current_col(), (int)app_example_is_running());
+                shell_ui_get_current_col(), (int)app_clock_is_running());
         return 1;
     }
     send_hid_key(HID_ACTION_BACK);
     run_frames(2);
-    if (shell_ui_get_current_col() != 1 || !app_example_is_running()) {
+    if (shell_ui_get_current_col() != 1 || !app_clock_is_running()) {
         fprintf(stderr, "FAIL: BACK on Exit Confirm must return to app without stopping (col=%d running=%d)\n",
-                shell_ui_get_current_col(), (int)app_example_is_running());
+                shell_ui_get_current_col(), (int)app_clock_is_running());
         return 1;
     }
     send_hid_key(HID_ACTION_BACK);
     run_frames(2);
     send_hid_key(HID_ACTION_ENTER);
     run_frames(3);
-    if (app_example_is_running() || shell_ui_get_current_col() != 0) {
+    if (app_clock_is_running() || shell_ui_get_current_col() != 0) {
         fprintf(stderr, "FAIL: ENTER on Exit Confirm must exit app to Launcher (running=%d col=%d)\n",
-                (int)app_example_is_running(), shell_ui_get_current_col());
+                (int)app_clock_is_running(), shell_ui_get_current_col());
         return 1;
     }
 
-    /* 4. System Info: Configuracoes + 10 itens somente-leitura + Brilho slider = 12 */
+    /* 4. System Info: Configuracoes + 11 itens somente-leitura (inclui Ultimo Reset) + Brilho slider = 13 */
     shell_ui_goto_col(shell_ui_get_total_cols() - 1);
     run_frames(3);
     bool orig_autorec = ble_service_get_auto_reconnect();
     (void)ble_service_set_auto_reconnect(false);
 
-    if (shell_ui_get_focus_count() != 12) {
-        fprintf(stderr, "FAIL: System Info expected 12 focus items got %d\n",
+    if (shell_ui_get_focus_count() != 13) {
+        fprintf(stderr, "FAIL: System Info expected 13 focus items got %d\n",
                 shell_ui_get_focus_count());
         (void)ble_service_set_auto_reconnect(orig_autorec);
         return 1;
@@ -1228,16 +1459,16 @@ static int run_hid_e2e_test(void)
     run_frames(3);
     send_hid_key(HID_ACTION_UP);
     run_frames(1);
-    if (shell_ui_get_focus_index() != 11) {
-        fprintf(stderr, "FAIL: UP from no-focus on System Info expected slider index 11 got %d\n",
+    if (shell_ui_get_focus_index() != 12) {
+        fprintf(stderr, "FAIL: UP from no-focus on System Info expected slider index 12 got %d\n",
                 shell_ui_get_focus_index());
         pc_mocks_set_brightness(orig_b, true);
         return 1;
     }
     send_hid_key(HID_ACTION_DOWN);
     run_frames(1);
-    if (shell_ui_get_focus_index() != 11) {
-        fprintf(stderr, "FAIL: DOWN at bottom should stay at index 11 (got %d)\n",
+    if (shell_ui_get_focus_index() != 12) {
+        fprintf(stderr, "FAIL: DOWN at bottom should stay at index 12 (got %d)\n",
                 shell_ui_get_focus_index());
         pc_mocks_set_brightness(orig_b, true);
         return 1;
@@ -1272,11 +1503,11 @@ static int run_hid_e2e_test(void)
         pc_mocks_set_brightness(orig_b, true);
         return 1;
     }
-    /* UP sobe do slider (11) para Configuracoes (10) */
+    /* UP sobe do slider (12) para Ultimo Reset (11) */
     send_hid_key(HID_ACTION_UP);
     run_frames(1);
-    if (shell_ui_get_focus_index() != 10) {
-        fprintf(stderr, "FAIL: UP from slider expected Configuracoes index 10 got %d\n",
+    if (shell_ui_get_focus_index() != 11) {
+        fprintf(stderr, "FAIL: UP from slider expected Ultimo Reset index 11 got %d\n",
                 shell_ui_get_focus_index());
         pc_mocks_set_brightness(orig_b, true);
         return 1;
@@ -1349,9 +1580,9 @@ static int run_pointer_swipe_over_buttons_test(void)
 
     /* 1. Swipe left starting ON TOP of Launcher Settings card (card 2 @ X=262) */
     sim_ptr_drag(indev, 262, 90, 120, 90, 6);
-    if (app_example_is_running() || shell_ui_get_current_col() != 1) {
+    if (app_clock_is_running() || shell_ui_get_current_col() != 1) {
         fprintf(stderr, "FAIL: swipe over Launcher card failed (running=%d col=%d)\n",
-                (int)app_example_is_running(), shell_ui_get_current_col());
+                (int)app_clock_is_running(), shell_ui_get_current_col());
         lv_indev_delete(indev);
         return 1;
     }
@@ -1375,7 +1606,7 @@ static int run_pointer_swipe_over_buttons_test(void)
     }
     pc_mocks_set_brightness(orig_brightness, true);
 
-    /* 3. Swipe right returns 1 col, then go to col 0 and tap card "Exemplo" */
+    /* 3. Swipe right returns 1 col, then go to col 0 and tap card "Relógio" */
     sim_ptr_drag(indev, 80, 89, 200, 89, 5);
     if (shell_ui_get_current_col() != sys_col - 1) {
         fprintf(stderr, "FAIL: swipe right from System Info failed (col=%d expected=%d)\n",
@@ -1383,47 +1614,47 @@ static int run_pointer_swipe_over_buttons_test(void)
         lv_indev_delete(indev);
         return 1;
     }
-    shell_ui_goto_col(1); /* Pagina 2: Exemplo @ X=109, Twitch @ X=211 */
+    shell_ui_goto_col(1); /* Pagina 2: Relogio @ X=58, Twitch @ X=160, YouTube @ X=262 */
     run_frames(2);
-    sim_ptr_step(indev, true, 109, 90, 2);
-    sim_ptr_step(indev, true, 112, 91, 1); /* 3 px jitter: still a click */
-    sim_ptr_step(indev, false, 112, 91, 3);
-    if (!app_example_is_running() || shell_ui_get_current_col() != 1) {
+    sim_ptr_step(indev, true, 58, 90, 2);
+    sim_ptr_step(indev, true, 61, 91, 1); /* 3 px jitter: still a click */
+    sim_ptr_step(indev, false, 61, 91, 3);
+    if (!app_clock_is_running() || shell_ui_get_current_col() != 1) {
         fprintf(stderr, "FAIL: normal tap on Launcher card did not open app (running=%d col=%d)\n",
-                (int)app_example_is_running(), shell_ui_get_current_col());
+                (int)app_clock_is_running(), shell_ui_get_current_col());
         lv_indev_delete(indev);
         return 1;
     }
 
-    /* 4. Exact video bug: swipe left ON TOP of "Sair de Exemplo?" card must return to app col 1 */
+    /* 4. Exact video bug: swipe left ON TOP of "Sair de Relógio?" card must return to app col 1 */
     shell_ui_goto_col(0);
     run_frames(3);
     sim_ptr_drag(indev, 220, 86, 100, 86, 6);
-    if (!app_example_is_running() || shell_ui_get_current_col() != 1) {
+    if (!app_clock_is_running() || shell_ui_get_current_col() != 1) {
         fprintf(stderr, "FAIL: swipe left over Exit card broke (running=%d col=%d)\n",
-                (int)app_example_is_running(), shell_ui_get_current_col());
+                (int)app_clock_is_running(), shell_ui_get_current_col());
         lv_indev_delete(indev);
         return 1;
     }
 
-    /* 5. Single-frame fast flick over "Sair de Exemplo?" card */
+    /* 5. Single-frame fast flick over "Sair de Relógio?" card */
     shell_ui_goto_col(0);
     run_frames(3);
     sim_ptr_step(indev, true, 220, 86, 1);
     sim_ptr_step(indev, false, 100, 86, 2);
-    if (!app_example_is_running() || shell_ui_get_current_col() != 1) {
+    if (!app_clock_is_running() || shell_ui_get_current_col() != 1) {
         fprintf(stderr, "FAIL: fast flick over Exit card broke (running=%d col=%d)\n",
-                (int)app_example_is_running(), shell_ui_get_current_col());
+                (int)app_clock_is_running(), shell_ui_get_current_col());
         lv_indev_delete(indev);
         return 1;
     }
 
-    /* 6. Swipe left starting ON TOP of app button "+Passo" must NOT change step */
-    uint32_t step_before = app_example_get_step();
-    sim_ptr_drag(indev, 212, 145, 90, 145, 6);
-    if (app_example_get_step() != step_before || shell_ui_get_current_col() != 2) {
-        fprintf(stderr, "FAIL: swipe over +Passo button failed (step=%lu->%lu col=%d)\n",
-                (unsigned long)step_before, (unsigned long)app_example_get_step(),
+    /* 6. Swipe left starting ON TOP of clickable Clock face must NOT toggle Digital<->Analog */
+    clock_face_style_t face_before = app_clock_get_face_style();
+    sim_ptr_drag(indev, 160, 90, 40, 90, 6);
+    if (app_clock_get_face_style() != face_before || shell_ui_get_current_col() != 2) {
+        fprintf(stderr, "FAIL: swipe over Clock face failed (face=%d->%d col=%d)\n",
+                (int)face_before, (int)app_clock_get_face_style(),
                 shell_ui_get_current_col());
         lv_indev_delete(indev);
         return 1;
@@ -1523,18 +1754,28 @@ static int run_capture_portrait(const char *dir)
     rc |= save_shot(dir, "07_passkey.bmp");
     shell_ui_hide_passkey_popup();
 
-    /* 8-11. app_example */
-    if (!shell_ui_open_app("app_example")) return 1;
+    /* 8-11b. app_clock */
+    if (!shell_ui_open_app("app_clock")) return 1;
     app_manager_tick(1000);
     app_manager_tick(1000);
     shell_ui_goto_col(0);
     rc |= save_shot(dir, "08_exit_app.bmp");
     shell_ui_goto_col(1);
-    rc |= save_shot(dir, "09_example_p1.bmp");
+    rc |= save_shot(dir, "09_clock_digital.bmp");
+    app_clock_test_toggle_face();
+    run_frames(2);
+    rc |= save_shot(dir, "10_clock_analog.bmp");
+    app_clock_test_toggle_face();
     shell_ui_goto_col(2);
-    rc |= save_shot(dir, "10_example_p2.bmp");
+    app_clock_test_toggle_stopwatch();
+    app_manager_tick(12300);
+    app_clock_test_lap_stopwatch();
+    app_manager_tick(4500);
+    rc |= save_shot(dir, "10b_clock_sw.bmp");
+    shell_ui_goto_col(3);
+    rc |= save_shot(dir, "11_clock_timer.bmp");
     shell_ui_push_subscreen(SHELL_SUBSCREEN_APP_SETTINGS);
-    rc |= save_shot(dir, "11_example_cfg.bmp");
+    rc |= save_shot(dir, "11b_clock_cfg.bmp");
     shell_ui_handle_home_button();
 
     /* 12-15. app_obd2 (sim mode with live data, trail & trip markers) */
@@ -1640,10 +1881,12 @@ static int run_portrait_e2e_test(lv_display_t *disp)
     }
     shell_ui_set_mouse_visible(false);
 
-    /* app_example in portrait */
-    if (!shell_ui_open_app("app_example")) return 1;
+    /* app_clock in portrait */
+    if (!shell_ui_open_app("app_clock")) return 1;
     run_frames(2);
     shell_ui_goto_col(2);
+    run_frames(2);
+    shell_ui_goto_col(3);
     run_frames(2);
     shell_ui_push_subscreen(SHELL_SUBSCREEN_APP_SETTINGS);
     run_frames(2);
@@ -2035,9 +2278,9 @@ static int run_smoke_test(lv_display_t *disp, int initial_zoom)
     shell_ui_navigate_swipe(SHELL_SWIPE_RIGHT);
     run_frames(3);
 
-    /* 2. Launch app_example (opens at Col 1) */
-    if (!shell_ui_open_app("app_example")) {
-        fprintf(stderr, "FAIL: failed opening app_example\n");
+    /* 2. Launch app_clock (opens at Col 1) */
+    if (!shell_ui_open_app("app_clock")) {
+        fprintf(stderr, "FAIL: failed opening app_clock\n");
         return 1;
     }
     run_frames(4);
@@ -2046,39 +2289,41 @@ static int run_smoke_test(lv_display_t *disp, int initial_zoom)
         return 1;
     }
 
-    /* Tick counter before entering Exit warning */
+    /* Tick clock before entering Exit warning */
     app_manager_tick(1000);
     app_manager_tick(1000);
-    uint32_t before_exit_warn = app_example_get_counter();
+    uint32_t before_exit_warn = app_clock_get_tick_count();
     if (before_exit_warn < 2) {
-        fprintf(stderr, "FAIL: counter did not advance\n");
+        fprintf(stderr, "FAIL: clock tick count did not advance\n");
         return 1;
     }
 
     /* 3. Swipe right from Page 1 -> Exit App warning (Col 0) without stopping app */
     shell_ui_navigate_swipe(SHELL_SWIPE_RIGHT);
     run_frames(4);
-    if (shell_ui_get_current_col() != 0 || !app_example_is_running()) {
+    if (shell_ui_get_current_col() != 0 || !app_clock_is_running()) {
         fprintf(stderr, "FAIL: Exit warning must keep app running on col 0\n");
         return 1;
     }
 
-    /* Counter keeps advancing on Exit screen */
+    /* Clock keeps ticking on Exit screen */
     app_manager_tick(1000);
 
-    /* 4. Swipe left returns to app seamlessly with preserved counter */
+    /* 4. Swipe left returns to app seamlessly with preserved tick count */
     shell_ui_navigate_swipe(SHELL_SWIPE_LEFT);
     run_frames(4);
     if (shell_ui_get_current_col() != 1) {
         fprintf(stderr, "FAIL: swipe left from exit should return to col 1\n");
         return 1;
     }
-    if (app_example_get_counter() <= before_exit_warn) {
-        fprintf(stderr, "FAIL: counter did not stay alive across exit warning\n");
+    if (app_clock_get_tick_count() <= before_exit_warn) {
+        fprintf(stderr, "FAIL: clock tick count did not stay alive across exit warning\n");
         return 1;
     }
 
-    /* 5. Page 2 -> System Info -> App Settings */
+    /* 5. Page 2 -> Page 3 -> System Info -> App Settings */
+    shell_ui_navigate_swipe(SHELL_SWIPE_LEFT);
+    run_frames(3);
     shell_ui_navigate_swipe(SHELL_SWIPE_LEFT);
     run_frames(3);
     shell_ui_navigate_swipe(SHELL_SWIPE_LEFT);
@@ -2089,7 +2334,7 @@ static int run_smoke_test(lv_display_t *disp, int initial_zoom)
     /* 6. Home exits cleanly to Launcher and frees app */
     shell_ui_handle_home_button();
     run_frames(4);
-    if (app_example_is_running() || shell_ui_get_current_col() != 0) {
+    if (app_clock_is_running() || shell_ui_get_current_col() != 0) {
         fprintf(stderr, "FAIL: home should exit app and return to Launcher col 0\n");
         return 1;
     }
@@ -2109,8 +2354,8 @@ static int run_smoke_test(lv_display_t *disp, int initial_zoom)
     shell_ui_navigate_swipe(SHELL_SWIPE_RIGHT);
     run_frames(3);
 
-    if (!shell_ui_open_app("app_example")) {
-        fprintf(stderr, "FAIL: cycle 2 failed opening app_example\n");
+    if (!shell_ui_open_app("app_clock")) {
+        fprintf(stderr, "FAIL: cycle 2 failed opening app_clock\n");
         return 1;
     }
     run_frames(4);
@@ -2123,20 +2368,22 @@ static int run_smoke_test(lv_display_t *disp, int initial_zoom)
     run_frames(3);
     shell_ui_navigate_swipe(SHELL_SWIPE_LEFT);
     run_frames(3);
+    shell_ui_navigate_swipe(SHELL_SWIPE_LEFT);
+    run_frames(3);
     shell_ui_push_subscreen(SHELL_SUBSCREEN_APP_SETTINGS);
     run_frames(3);
     shell_ui_handle_home_button();
     run_frames(4);
 
-    /* Open app_example -> OTA stops app, starts SoftAP and keeps screen on */
-    if (!shell_ui_open_app("app_example")) {
-        fprintf(stderr, "FAIL: failed reopening app_example for OTA test\n");
+    /* Open app_clock -> OTA stops app, starts SoftAP and keeps screen on */
+    if (!shell_ui_open_app("app_clock")) {
+        fprintf(stderr, "FAIL: failed reopening app_clock for OTA test\n");
         return 1;
     }
     run_frames(3);
     shell_ui_push_subscreen(SHELL_SUBSCREEN_OTA);
     run_frames(4);
-    if (app_example_is_running()) {
+    if (app_clock_is_running()) {
         fprintf(stderr, "FAIL: opening OTA must stop active app\n");
         return 1;
     }
@@ -2285,9 +2532,35 @@ static int run_smoke_test(lv_display_t *disp, int initial_zoom)
         fprintf(stderr, "FAIL: ACTION_B did not clear OBD priority\n");
         return 1;
     }
-    /* Simulacao em Config. OBD2 + render de todas as paginas */
+    /* Simulacao em Config. OBD2 + modal paginado SD + render de todas as paginas */
     shell_ui_push_subscreen(SHELL_SUBSCREEN_APP_SETTINGS);
     run_frames(2);
+    if (!shell_ui_show_sd_files_modal(&(ui_sd_files_opts_t){ .title = "Logs no SD", .suffix_filter = NULL })) {
+        fprintf(stderr, "FAIL: shell_ui_show_sd_files_modal failed\n");
+        return 1;
+    }
+    run_frames(2);
+    if (!shell_ui_is_sd_files_modal_open() || shell_ui_get_sd_files_modal_page_count() != 2 ||
+        shell_ui_get_sd_files_modal_page() != 0) {
+        fprintf(stderr, "FAIL: SD modal expected open 1/2 (got open=%d page=%d count=%d)\n",
+                (int)shell_ui_is_sd_files_modal_open(),
+                shell_ui_get_sd_files_modal_page(),
+                shell_ui_get_sd_files_modal_page_count());
+        return 1;
+    }
+    send_hid_key(HID_ACTION_PAGE_NEXT);
+    run_frames(2);
+    if (shell_ui_get_sd_files_modal_page() != 1) {
+        fprintf(stderr, "FAIL: SD modal PAGE_NEXT expected page 1 got %d\n",
+                shell_ui_get_sd_files_modal_page());
+        return 1;
+    }
+    send_hid_key(HID_ACTION_BACK);
+    run_frames(2);
+    if (shell_ui_is_sd_files_modal_open()) {
+        fprintf(stderr, "FAIL: SD modal BACK did not close modal\n");
+        return 1;
+    }
     app_obd2_set_sim_mode(true);
     if (!app_manager_wants_keep_screen_on()) {
         fprintf(stderr, "FAIL: app_obd2 sim mode must keep screen on\n");
@@ -2331,6 +2604,72 @@ static int run_smoke_test(lv_display_t *disp, int initial_zoom)
     if (run_twitch_e2e_test() != 0) {
         return 1;
     }
+
+    if (run_youtube_e2e_test() != 0) {
+        return 1;
+    }
+
+    /* Smoke test app_clock features (face toggle, stopwatch, timer flash/dismiss, manual time, SNTP) */
+    clock_storage_reset_for_test();
+    if (!shell_ui_open_app("app_clock")) {
+        fprintf(stderr, "FAIL: app_clock feature test failed to open\n");
+        return 1;
+    }
+    run_frames(2);
+    if (app_clock_get_face_style() != CLOCK_FACE_DIGITAL) {
+        fprintf(stderr, "FAIL: app_clock expected default Digital face\n");
+        return 1;
+    }
+    app_clock_test_toggle_face();
+    run_frames(2);
+    if (app_clock_get_face_style() != CLOCK_FACE_ANALOG) {
+        fprintf(stderr, "FAIL: app_clock failed switching to Analog face\n");
+        return 1;
+    }
+    shell_ui_goto_col(2);
+    run_frames(2);
+    app_clock_test_toggle_stopwatch();
+    app_manager_tick(1500);
+    app_clock_test_lap_stopwatch();
+    if (!app_clock_is_stopwatch_running() || app_clock_get_stopwatch_ms() < 1500) {
+        fprintf(stderr, "FAIL: app_clock stopwatch failed\n");
+        return 1;
+    }
+    app_clock_test_reset_stopwatch();
+    if (app_clock_get_stopwatch_ms() != 0 || app_clock_is_stopwatch_running()) {
+        fprintf(stderr, "FAIL: app_clock stopwatch reset failed\n");
+        return 1;
+    }
+    shell_ui_goto_col(3);
+    run_frames(2);
+    app_clock_test_set_timer_sec(10);
+    app_clock_test_toggle_timer();
+    app_manager_tick(10000);
+    run_frames(2);
+    if (!app_clock_is_timer_finished() || !app_manager_wants_keep_screen_on()) {
+        fprintf(stderr, "FAIL: app_clock timer finish/wake lock failed\n");
+        return 1;
+    }
+    /* HID ENTER dismisses visual alarm */
+    send_hid_key(HID_ACTION_ENTER);
+    run_frames(2);
+    if (app_clock_is_timer_finished()) {
+        fprintf(stderr, "FAIL: app_clock HID ENTER did not dismiss timer alarm\n");
+        return 1;
+    }
+    /* Manual offline time adjust + forced SNTP sync API */
+    if (!clock_time_adjust_hm(1, 5)) {
+        fprintf(stderr, "FAIL: clock_time_adjust_hm failed\n");
+        return 1;
+    }
+    if (!wifi_service_request_sntp_sync_now() || !wifi_service_is_time_synced()) {
+        fprintf(stderr, "FAIL: wifi_service_request_sntp_sync_now failed\n");
+        return 1;
+    }
+    app_manager_tick(250);
+    shell_ui_handle_home_button();
+    run_frames(3);
+    clock_storage_reset_for_test();
 
     /* Valida protocolo da ponte serial SuperMini (@BRIDGE -> phone_sync -> GPS/UI) */
     uint32_t bnow = lv_tick_get();
@@ -2465,8 +2804,9 @@ int main(int argc, char **argv)
     shell_ui_init(&ui_cfg);
     (void)app_manager_register(app_obd2_get_desc());
     (void)app_manager_register(app_trackpad_get_desc());
-    (void)app_manager_register(app_example_get_desc());
+    (void)app_manager_register(app_clock_get_desc());
     (void)app_manager_register(app_twitch_get_desc());
+    (void)app_manager_register(app_youtube_get_desc());
     shell_ui_refresh_launcher();
     pc_mocks_init(disp);
 

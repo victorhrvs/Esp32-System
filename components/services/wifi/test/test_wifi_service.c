@@ -156,6 +156,7 @@ TEST_CASE("wifi_service bloqueia STA com SoftAP ativo e coordena sync de hora", 
     wifi_service_register_time_sync_cb(on_test_time_sync);
 
     TEST_ASSERT_FALSE(wifi_service_is_ble_time_synced());
+    TEST_ASSERT_FALSE(wifi_service_is_time_synced());
     wifi_service_notify_ble_time_synced();
     TEST_ASSERT_TRUE(wifi_service_is_ble_time_synced());
     TEST_ASSERT_TRUE(wifi_service_is_time_synced());
@@ -266,5 +267,39 @@ TEST_CASE("wifi_service faz scan, teste de conexao e prioriza redes NVS", "[wifi
 
     wifi_service_release();
     TEST_ASSERT_TRUE(system_config_clear_wifi_networks());
+    wifi_service_reset_for_test();
+}
+
+TEST_CASE("wifi_service_request_sntp_sync_now dispara sync e bloqueia com SoftAP", "[wifi]")
+{
+    reset_wifi_mocks();
+    s_time_sync_hits = 0;
+    wifi_service_reset_for_test();
+
+    wifi_service_ops_t ops = {
+        .init_stack = mock_init,
+        .deinit_stack = mock_deinit,
+        .connect_sta = mock_connect,
+        .disconnect_sta = mock_disconnect,
+        .start_softap = mock_start_ap,
+        .stop_softap = mock_stop_ap,
+    };
+    wifi_service_set_ops(&ops);
+    wifi_service_register_time_sync_cb(on_test_time_sync);
+
+    /* Bloqueado enquanto SoftAP ativo */
+    TEST_ASSERT_TRUE(wifi_service_acquire());
+    TEST_ASSERT_TRUE(wifi_service_start_softap("ESP32-OTA-E140", "ABCD2345"));
+    TEST_ASSERT_FALSE(wifi_service_request_sntp_sync_now());
+    TEST_ASSERT_EQUAL_INT(0, s_time_sync_hits);
+    TEST_ASSERT_FALSE(wifi_service_is_time_synced());
+    wifi_service_stop_softap();
+    wifi_service_release();
+
+    /* Sucesso fora de SoftAP */
+    TEST_ASSERT_TRUE(wifi_service_request_sntp_sync_now());
+    TEST_ASSERT_TRUE(wifi_service_is_time_synced());
+    TEST_ASSERT_EQUAL_INT(1, s_time_sync_hits);
+
     wifi_service_reset_for_test();
 }

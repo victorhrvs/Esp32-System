@@ -74,9 +74,14 @@ void obd_reader_tick(uint32_t dt_ms);
 /* Funcoes puras testaveis */
 bool obd_reader_is_elm_error(const char *clean);
 bool obd_reader_decode_clean_response(const char *clean, float voltage_offset_v, obd_decoded_pid_t *out);
+bool obd_reader_parse_pid_00_mask(const char *response, uint32_t *out_mask);
+void obd_reader_apply_pid_00_mask(uint32_t mask);
+bool obd_reader_is_pid_supported(uint8_t pid);
+uint8_t obd_reader_select_next_low_priority_pid(void);
 uint8_t obd_reader_select_consumption_priority_pid(uint32_t step);
 float obd_reader_calc_civic_fuel_flow(float map_kpa, float rpm, float iat_c);
 float obd_reader_calc_inst_consumption(float speed_kmh, float rpm, float fuel_flow_l_s);
+int obd_reader_get_stack_hwm_bytes(void);
 
 /* Helpers para testes unitarios */
 void obd_reader_inject_response_for_test(const char *raw_response);

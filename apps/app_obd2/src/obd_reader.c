@@ -2,12 +2,14 @@
 #include "obd_logger.h"
 #include "ble_service.h"
 #include "phone_sync.h"
+#include "system_config_storage.h"
 
 #include <ctype.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include "esp_log.h"
 
 static const char *TAG = "obd_reader";
@@ -34,6 +36,44 @@ typedef enum {
     QUERY_SPEED,
     QUERY_LOW_PRIO,
 } obd_query_state_t;
+
+typedef struct {
+    uint8_t pid;
+    const char *hex_str;
+    const char *desc;
+    bool supported;
+} obd_pid_info_t;
+
+static obd_pid_info_t s_obd_pids[] = {
+    {0x01, "01", "DTCs & Status de Monitores", true},
+    {0x02, "02", "DTC de Freeze Frame", false},
+    {0x03, "03", "Status Sist. Combustivel", true},
+    {0x04, "04", "Engine Load (Carga Calculada)", true},
+    {0x05, "05", "Temp. Fluido Arrefecimento", true},
+    {0x06, "06", "Short Term Fuel Trim", true},
+    {0x07, "07", "Long Term Fuel Trim", true},
+    {0x0B, "0B", "Pressao Coletor (MAP)", true},
+    {0x0C, "0C", "Engine RPM (Giro do Motor)", true},
+    {0x0D, "0D", "Velocidade do Veiculo", true},
+    {0x0E, "0E", "Timing Advance (Ignicao)", true},
+    {0x0F, "0F", "Temp. do Ar de Admissao", true},
+    {0x11, "11", "Throttle Pos (Borboleta)", true},
+    {0x15, "15", "O2 Sensor Voltage (Banco 1)", true},
+    {0x1C, "1C", "OBD Standard Conformance", true},
+    {0x20, "20", "PIDs 21-40 Suportados", true}
+};
+#define OBD_PIDS_COUNT ((int)(sizeof(s_obd_pids) / sizeof(s_obd_pids[0])))
+
+static void restore_default_civic_pids(void)
+{
+    static const bool k_defaults[16] = {
+        true, false, true, true, true, true, true, true,
+        true, true, true, true, true, true, true, true
+    };
+    for (int i = 0; i < OBD_PIDS_COUNT; i++) {
+        s_obd_pids[i].supported = k_defaults[i];
+    }
+}
 
 static bool s_running = false;
 static bool s_connected = false;
@@ -66,6 +106,7 @@ static bool s_awaiting_rsp = false;
 static uint32_t s_last_query_ms = 0U;
 static uint32_t s_last_ecu_ms = 0U;
 static uint32_t s_last_cons_ms = 0U;
+static uint32_t s_last_sim_notify_ms = 0U;
 #if !defined(HOST_TESTING) && !defined(PC_SIMULATOR)
 static uint32_t s_settle_start_ms = 0U;
 static uint32_t s_last_reinit_ms = 0U;
@@ -74,10 +115,13 @@ static bool s_last_query_prio = false;
 static bool s_prio_alt_tick = false;
 static uint32_t s_cons_prio_step = 0U;
 #endif
-static uint8_t s_low_prio_idx = 0U;
+static int s_low_prio_idx = -1;
 
 #if !defined(HOST_TESTING) && !defined(PC_SIMULATOR)
 #include "esp_timer.h"
+#if defined(CONFIG_ESP_TASK_WDT_EN)
+#include "esp_task_wdt.h"
+#endif
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
@@ -202,6 +246,79 @@ bool obd_reader_decode_clean_response(const char *clean, float voltage_offset_v,
     return false;
 }
 
+bool obd_reader_parse_pid_00_mask(const char *response, uint32_t *out_mask)
+{
+    if (response == NULL || out_mask == NULL) {
+        return false;
+    }
+    char clean[OBD_RX_BUF_SIZE];
+    int clen = 0;
+    for (int i = 0; response[i] != '\0' && clen < OBD_RX_BUF_SIZE - 1; i++) {
+        char c = response[i];
+        if (c != ' ' && c != '\r' && c != '\n' && c != '>') {
+            clean[clen++] = (char)toupper((unsigned char)c);
+        }
+    }
+    clean[clen] = '\0';
+
+    const char *ptr = strstr(clean, "4100");
+    if (ptr == NULL) {
+        return false;
+    }
+    ptr += 4;
+    if (strlen(ptr) < 8) {
+        return false;
+    }
+    for (int i = 0; i < 8; i++) {
+        if (!isxdigit((unsigned char)ptr[i])) {
+            return false;
+        }
+    }
+    char hex[9];
+    memcpy(hex, ptr, 8);
+    hex[8] = '\0';
+    *out_mask = (uint32_t)strtoul(hex, NULL, 16);
+    return true;
+}
+
+void obd_reader_apply_pid_00_mask(uint32_t mask)
+{
+    lock_obd();
+    for (int i = 0; i < OBD_PIDS_COUNT; i++) {
+        uint8_t p = s_obd_pids[i].pid;
+        if (p >= 0x01 && p <= 0x20) {
+            s_obd_pids[i].supported = ((mask & (1UL << (32 - p))) != 0U);
+        }
+    }
+    unlock_obd();
+}
+
+bool obd_reader_is_pid_supported(uint8_t pid)
+{
+    for (int i = 0; i < OBD_PIDS_COUNT; i++) {
+        if (s_obd_pids[i].pid == pid) {
+            return s_obd_pids[i].supported;
+        }
+    }
+    return false;
+}
+
+uint8_t obd_reader_select_next_low_priority_pid(void)
+{
+    for (int i = 0; i < OBD_PIDS_COUNT; i++) {
+        s_low_prio_idx = (s_low_prio_idx + 1) % OBD_PIDS_COUNT;
+        obd_pid_info_t *info = &s_obd_pids[s_low_prio_idx];
+        if (info->supported &&
+            info->pid != 0x05 && info->pid != 0x11 &&
+            info->pid != 0x0B && info->pid != 0x0C &&
+            info->pid != 0x0F && info->pid != 0x0D &&
+            info->pid != 0x20 && info->pid != 0x00) {
+            return info->pid;
+        }
+    }
+    return 0x05; /* fallback seguro */
+}
+
 uint8_t obd_reader_select_consumption_priority_pid(uint32_t step)
 {
     uint32_t idx = step % 17U;
@@ -272,6 +389,13 @@ static void process_response_line(const char *response)
         s_last_ecu_ms = obd_now_ms();
         unlock_obd();
         obd_reader_set_car_state(CAR_STATE_ON);
+
+        uint32_t mask = 0U;
+        if (obd_reader_parse_pid_00_mask(clean, &mask)) {
+            obd_reader_apply_pid_00_mask(mask);
+            ESP_LOGI(TAG, "PID 0100 mask decoded: 0x%08lX", (unsigned long)mask);
+            return;
+        }
     }
 
     obd_decoded_pid_t d;
@@ -290,17 +414,33 @@ static void process_response_line(const char *response)
     lock_obd();
     switch (d.pid) {
         case 0x05: s_real.coolant_temp = d.value; unlock_obd();
-                   obd_logger_write_row("05", "Arrefecimento", d.value, "oC"); break;
+                   obd_logger_write_row("05", "Temperatura do fluido de arrefecimento", d.value, "oC"); break;
         case 0x11: s_real.throttle = d.value; s_real.throttle_valid = true; unlock_obd();
-                   obd_logger_write_row("11", "Borboleta", d.value, "%"); break;
+                   obd_logger_write_row("11", "Posicao da borboleta de admissao", d.value, "%"); break;
         case 0x0B: s_real.map = d.value; unlock_obd();
-                   obd_logger_write_row("0B", "MAP", d.value, "kPa"); break;
+                   obd_logger_write_row("0B", "Pressao absoluta do coletor de admissao", d.value, "kPa"); break;
         case 0x0C: s_real.rpm = d.value; unlock_obd();
-                   obd_logger_write_row("0C", "RPM", d.value, "rpm"); break;
+                   obd_logger_write_row("0C", "Giro do Motor (RPM)", d.value, "rpm"); break;
         case 0x0F: s_real.iat = d.value; unlock_obd();
-                   obd_logger_write_row("0F", "IAT", d.value, "oC"); break;
+                   obd_logger_write_row("0F", "Temperatura do ar de admissao", d.value, "oC"); break;
         case 0x0D: s_real.speed_obd = d.value; unlock_obd();
-                   obd_logger_write_row("0D", "Velocidade", d.value, "km/h"); break;
+                   obd_logger_write_row("0D", "Velocidade do veiculo", d.value, "km/h"); break;
+        case 0x01: unlock_obd();
+                   obd_logger_write_row("01", "DTCs e Status de Monitores", d.value, "DTCs"); break;
+        case 0x03: unlock_obd();
+                   obd_logger_write_row("03", "Status do Sistema de Combustivel", d.value, "status"); break;
+        case 0x04: unlock_obd();
+                   obd_logger_write_row("04", "Carga Calculada do Motor", d.value, "%"); break;
+        case 0x06: unlock_obd();
+                   obd_logger_write_row("06", "Ajuste de Combustivel de Curto Prazo (Banco 1)", d.value, "%"); break;
+        case 0x07: unlock_obd();
+                   obd_logger_write_row("07", "Ajuste de Combustivel de Longo Prazo (Banco 1)", d.value, "%"); break;
+        case 0x0E: unlock_obd();
+                   obd_logger_write_row("0E", "Avanco de Ignicao", d.value, "o"); break;
+        case 0x15: unlock_obd();
+                   obd_logger_write_row("15", "Tensao do Sensor de Oxigenio (Banco 1)", d.value, "V"); break;
+        case 0x1C: unlock_obd();
+                   obd_logger_write_row("1C", "Conformidade com Padroes OBD", d.value, "codigo"); break;
         default: unlock_obd(); break;
     }
 }
@@ -366,6 +506,9 @@ static void on_ble_obd_connected(const uint8_t mac[6])
     s_rx_buf[0] = '\0';
     memset(s_cons_buf, 0, sizeof(s_cons_buf));
     s_cons_idx = 0;
+    for (int i = 0; i < OBD_PIDS_COUNT; i++) {
+        s_obd_pids[i].supported = false;
+    }
     unlock_obd();
     ESP_LOGI(TAG, "OBD2 adapter connected");
 }
@@ -391,6 +534,7 @@ static void on_ble_obd_disconnected(void)
     memset(&s_real, 0, sizeof(s_real));
     memset(s_cons_buf, 0, sizeof(s_cons_buf));
     s_cons_idx = 0;
+    restore_default_civic_pids();
     eff_tracker_update(&s_real_eff, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, false, false);
     unlock_obd();
     ESP_LOGI(TAG, "OBD2 adapter disconnected");
@@ -439,17 +583,24 @@ static void send_obd_cmd(const char *cmd)
 
 static void send_low_priority_pid(void)
 {
-    static const char *k_low_cmds[] = { "0101\r", "0103\r", "0104\r", "0106\r", "0107\r", "010E\r", "0115\r", "011C\r" };
-    send_obd_cmd(k_low_cmds[s_low_prio_idx % 8U]);
-    s_low_prio_idx = (uint8_t)((s_low_prio_idx + 1U) % 8U);
+    uint8_t pid = obd_reader_select_next_low_priority_pid();
+    char cmd[12];
+    snprintf(cmd, sizeof(cmd), "01%02X\r", (unsigned)pid);
+    send_obd_cmd(cmd);
 }
 
 static void obd_task(void *arg)
 {
     (void)arg;
     char frame[OBD_RX_BUF_SIZE];
+#if defined(CONFIG_ESP_TASK_WDT_EN)
+    (void)esp_task_wdt_add(NULL);
+#endif
 
     while (!s_stop_req) {
+#if defined(CONFIG_ESP_TASK_WDT_EN)
+        (void)esp_task_wdt_reset();
+#endif
         uint32_t now = obd_now_ms();
 
         while (s_rx_queue != NULL && xQueueReceive(s_rx_queue, frame, 0) == pdTRUE) {
@@ -466,12 +617,20 @@ static void obd_task(void *arg)
             unlock_obd();
         }
 
+        if (s_sim_mode && (s_last_sim_notify_ms == 0U || (now - s_last_sim_notify_ms) >= 500U)) {
+            s_last_sim_notify_ms = now;
+            char csv[96];
+            if (obd_reader_format_phone_csv(csv, sizeof(csv)) > 0) {
+                (void)phone_sync_notify_obd(csv);
+            }
+        }
+
         if (!ble_service_obd_is_ready()) {
             vTaskDelay(pdMS_TO_TICKS(100));
             continue;
         }
 
-        if (s_car_state == CAR_STATE_ON && s_last_ecu_ms != 0U && (now - s_last_ecu_ms) > 15000U) {
+        if (s_car_state == CAR_STATE_ON && s_last_ecu_ms != 0U && (now - s_last_ecu_ms) > 10000U) {
             obd_reader_set_car_state(CAR_STATE_OFF);
         }
         if (s_init_state == OBD_INIT_READY && s_car_state == CAR_STATE_OFF && (now - s_last_reinit_ms) >= 10000U) {
@@ -506,6 +665,7 @@ static void obd_task(void *arg)
                 if (!s_awaiting_rsp) {
                     s_awaiting_rsp = true; s_last_query_ms = now; send_obd_cmd("0100\r");
                 } else if ((now - s_last_query_ms) > 3000U) {
+                    restore_default_civic_pids();
                     s_awaiting_rsp = false; s_settle_start_ms = now; s_init_state = OBD_INIT_SETTLE;
                 }
                 break;
@@ -584,6 +744,9 @@ static void obd_task(void *arg)
         vTaskDelay(pdMS_TO_TICKS(50));
     }
 
+#if defined(CONFIG_ESP_TASK_WDT_EN)
+    (void)esp_task_wdt_delete(NULL);
+#endif
     s_task_handle = NULL;
     vTaskDelete(NULL);
 }
@@ -610,8 +773,10 @@ bool obd_reader_start(const uint8_t target_mac[6], uint32_t passkey, float volta
     s_init_state = OBD_INIT_IDLE;
     s_awaiting_rsp = false;
     s_last_cons_ms = 0U;
+    s_last_sim_notify_ms = 0U;
     s_last_ecu_ms = 0U;
-    s_low_prio_idx = 0U;
+    s_low_prio_idx = -1;
+    restore_default_civic_pids();
     s_running = true;
     unlock_obd();
 
@@ -713,13 +878,44 @@ car_state_t obd_reader_get_car_state(void) { return s_car_state; }
 void obd_reader_set_car_state(car_state_t state)
 {
     lock_obd();
-    bool turned_on = (s_car_state == CAR_STATE_OFF && state == CAR_STATE_ON);
-    s_car_state = state;
-    unlock_obd();
-    if (turned_on) {
-        ESP_LOGI(TAG, "Car turned ON -> triggering Android companion wake");
-        (void)phone_sync_trigger_wake();
+    if (s_car_state == state) {
+        unlock_obd();
+        return;
     }
+    s_car_state = state;
+    bool sim_active = s_sim_mode;
+    if (state == CAR_STATE_ON) {
+        ensure_eff_inited();
+        eff_tracker_reset_trip(&s_real_eff);
+    }
+    unlock_obd();
+
+    obd_logger_clear_active_file();
+
+    if (state == CAR_STATE_ON) {
+        if (!sim_active) {
+            ESP_LOGI(TAG, "Car turned ON -> triggering Android companion wake");
+            (void)phone_sync_trigger_wake();
+        }
+    } else {
+        time_t t_now = time(NULL);
+        if (t_now >= (time_t)1767225600) {
+            (void)system_config_save_last_epoch((uint32_t)t_now);
+        }
+        obd_logger_trigger_pending_uploads();
+    }
+}
+
+int obd_reader_get_stack_hwm_bytes(void)
+{
+#if !defined(HOST_TESTING) && !defined(PC_SIMULATOR)
+    if (s_task_handle == NULL) {
+        return -1;
+    }
+    return (int)(uxTaskGetStackHighWaterMark(s_task_handle) * sizeof(StackType_t));
+#else
+    return -1;
+#endif
 }
 
 bool obd_reader_is_connected(void) { return s_connected; }
@@ -809,4 +1005,7 @@ void obd_reader_reset_for_test(void)
     s_last_query_ms = 0U;
     s_last_ecu_ms = 0U;
     s_last_cons_ms = 0U;
+    s_last_sim_notify_ms = 0U;
+    s_low_prio_idx = -1;
+    restore_default_civic_pids();
 }

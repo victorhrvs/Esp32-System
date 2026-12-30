@@ -65,6 +65,120 @@ size_t ui_keyboard_sanitize_text(ui_keyboard_mode_t mode,
     return w;
 }
 
+void ui_keyboard_calc_preview_rect(int32_t touch_x,
+                                   int32_t touch_y,
+                                   int32_t disp_w,
+                                   int32_t disp_h,
+                                   bool wide_label,
+                                   ui_keyboard_preview_rect_t *out)
+{
+    if (out == NULL) {
+        return;
+    }
+    if (disp_w <= 0) disp_w = 320;
+    if (disp_h <= 0) disp_h = 172;
+
+    int32_t w = wide_label ? 68 : 38;
+    int32_t h = 34;
+    if (w > disp_w - 4) {
+        w = (disp_w > 4) ? (disp_w - 4) : disp_w;
+    }
+    if (h > disp_h - 4) {
+        h = (disp_h > 4) ? (disp_h - 4) : disp_h;
+    }
+
+    int32_t x = touch_x - (w / 2);
+    int32_t max_x = disp_w - w - 2;
+    if (x < 2) x = 2;
+    if (max_x >= 2 && x > max_x) x = max_x;
+
+    int32_t y = touch_y - h - 42;
+    int32_t max_y = disp_h - h - 2;
+    if (y < 2) y = 2;
+    if (max_y >= 2 && y > max_y) y = max_y;
+
+    out->x = x;
+    out->y = y;
+    out->w = w;
+    out->h = h;
+}
+
+uint32_t ui_keyboard_hit_test_grid(int32_t rel_x,
+                                   int32_t rel_y,
+                                   int32_t grid_w,
+                                   int32_t grid_h,
+                                   const char *const *map,
+                                   const uint8_t *widths,
+                                   uint32_t btn_cnt)
+{
+    if (map == NULL || widths == NULL || btn_cnt == 0U || grid_w <= 0 || grid_h <= 0) {
+        return UI_KBD_BTN_NONE;
+    }
+    if (rel_x < 0 || rel_y < 0 || rel_x >= grid_w || rel_y >= grid_h) {
+        return UI_KBD_BTN_NONE;
+    }
+
+    uint32_t row_cnt = 1U;
+    for (uint32_t i = 0U; map[i] != NULL && map[i][0] != '\0'; i++) {
+        if (strcmp(map[i], "\n") == 0) {
+            row_cnt++;
+        }
+    }
+
+    uint32_t target_row = (uint32_t)(((int64_t)rel_y * (int64_t)row_cnt) / (int64_t)grid_h);
+    if (target_row >= row_cnt) {
+        target_row = row_cnt - 1U;
+    }
+
+    uint32_t cur_row = 0U;
+    uint32_t btn_idx = 0U;
+    uint32_t row_start_btn = 0U;
+    uint32_t row_end_btn = 0U;
+    uint32_t row_weight = 0U;
+    bool in_target = (target_row == 0U);
+
+    for (uint32_t i = 0U; map[i] != NULL && map[i][0] != '\0'; i++) {
+        if (strcmp(map[i], "\n") == 0) {
+            if (in_target) {
+                row_end_btn = btn_idx;
+                in_target = false;
+                break;
+            }
+            cur_row++;
+            if (cur_row == target_row) {
+                row_start_btn = btn_idx;
+                in_target = true;
+            }
+            continue;
+        }
+        if (btn_idx >= btn_cnt) {
+            break;
+        }
+        if (in_target) {
+            uint32_t w = (widths[btn_idx] > 0U) ? (uint32_t)widths[btn_idx] : 1U;
+            row_weight += w;
+        }
+        btn_idx++;
+    }
+    if (in_target) {
+        row_end_btn = btn_idx;
+    }
+    if (row_weight == 0U || row_end_btn <= row_start_btn) {
+        return UI_KBD_BTN_NONE;
+    }
+
+    uint32_t acc = 0U;
+    for (uint32_t b = row_start_btn; b < row_end_btn; b++) {
+        uint32_t w = (widths[b] > 0U) ? (uint32_t)widths[b] : 1U;
+        acc += w;
+        int32_t x_end = (int32_t)(((int64_t)acc * (int64_t)grid_w) / (int64_t)row_weight);
+        if (rel_x < x_end || b + 1U == row_end_btn) {
+            return b;
+        }
+    }
+    return UI_KBD_BTN_NONE;
+}
+
 #ifndef HOST_TESTING
 #include "lvgl.h"
 #include "ui_fonts.h"
@@ -88,11 +202,15 @@ static const char *const k_map_lower[] = {
     "123", ",", "Espaco", ".", "OK", ""
 };
 
+#define KBD_CT(w)     ((lv_buttonmatrix_ctrl_t)((w) | LV_BUTTONMATRIX_CTRL_CLICK_TRIG | LV_BUTTONMATRIX_CTRL_NO_REPEAT))
+#define KBD_CT_REP(w) ((lv_buttonmatrix_ctrl_t)((w) | LV_BUTTONMATRIX_CTRL_CLICK_TRIG))
+#define KBD_CT_OK     ((lv_buttonmatrix_ctrl_t)(2 | LV_BUTTONMATRIX_CTRL_CHECKED | LV_BUTTONMATRIX_CTRL_CLICK_TRIG | LV_BUTTONMATRIX_CTRL_NO_REPEAT))
+
 static const lv_buttonmatrix_ctrl_t k_ctrl_lower[] = {
-    1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-    1, 1, 1, 1, 1, 1, 1, 1, 1,
-    2, 1, 1, 1, 1, 1, 1, 1, 2,
-    2, 1, 4, 1, (lv_buttonmatrix_ctrl_t)(2 | LV_BUTTONMATRIX_CTRL_CHECKED),
+    KBD_CT(1), KBD_CT(1), KBD_CT(1), KBD_CT(1), KBD_CT(1), KBD_CT(1), KBD_CT(1), KBD_CT(1), KBD_CT(1), KBD_CT(1),
+    KBD_CT(1), KBD_CT(1), KBD_CT(1), KBD_CT(1), KBD_CT(1), KBD_CT(1), KBD_CT(1), KBD_CT(1), KBD_CT(1),
+    KBD_CT(2), KBD_CT(1), KBD_CT(1), KBD_CT(1), KBD_CT(1), KBD_CT(1), KBD_CT(1), KBD_CT(1), KBD_CT_REP(2),
+    KBD_CT(2), KBD_CT(1), KBD_CT(4), KBD_CT(1), KBD_CT_OK,
 };
 
 static const char *const k_map_upper[] = {
@@ -103,10 +221,10 @@ static const char *const k_map_upper[] = {
 };
 
 static const lv_buttonmatrix_ctrl_t k_ctrl_upper[] = {
-    1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-    1, 1, 1, 1, 1, 1, 1, 1, 1,
-    2, 1, 1, 1, 1, 1, 1, 1, 2,
-    2, 1, 4, 1, (lv_buttonmatrix_ctrl_t)(2 | LV_BUTTONMATRIX_CTRL_CHECKED),
+    KBD_CT(1), KBD_CT(1), KBD_CT(1), KBD_CT(1), KBD_CT(1), KBD_CT(1), KBD_CT(1), KBD_CT(1), KBD_CT(1), KBD_CT(1),
+    KBD_CT(1), KBD_CT(1), KBD_CT(1), KBD_CT(1), KBD_CT(1), KBD_CT(1), KBD_CT(1), KBD_CT(1), KBD_CT(1),
+    KBD_CT(2), KBD_CT(1), KBD_CT(1), KBD_CT(1), KBD_CT(1), KBD_CT(1), KBD_CT(1), KBD_CT(1), KBD_CT_REP(2),
+    KBD_CT(2), KBD_CT(1), KBD_CT(4), KBD_CT(1), KBD_CT_OK,
 };
 
 static const char *const k_map_sym[] = {
@@ -117,10 +235,10 @@ static const char *const k_map_sym[] = {
 };
 
 static const lv_buttonmatrix_ctrl_t k_ctrl_sym[] = {
-    1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-    1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-    1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-    2, 1, 4, 1, (lv_buttonmatrix_ctrl_t)(2 | LV_BUTTONMATRIX_CTRL_CHECKED),
+    KBD_CT(1), KBD_CT(1), KBD_CT(1), KBD_CT(1), KBD_CT(1), KBD_CT(1), KBD_CT(1), KBD_CT(1), KBD_CT(1), KBD_CT(1),
+    KBD_CT(1), KBD_CT(1), KBD_CT(1), KBD_CT(1), KBD_CT(1), KBD_CT(1), KBD_CT(1), KBD_CT(1), KBD_CT(1), KBD_CT(1),
+    KBD_CT(1), KBD_CT(1), KBD_CT(1), KBD_CT(1), KBD_CT(1), KBD_CT(1), KBD_CT(1), KBD_CT(1), KBD_CT(1), KBD_CT_REP(1),
+    KBD_CT(2), KBD_CT(1), KBD_CT(4), KBD_CT(1), KBD_CT_OK,
 };
 
 static const char *const k_map_number[] = {
@@ -131,10 +249,10 @@ static const char *const k_map_number[] = {
 };
 
 static const lv_buttonmatrix_ctrl_t k_ctrl_number[] = {
-    1, 1, 1, 1,
-    1, 1, 1, 1,
-    1, 1, 1, 1,
-    1, 1, (lv_buttonmatrix_ctrl_t)(2 | LV_BUTTONMATRIX_CTRL_CHECKED),
+    KBD_CT(1), KBD_CT(1), KBD_CT(1), KBD_CT_REP(1),
+    KBD_CT(1), KBD_CT(1), KBD_CT(1), KBD_CT(1),
+    KBD_CT(1), KBD_CT(1), KBD_CT(1), KBD_CT(1),
+    KBD_CT(1), KBD_CT(1), KBD_CT_OK,
 };
 
 static const char *const k_map_hex_mac[] = {
@@ -146,11 +264,11 @@ static const char *const k_map_hex_mac[] = {
 };
 
 static const lv_buttonmatrix_ctrl_t k_ctrl_hex_mac[] = {
-    1, 1, 1, 1,
-    1, 1, 1, 1,
-    1, 1, 1, 1,
-    1, 1, 1, 1,
-    1, 1, (lv_buttonmatrix_ctrl_t)(2 | LV_BUTTONMATRIX_CTRL_CHECKED),
+    KBD_CT(1), KBD_CT(1), KBD_CT(1), KBD_CT(1),
+    KBD_CT(1), KBD_CT(1), KBD_CT(1), KBD_CT(1),
+    KBD_CT(1), KBD_CT(1), KBD_CT(1), KBD_CT(1),
+    KBD_CT(1), KBD_CT(1), KBD_CT(1), KBD_CT(1),
+    KBD_CT(1), KBD_CT_REP(1), KBD_CT_OK,
 };
 
 static bool s_open = false;
@@ -160,6 +278,64 @@ static lv_obj_t *s_btnm = NULL;
 static lv_obj_t *s_btn_cancel = NULL;
 static lv_obj_t *s_btn_eye = NULL;
 static lv_obj_t *s_eye_lbl = NULL;
+static lv_obj_t *s_preview = NULL;
+static lv_obj_t *s_preview_lbl = NULL;
+static char s_preview_txt[16] = {0};
+static const char *const *s_active_map = NULL;
+static uint8_t s_active_widths[40];
+static uint32_t s_active_btn_cnt = 0U;
+
+static void hide_touch_preview(void)
+{
+    s_preview_txt[0] = '\0';
+    if (s_preview != NULL) {
+        lv_obj_set_hidden(s_preview, true);
+    }
+}
+
+static void show_touch_preview(lv_indev_t *indev)
+{
+    if (!s_open || s_btnm == NULL || s_preview == NULL || s_preview_lbl == NULL || indev == NULL) {
+        return;
+    }
+    if (lv_indev_get_type(indev) != LV_INDEV_TYPE_POINTER) {
+        return;
+    }
+
+    uint32_t id = lv_buttonmatrix_get_selected_button(s_btnm);
+    if (id == LV_BUTTONMATRIX_BUTTON_NONE) {
+        hide_touch_preview();
+        return;
+    }
+    const char *txt = lv_buttonmatrix_get_button_text(s_btnm, id);
+    if (txt == NULL || txt[0] == '\0') {
+        hide_touch_preview();
+        return;
+    }
+
+    lv_display_t *disp = lv_display_get_default();
+    int32_t dw = (disp != NULL) ? lv_display_get_horizontal_resolution(disp) : 320;
+    int32_t dh = (disp != NULL) ? lv_display_get_vertical_resolution(disp) : 172;
+    lv_point_t pt = {0, 0};
+    lv_indev_get_point(indev, &pt);
+
+    bool wide_label = ((unsigned char)txt[0] < 0x80U && strlen(txt) > 2U);
+    ui_keyboard_preview_rect_t rect;
+    ui_keyboard_calc_preview_rect(pt.x, pt.y, dw, dh, wide_label, &rect);
+
+    lv_obj_set_size(s_preview, rect.w, rect.h);
+    lv_obj_set_pos(s_preview, rect.x, rect.y);
+    lv_obj_set_style_text_font(s_preview_lbl, wide_label ? &ui_font_12 : &ui_font_16, 0);
+    if (strcmp(s_preview_txt, txt) != 0) {
+        size_t n = strlen(txt);
+        if (n >= sizeof(s_preview_txt)) n = sizeof(s_preview_txt) - 1U;
+        memcpy(s_preview_txt, txt, n);
+        s_preview_txt[n] = '\0';
+        lv_label_set_text(s_preview_lbl, s_preview_txt);
+    }
+    lv_obj_set_hidden(s_preview, false);
+    lv_obj_move_foreground(s_preview);
+}
 
 static ui_keyboard_mode_t s_mode = UI_KBD_MODE_TEXT;
 static kbd_text_page_t s_page = KBD_PAGE_LOWER;
@@ -234,8 +410,22 @@ static void apply_matrix_map(void)
         ctrl = k_ctrl_sym;
     }
 
+    uint32_t cnt = 0U;
+    for (uint32_t i = 0U; map[i] != NULL && map[i][0] != '\0'; i++) {
+        if (strcmp(map[i], "\n") == 0) {
+            continue;
+        }
+        if (cnt < (uint32_t)(sizeof(s_active_widths) / sizeof(s_active_widths[0]))) {
+            s_active_widths[cnt] = (uint8_t)(ctrl[cnt] & LV_BUTTONMATRIX_CTRL_WIDTH_15);
+        }
+        cnt++;
+    }
+    s_active_map = map;
+    s_active_btn_cnt = cnt;
+
     lv_buttonmatrix_set_map(s_btnm, (const char *const *)map);
     lv_buttonmatrix_set_ctrl_map(s_btnm, ctrl);
+    hide_touch_preview();
     if (s_hid_focus_vis && s_focus_zone == KBD_FOCUS_MATRIX) {
         lv_buttonmatrix_set_selected_button(s_btnm, 0);
     }
@@ -302,6 +492,42 @@ static void btnm_event_cb(lv_event_t *e)
         return;
     }
     execute_matrix_key(lv_buttonmatrix_get_button_text(btnm, id));
+}
+
+static void btnm_touch_feedback_cb(lv_event_t *e)
+{
+    lv_event_code_t code = lv_event_get_code(e);
+    if (code == LV_EVENT_PRESSED || code == LV_EVENT_PRESSING) {
+        lv_indev_t *indev = lv_event_get_indev(e);
+        if (indev == NULL || lv_indev_get_type(indev) != LV_INDEV_TYPE_POINTER || s_btnm == NULL) {
+            return;
+        }
+        lv_point_t pt = {0, 0};
+        lv_indev_get_point(indev, &pt);
+        lv_area_t coords;
+        lv_obj_get_coords(s_btnm, &coords);
+        const int32_t pad = 2;
+        int32_t grid_w = (coords.x2 - coords.x1 + 1) - (2 * pad);
+        int32_t grid_h = (coords.y2 - coords.y1 + 1) - (2 * pad);
+        uint32_t hit = ui_keyboard_hit_test_grid(pt.x - (coords.x1 + pad),
+                                                 pt.y - (coords.y1 + pad),
+                                                 grid_w,
+                                                 grid_h,
+                                                 s_active_map,
+                                                 s_active_widths,
+                                                 s_active_btn_cnt);
+        uint32_t sel = (hit == UI_KBD_BTN_NONE) ? LV_BUTTONMATRIX_BUTTON_NONE : hit;
+        if (lv_buttonmatrix_get_selected_button(s_btnm) != sel) {
+            lv_buttonmatrix_set_selected_button(s_btnm, sel);
+        }
+        if (sel == LV_BUTTONMATRIX_BUTTON_NONE) {
+            hide_touch_preview();
+        } else {
+            show_touch_preview(indev);
+        }
+    } else if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST || code == LV_EVENT_DEFOCUSED) {
+        hide_touch_preview();
+    }
 }
 
 static void cancel_btn_cb(lv_event_t *e)
@@ -373,6 +599,7 @@ bool ui_keyboard_open(const ui_keyboard_opts_t *opts, ui_keyboard_cb_t cb, void 
     s_btn_cancel = lv_button_create(bar);
     lv_obj_set_size(s_btn_cancel, 28, 26);
     lv_obj_set_style_bg_color(s_btn_cancel, lv_color_make(55, 58, 76), 0);
+    lv_obj_set_style_bg_color(s_btn_cancel, lv_color_make(95, 100, 128), LV_STATE_PRESSED);
     lv_obj_set_style_border_width(s_btn_cancel, 0, 0);
     lv_obj_set_style_radius(s_btn_cancel, 6, 0);
     lv_obj_set_style_shadow_width(s_btn_cancel, 0, 0);
@@ -415,6 +642,7 @@ bool ui_keyboard_open(const ui_keyboard_opts_t *opts, ui_keyboard_cb_t cb, void 
         s_btn_eye = lv_button_create(bar);
         lv_obj_set_size(s_btn_eye, 28, 26);
         lv_obj_set_style_bg_color(s_btn_eye, lv_color_make(45, 52, 70), 0);
+        lv_obj_set_style_bg_color(s_btn_eye, lv_color_make(75, 92, 125), LV_STATE_PRESSED);
         lv_obj_set_style_border_width(s_btn_eye, 0, 0);
         lv_obj_set_style_radius(s_btn_eye, 6, 0);
         lv_obj_set_style_shadow_width(s_btn_eye, 0, 0);
@@ -455,12 +683,49 @@ bool ui_keyboard_open(const ui_keyboard_opts_t *opts, ui_keyboard_cb_t cb, void 
     lv_obj_set_style_border_color(s_btnm, lv_color_make(0, 190, 96), (lv_style_selector_t)(LV_PART_ITEMS | LV_STATE_CHECKED));
     lv_obj_set_style_text_color(s_btnm, lv_color_make(255, 255, 255), (lv_style_selector_t)(LV_PART_ITEMS | LV_STATE_CHECKED));
 
+    /* Destaque forte ao tocar na tecla */
+    lv_obj_set_style_bg_color(s_btnm, lv_color_make(0, 130, 235), (lv_style_selector_t)(LV_PART_ITEMS | LV_STATE_PRESSED));
+    lv_obj_set_style_border_color(s_btnm, lv_color_make(120, 210, 255), (lv_style_selector_t)(LV_PART_ITEMS | LV_STATE_PRESSED));
+    lv_obj_set_style_border_width(s_btnm, 2, (lv_style_selector_t)(LV_PART_ITEMS | LV_STATE_PRESSED));
+    lv_obj_set_style_text_color(s_btnm, lv_color_make(255, 255, 255), (lv_style_selector_t)(LV_PART_ITEMS | LV_STATE_PRESSED));
+    lv_obj_set_style_bg_color(s_btnm, lv_color_make(0, 205, 105), (lv_style_selector_t)(LV_PART_ITEMS | LV_STATE_CHECKED | LV_STATE_PRESSED));
+    lv_obj_set_style_border_color(s_btnm, lv_color_make(150, 255, 195), (lv_style_selector_t)(LV_PART_ITEMS | LV_STATE_CHECKED | LV_STATE_PRESSED));
+    lv_obj_set_style_border_width(s_btnm, 2, (lv_style_selector_t)(LV_PART_ITEMS | LV_STATE_CHECKED | LV_STATE_PRESSED));
+
     /* Contorno azul de foco HID na tecla selecionada */
     lv_obj_set_style_outline_width(s_btnm, 2, (lv_style_selector_t)(LV_PART_ITEMS | LV_STATE_FOCUS_KEY));
     lv_obj_set_style_outline_color(s_btnm, lv_color_make(0, 140, 255), (lv_style_selector_t)(LV_PART_ITEMS | LV_STATE_FOCUS_KEY));
     lv_obj_set_style_outline_pad(s_btnm, 0, (lv_style_selector_t)(LV_PART_ITEMS | LV_STATE_FOCUS_KEY));
 
     lv_obj_add_event_cb(s_btnm, btnm_event_cb, LV_EVENT_VALUE_CHANGED, NULL);
+    lv_obj_add_event_cb(s_btnm, btnm_touch_feedback_cb, LV_EVENT_PRESSED, NULL);
+    lv_obj_add_event_cb(s_btnm, btnm_touch_feedback_cb, LV_EVENT_PRESSING, NULL);
+    lv_obj_add_event_cb(s_btnm, btnm_touch_feedback_cb, LV_EVENT_RELEASED, NULL);
+    lv_obj_add_event_cb(s_btnm, btnm_touch_feedback_cb, LV_EVENT_PRESS_LOST, NULL);
+    lv_obj_add_event_cb(s_btnm, btnm_touch_feedback_cb, LV_EVENT_DEFOCUSED, NULL);
+
+    /* Bolha flutuante de preview ampliado acima do dedo ao tocar */
+    s_preview = lv_obj_create(s_root);
+    lv_obj_set_size(s_preview, 38, 34);
+    lv_obj_set_style_bg_color(s_preview, lv_color_make(24, 42, 74), 0);
+    lv_obj_set_style_bg_opa(s_preview, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_color(s_preview, lv_color_make(0, 175, 255), 0);
+    lv_obj_set_style_border_width(s_preview, 2, 0);
+    lv_obj_set_style_radius(s_preview, 8, 0);
+    lv_obj_set_style_pad_all(s_preview, 0, 0);
+    lv_obj_set_style_shadow_width(s_preview, 8, 0);
+    lv_obj_set_style_shadow_opa(s_preview, LV_OPA_60, 0);
+    lv_obj_set_style_shadow_color(s_preview, lv_color_make(0, 0, 0), 0);
+    lv_obj_set_clickable(s_preview, false);
+    lv_obj_set_scrollable(s_preview, false);
+    lv_obj_set_hidden(s_preview, true);
+
+    s_preview_lbl = lv_label_create(s_preview);
+    lv_label_set_text(s_preview_lbl, "");
+    lv_obj_set_style_text_color(s_preview_lbl, lv_color_make(255, 255, 255), 0);
+    lv_obj_set_style_text_font(s_preview_lbl, &ui_font_16, 0);
+    lv_obj_center(s_preview_lbl);
+    s_preview_txt[0] = '\0';
 
     s_open = true;
     apply_matrix_map();
@@ -498,6 +763,11 @@ void ui_keyboard_close(bool confirmed)
     s_btn_cancel = NULL;
     s_btn_eye = NULL;
     s_eye_lbl = NULL;
+    s_preview = NULL;
+    s_preview_lbl = NULL;
+    s_preview_txt[0] = '\0';
+    s_active_map = NULL;
+    s_active_btn_cnt = 0U;
     s_cb = NULL;
     s_user_data = NULL;
     s_hid_focus_vis = false;
@@ -541,6 +811,22 @@ void ui_keyboard_toggle_password_visibility(void)
     if (s_eye_lbl != NULL) {
         lv_label_set_text(s_eye_lbl, s_pwd_visible ? LV_SYMBOL_EYE_OPEN : LV_SYMBOL_EYE_CLOSE);
     }
+}
+
+bool ui_keyboard_is_preview_visible(void)
+{
+    if (!s_open || s_preview == NULL) {
+        return false;
+    }
+    return !lv_obj_is_hidden(s_preview);
+}
+
+const char *ui_keyboard_get_preview_text(void)
+{
+    if (!ui_keyboard_is_preview_visible()) {
+        return "";
+    }
+    return s_preview_txt;
 }
 
 void ui_keyboard_on_touch_activity(void)
@@ -667,4 +953,6 @@ void ui_keyboard_on_touch_activity(void) {}
 const char *ui_keyboard_get_text(void) { return ""; }
 bool ui_keyboard_is_password_visible(void) { return false; }
 void ui_keyboard_toggle_password_visibility(void) {}
+bool ui_keyboard_is_preview_visible(void) { return false; }
+const char *ui_keyboard_get_preview_text(void) { return ""; }
 #endif

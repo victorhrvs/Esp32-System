@@ -9,6 +9,10 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <stdint.h>
+#if !defined(HOST_TESTING) && !defined(PC_SIMULATOR)
+#include "esp_lvgl_port.h"
+#endif
 
 #ifndef HOST_TESTING
 
@@ -17,6 +21,7 @@ static lv_obj_t *s_voff_lbl = NULL;
 static lv_obj_t *s_mac_lbl = NULL;
 static obd_action_cb_t s_on_changed = NULL;
 static bool s_narrow = false;
+static volatile uint32_t s_screen_gen = 0U;
 
 static void set_status(const char *msg)
 {
@@ -121,34 +126,60 @@ static void clear_prio_cb(lv_event_t *e)
     set_status("Prioridade limpa");
 }
 
+static void on_async_status(const char *msg, bool done, bool ok, void *user_data)
+{
+    (void)done;
+    (void)ok;
+    uint32_t gen = (uint32_t)(uintptr_t)user_data;
+#if !defined(HOST_TESTING) && !defined(PC_SIMULATOR)
+    if (lvgl_port_lock(100)) {
+        if (gen == s_screen_gen && s_status_lbl != NULL && msg != NULL) {
+            lv_label_set_text(s_status_lbl, msg);
+        }
+        lvgl_port_unlock();
+    }
+#else
+    if (gen == s_screen_gen && s_status_lbl != NULL && msg != NULL) {
+        lv_label_set_text(s_status_lbl, msg);
+    }
+#endif
+}
+
 static void list_sd_cb(lv_event_t *e)
 {
     if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
-    char files[128] = "";
-    int count = obd_logger_list_sd_files(files, sizeof(files));
-    char msg[48];
-    snprintf(msg, sizeof(msg), "Logs no SD: %d arquivo(s)", count);
-    set_status(msg);
+    ui_sd_files_opts_t opts = {
+        .title = "Logs no SD",
+        .suffix_filter = NULL,
+    };
+    (void)shell_ui_show_sd_files_modal(&opts);
 }
 
 static void upload_cb(lv_event_t *e)
 {
     if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
-    set_status(obd_logger_trigger_upload() ? "Upload agendado" : "Upload indisponivel");
+    set_status("Iniciando upload...");
+    (void)obd_logger_start_upload_async(on_async_status, (void *)(uintptr_t)s_screen_gen);
 }
 
 static void test_script_cb(lv_event_t *e)
 {
     if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
-    char msg[48] = "";
-    (void)obd_logger_test_apps_script(msg, sizeof(msg));
-    set_status(msg);
+    set_status("Iniciando teste...");
+    (void)obd_logger_start_test_apps_script_async(on_async_status, (void *)(uintptr_t)s_screen_gen);
 }
 
 static void test_wake_cb(lv_event_t *e)
 {
     if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
-    set_status(phone_sync_trigger_wake() ? "Wake Android enviado" : "Falha wake Android");
+    ble_wake_result_t res = phone_sync_trigger_wake_ex();
+    if (res == BLE_WAKE_SENT_GATT) {
+        set_status("Wake enviado (GATT)");
+    } else if (res == BLE_WAKE_ADVERTISING) {
+        set_status("Wake anuncio BLE (30s)");
+    } else {
+        set_status("Falha wake Android");
+    }
 }
 
 static lv_obj_t *make_row(lv_obj_t *list, bool narrow, int32_t h)
@@ -179,6 +210,7 @@ void obd_settings_screen_create(lv_obj_t *parent, obd_action_cb_t on_state_chang
 {
     if (parent == NULL) return;
     obd_settings_screen_destroy();
+    s_screen_gen++;
     s_on_changed = on_state_changed;
 
     lv_display_t *disp = lv_display_get_default();
@@ -311,6 +343,7 @@ void obd_settings_screen_create(lv_obj_t *parent, obd_action_cb_t on_state_chang
 
 void obd_settings_screen_destroy(void)
 {
+    s_screen_gen++;
     s_status_lbl = NULL;
     s_voff_lbl = NULL;
     s_mac_lbl = NULL;

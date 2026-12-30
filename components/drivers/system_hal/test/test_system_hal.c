@@ -47,6 +47,17 @@ TEST_CASE("system_hal detecta carregamento hibrido (USB ou VBAT >= 4.22V)", "[sy
     TEST_ASSERT_TRUE(system_hal_eval_battery_charging(4.22f, true, false));
 }
 
+TEST_CASE("system_hal mapeia esp_reset_reason para strings legiveis", "[system_hal]")
+{
+    TEST_ASSERT_EQUAL_STRING("POWERON", system_hal_reset_reason_to_str(1));
+    TEST_ASSERT_EQUAL_STRING("PANIC", system_hal_reset_reason_to_str(4));
+    TEST_ASSERT_EQUAL_STRING("TASK_WDT", system_hal_reset_reason_to_str(6));
+    TEST_ASSERT_EQUAL_STRING("BROWNOUT", system_hal_reset_reason_to_str(9));
+    TEST_ASSERT_EQUAL_STRING("DEEPSLEEP", system_hal_reset_reason_to_str(8));
+    TEST_ASSERT_EQUAL_STRING("UNKNOWN", system_hal_reset_reason_to_str(0));
+    TEST_ASSERT_EQUAL_STRING("UNKNOWN", system_hal_reset_reason_to_str(99));
+}
+
 #if !defined(HOST_TESTING) && !defined(PC_SIMULATOR)
 TEST_CASE("system_hal hardware real (sem mock) e margem de stack", "[system_hal][hw]")
 {

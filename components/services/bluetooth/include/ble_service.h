@@ -134,11 +134,18 @@ bool ble_service_is_connected(void);
 int ble_service_get_discovered_devices(ble_service_device_t *out_devices, int max_devices);
 
 /* Servidor GATT 0xFF50 para smartphone Android (AutoMonitor) */
+typedef enum {
+    BLE_WAKE_FAILED = 0,
+    BLE_WAKE_SENT_GATT = 1,
+    BLE_WAKE_ADVERTISING = 2,
+} ble_wake_result_t;
+
 void ble_service_register_phone_callbacks(const ble_phone_callbacks_t *cbs);
 bool ble_service_set_phone_server_enabled(bool enabled);
 bool ble_service_is_phone_server_enabled(void);
 bool ble_service_is_phone_connected(void);
 bool ble_service_notify_phone_obd(const char *csv_payload);
+ble_wake_result_t ble_service_trigger_phone_app_wake_ex(void);
 bool ble_service_trigger_phone_app_wake(void);
 
 /* Sessao cliente GATT OBD2 (ELM327) */
@@ -168,6 +175,7 @@ size_t ble_service_format_wake_payload(bool active, uint8_t seq, char *out_buf, 
 void ble_service_build_wake_svc_data(bool active, uint8_t seq, uint8_t out_data[4]);
 bool ble_service_parse_time_payload(const uint8_t *data, size_t len, uint32_t *out_epoch);
 void ble_service_format_static_random_addr(uint8_t addr[6]);
+bool ble_service_is_obd_device_name(const char *name);
 
 /* Helpers para testes/simulador PC */
 void ble_service_inject_mock_hid_report(ble_hid_type_t type,

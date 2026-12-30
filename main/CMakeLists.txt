@@ -10,10 +10,11 @@ set(MAIN_PRIV_REQUIRES
     phone_sync
     ota_service
     core
-    app_example
+    app_clock
     app_obd2
     app_trackpad
     app_twitch
+    app_youtube
     supermini_bench
     esp_lcd_touch_axs5106
     espressif__esp_lvgl_port

@@ -206,6 +206,27 @@ TEST_CASE("ble_service helpers puros OBD2 e wake Android", "[bluetooth]")
     TEST_ASSERT_FALSE(ble_service_parse_time_payload((const uint8_t *)too_old, strlen(too_old), &epoch));
     const char *bad_txt = "abc123";
     TEST_ASSERT_FALSE(ble_service_parse_time_payload((const uint8_t *)bad_txt, strlen(bad_txt), &epoch));
+
+    /* Reconhecimento de nome OBDII / ODBII */
+    TEST_ASSERT_TRUE(ble_service_is_obd_device_name("OBDII"));
+    TEST_ASSERT_TRUE(ble_service_is_obd_device_name("IOS-Vlink ODBII"));
+    TEST_ASSERT_FALSE(ble_service_is_obd_device_name("BT Keyboard"));
+    TEST_ASSERT_FALSE(ble_service_is_obd_device_name(""));
+    TEST_ASSERT_FALSE(ble_service_is_obd_device_name(NULL));
+}
+
+TEST_CASE("ble_service trigger_phone_app_wake_ex diferencia falha, adv e GATT", "[bluetooth]")
+{
+    reset_counters();
+    TEST_ASSERT_EQUAL(BLE_WAKE_FAILED, ble_service_trigger_phone_app_wake_ex());
+    ble_service_ops_t ops = {
+        .init_stack = mock_init,
+        .deinit_stack = mock_deinit,
+    };
+    ble_service_set_ops(&ops);
+    TEST_ASSERT_TRUE(ble_service_set_phone_server_enabled(true));
+    TEST_ASSERT_EQUAL(BLE_WAKE_ADVERTISING, ble_service_trigger_phone_app_wake_ex());
+    ble_service_reset_for_test();
 }
 
 TEST_CASE("ble_service sessao OBD2 e servidor Android retem stack sob demanda", "[bluetooth]")

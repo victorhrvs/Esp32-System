@@ -62,6 +62,9 @@ bool system_config_save_hid_auto_reconnect(bool enabled);
 bool system_config_load_phone_sync_boot(bool default_enabled);
 bool system_config_save_phone_sync_boot(bool enabled);
 
+uint32_t system_config_load_last_epoch(uint32_t default_epoch);
+bool system_config_save_last_epoch(uint32_t epoch_sec);
+
 int system_config_load_paired_hids(system_paired_hid_t *out_list, int max_items);
 bool system_config_upsert_paired_hid(const system_paired_hid_t *item);
 bool system_config_remove_paired_hid(const uint8_t mac[6]);

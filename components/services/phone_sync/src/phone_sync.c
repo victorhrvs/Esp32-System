@@ -327,6 +327,7 @@ void phone_sync_on_time_sync(uint32_t epoch_sec)
     (void)settimeofday(&tv, NULL);
     ESP_LOGI(TAG, "Clock synced from Android: %lu", (unsigned long)epoch_sec);
 #endif
+    (void)system_config_save_last_epoch(epoch_sec);
     wifi_service_notify_ble_time_synced();
 
     void (*cb)(uint32_t) = NULL;
@@ -561,9 +562,14 @@ bool phone_sync_notify_obd(const char *csv)
     return ble_service_notify_phone_obd(csv);
 }
 
+ble_wake_result_t phone_sync_trigger_wake_ex(void)
+{
+    return ble_service_trigger_phone_app_wake_ex();
+}
+
 bool phone_sync_trigger_wake(void)
 {
-    return ble_service_trigger_phone_app_wake();
+    return (phone_sync_trigger_wake_ex() != BLE_WAKE_FAILED);
 }
 
 void phone_sync_reset_for_test(void)

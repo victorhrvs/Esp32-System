@@ -134,6 +134,22 @@ bool shell_ui_show_confirm(const ui_confirm_opts_t *opts, ui_confirm_cb_t cb, vo
 void shell_ui_close_confirm(void);
 bool shell_ui_is_confirm_open(void);
 
+/* Visualizador modal paginado de arquivos do microSD (RAM O(1)) */
+#define SHELL_SD_MODAL_PAGE_SIZE 20
+
+typedef struct {
+    const char *title;
+    const char *suffix_filter; /* opcional, ex.: ".csv" */
+} ui_sd_files_opts_t;
+
+int shell_ui_calc_sd_page_count(int total_items, int page_size);
+int shell_ui_clamp_sd_page(int page, int total_items, int page_size);
+bool shell_ui_show_sd_files_modal(const ui_sd_files_opts_t *opts);
+void shell_ui_close_sd_files_modal(void);
+bool shell_ui_is_sd_files_modal_open(void);
+int shell_ui_get_sd_files_modal_page(void);
+int shell_ui_get_sd_files_modal_page_count(void);
+
 #ifdef __cplusplus
 }
 #endif

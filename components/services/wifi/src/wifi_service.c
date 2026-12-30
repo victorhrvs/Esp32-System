@@ -61,6 +61,7 @@ static esp_event_handler_instance_t s_ip_evt_inst = NULL;
 
 static TaskHandle_t s_sntp_task = NULL;
 static volatile bool s_sntp_stop = false;
+static volatile bool s_sntp_force = false;
 static volatile uint32_t s_sntp_delay_ms = 15000U;
 
 static void lock_wifi(void)
@@ -169,6 +170,11 @@ static void real_deinit_stack(void)
 static bool real_connect_sta(const char *ssid, const char *password)
 {
     ensure_ev_group();
+    bool was_connected = s_connected;
+    (void)esp_wifi_disconnect();
+    if (was_connected) {
+        vTaskDelay(pdMS_TO_TICKS(60));
+    }
     if (s_wifi_ev != NULL) {
         xEventGroupClearBits(s_wifi_ev, WIFI_GOT_IP_BIT | WIFI_FAIL_BIT);
     }
@@ -178,9 +184,11 @@ static bool real_connect_sta(const char *ssid, const char *password)
     if (password != NULL) {
         snprintf((char *)cfg.sta.password, sizeof(cfg.sta.password), "%s", password);
     }
-    (void)esp_wifi_disconnect();
     if (esp_wifi_set_config(WIFI_IF_STA, &cfg) != ESP_OK) {
         return false;
+    }
+    if (s_wifi_ev != NULL) {
+        xEventGroupClearBits(s_wifi_ev, WIFI_GOT_IP_BIT | WIFI_FAIL_BIT);
     }
     return (esp_wifi_connect() == ESP_OK);
 }
@@ -338,14 +346,14 @@ static void sntp_fallback_task(void *arg)
     (void)arg;
     uint32_t elapsed = 0;
     while (!s_sntp_stop && elapsed < s_sntp_delay_ms) {
-        if (wifi_service_is_time_synced()) {
+        if (!s_sntp_force && wifi_service_is_time_synced()) {
             goto done;
         }
         vTaskDelay(pdMS_TO_TICKS(250));
         elapsed += 250;
     }
 
-    if (s_sntp_stop || wifi_service_is_time_synced() || wifi_service_is_softap_active()) {
+    if (s_sntp_stop || (!s_sntp_force && wifi_service_is_time_synced()) || wifi_service_is_softap_active()) {
         goto done;
     }
 
@@ -355,22 +363,34 @@ static void sntp_fallback_task(void *arg)
     }
 
     if (!s_sntp_stop && !wifi_service_is_softap_active() &&
-        wifi_service_connect_known_networks(8000)) {
+        (wifi_service_is_connected() || wifi_service_connect_known_networks(8000))) {
+#if defined(CONFIG_LWIP_SNTP_MAX_SERVERS) && (CONFIG_LWIP_SNTP_MAX_SERVERS >= 2)
+        esp_sntp_config_t scfg = ESP_NETIF_SNTP_DEFAULT_CONFIG_MULTIPLE(2,
+                                 ESP_SNTP_SERVER_LIST("pool.ntp.org", "time.google.com"));
+#else
         esp_sntp_config_t scfg = ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
+#endif
         if (esp_netif_sntp_init(&scfg) == ESP_OK) {
             if (!s_sntp_stop && esp_netif_sntp_sync_wait(pdMS_TO_TICKS(10000)) == ESP_OK) {
                 s_sntp_time_synced = true;
+                time_t t_now = time(NULL);
+                if (t_now >= (time_t)1767225600) {
+                    (void)system_config_save_last_epoch((uint32_t)t_now);
+                }
                 ESP_LOGI(TAG, "SNTP time synchronized");
                 notify_time_sync_listeners();
             }
             esp_netif_sntp_deinit();
         }
-        wifi_service_disconnect();
+        if (wifi_service_get_refcount() <= 1) {
+            wifi_service_disconnect();
+        }
     }
 
     wifi_service_release();
 
 done:
+    s_sntp_force = false;
     s_sntp_task = NULL;
     vTaskDelete(NULL);
 }
@@ -381,11 +401,29 @@ static void real_start_sntp_fallback(uint32_t delay_ms)
         return;
     }
     s_sntp_stop = false;
+    s_sntp_force = false;
     s_sntp_delay_ms = delay_ms;
     if (xTaskCreate(sntp_fallback_task, "sntp_fb", 4096, NULL, 3, &s_sntp_task) != pdPASS) {
         s_sntp_task = NULL;
         ESP_LOGW(TAG, "Failed creating sntp_fb task");
     }
+}
+
+static bool real_request_sntp_sync_now(void)
+{
+    if (s_sntp_task != NULL || wifi_service_is_softap_active()) {
+        return false;
+    }
+    s_sntp_stop = false;
+    s_sntp_force = true;
+    s_sntp_delay_ms = 0;
+    if (xTaskCreate(sntp_fallback_task, "sntp_fb", 4096, NULL, 3, &s_sntp_task) != pdPASS) {
+        s_sntp_force = false;
+        s_sntp_task = NULL;
+        ESP_LOGW(TAG, "Failed creating forced sntp_fb task");
+        return false;
+    }
+    return true;
 }
 
 static void real_stop_sntp_fallback(void)
@@ -471,6 +509,9 @@ void wifi_service_reset_for_test(void)
     s_softap_active = false;
     s_ble_time_synced = false;
     s_sntp_time_synced = false;
+#if !defined(HOST_TESTING) && !defined(PC_SIMULATOR)
+    s_sntp_force = false;
+#endif
     memset(&s_custom_ops, 0, sizeof(s_custom_ops));
     s_has_custom_ops = false;
     memset(s_time_cbs, 0, sizeof(s_time_cbs));
@@ -547,6 +588,9 @@ bool wifi_service_connect_known_networks(uint32_t timeout_per_net_ms)
 {
     if (!s_active || s_softap_active) {
         return false;
+    }
+    if (s_connected) {
+        return true;
     }
     uint32_t wait_ms = (timeout_per_net_ms > 0U) ? timeout_per_net_ms : 8000U;
 
@@ -765,11 +809,7 @@ bool wifi_service_is_ble_time_synced(void)
 
 bool wifi_service_is_time_synced(void)
 {
-    if (s_ble_time_synced || s_sntp_time_synced) {
-        return true;
-    }
-    time_t now = time(NULL);
-    return (now >= 1700000000);
+    return (s_ble_time_synced || s_sntp_time_synced);
 }
 
 void wifi_service_start_sntp_fallback(uint32_t delay_ms)
@@ -780,4 +820,19 @@ void wifi_service_start_sntp_fallback(uint32_t delay_ms)
 void wifi_service_stop_sntp_fallback(void)
 {
     real_stop_sntp_fallback();
+}
+
+bool wifi_service_request_sntp_sync_now(void)
+{
+#if !defined(HOST_TESTING) && !defined(PC_SIMULATOR)
+    if (!s_has_custom_ops) {
+        return real_request_sntp_sync_now();
+    }
+#endif
+    if (wifi_service_is_softap_active()) {
+        return false;
+    }
+    s_sntp_time_synced = true;
+    notify_time_sync_listeners();
+    return true;
 }

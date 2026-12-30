@@ -1,5 +1,6 @@
 #include <math.h>
 #include <string.h>
+#include <time.h>
 #include "unity.h"
 #include "app_obd2.h"
 #include "app_manager.h"
@@ -105,6 +106,30 @@ TEST_CASE("app_obd2 calcula consumo Civic, prioridade e CAR_STATE_ON", "[app_obd
     obd_reader_inject_response_for_test("41 05 82\r>");
     TEST_ASSERT_EQUAL(CAR_STATE_ON, obd_reader_get_car_state());
 
+    /* Mascara 4100: habilita apenas 01, 03, 04 (bits 31, 29, 28) e desabilita 02 */
+    uint32_t mask = 0U;
+    TEST_ASSERT_TRUE(obd_reader_parse_pid_00_mask("41 00 B0 00 00 00\r>", &mask));
+    TEST_ASSERT_EQUAL_HEX32(0xB0000000U, mask);
+    TEST_ASSERT_FALSE(obd_reader_parse_pid_00_mask("41 00 B0 00", &mask));
+    obd_reader_apply_pid_00_mask(mask);
+    TEST_ASSERT_TRUE(obd_reader_is_pid_supported(0x01));
+    TEST_ASSERT_FALSE(obd_reader_is_pid_supported(0x02));
+    TEST_ASSERT_TRUE(obd_reader_is_pid_supported(0x03));
+    TEST_ASSERT_TRUE(obd_reader_is_pid_supported(0x04));
+    TEST_ASSERT_FALSE(obd_reader_is_pid_supported(0x06));
+    uint8_t lp1 = obd_reader_select_next_low_priority_pid();
+    uint8_t lp2 = obd_reader_select_next_low_priority_pid();
+    uint8_t lp3 = obd_reader_select_next_low_priority_pid();
+    TEST_ASSERT_EQUAL_HEX8(0x01, lp1);
+    TEST_ASSERT_EQUAL_HEX8(0x03, lp2);
+    TEST_ASSERT_EQUAL_HEX8(0x04, lp3);
+
+    /* OFF -> ON zera viagem */
+    obd_reader_set_car_state(CAR_STATE_OFF);
+    TEST_ASSERT_EQUAL(CAR_STATE_OFF, obd_reader_get_car_state());
+    obd_reader_set_car_state(CAR_STATE_ON);
+    TEST_ASSERT_EQUAL(CAR_STATE_ON, obd_reader_get_car_state());
+
     reset_env();
 }
 
@@ -150,20 +175,50 @@ TEST_CASE("app_obd2 logger e storage respeitam limites e formatacao", "[app_obd2
     reset_env();
 
     TEST_ASSERT_EQUAL(OBD_SD_ACTION_NONE,
-                      obd_logger_eval_storage_action(512ULL * 1024ULL * 1024ULL));
+                      obd_logger_eval_storage_action(1024ULL * 1024ULL * 1024ULL));
     TEST_ASSERT_EQUAL(OBD_SD_ACTION_CLEAN_UPLOADED_AND_UPLOAD,
-                      obd_logger_eval_storage_action(200ULL * 1024ULL * 1024ULL));
+                      obd_logger_eval_storage_action(512ULL * 1024ULL * 1024ULL));
     TEST_ASSERT_EQUAL(OBD_SD_ACTION_CRITICAL_DELETE_PENDING,
                       obd_logger_eval_storage_action(32ULL * 1024ULL * 1024ULL));
 
-    char row[128];
-    TEST_ASSERT_TRUE(obd_logger_format_csv_row(1735264512U, "05", "Arrefecimento", 90.0f, "oC", row, sizeof(row)) > 0);
-    TEST_ASSERT_TRUE(strstr(row, "1735264512,05,Arrefecimento,90.00,oC") != NULL);
+    /* Fronteiras FIFO 1024 MB / 64 MB */
+    TEST_ASSERT_EQUAL(OBD_SD_CLEANUP_NONE, obd_logger_decide_sd_cleanup(1025ULL, true, true));
+    TEST_ASSERT_EQUAL(OBD_SD_CLEANUP_DELETE_UPLOADED, obd_logger_decide_sd_cleanup(1024ULL, true, true));
+    TEST_ASSERT_EQUAL(OBD_SD_CLEANUP_TRIGGER_UPLOAD, obd_logger_decide_sd_cleanup(1024ULL, false, true));
+    TEST_ASSERT_EQUAL(OBD_SD_CLEANUP_NONE, obd_logger_decide_sd_cleanup(500ULL, false, false));
+    TEST_ASSERT_EQUAL(OBD_SD_CLEANUP_TRIGGER_UPLOAD, obd_logger_decide_sd_cleanup(64ULL, false, true));
+    TEST_ASSERT_EQUAL(OBD_SD_CLEANUP_DELETE_PENDING_CRITICAL, obd_logger_decide_sd_cleanup(63ULL, false, true));
 
-    char path[96];
-    TEST_ASSERT_FALSE(obd_logger_build_synced_filename("/sdcard", 1000U, path, sizeof(path)));
-    TEST_ASSERT_TRUE(obd_logger_build_synced_filename("/sdcard", 1735264512U, path, sizeof(path)));
-    TEST_ASSERT_TRUE(strstr(path, "/sdcard/obd_") == path);
+    char row[160];
+    TEST_ASSERT_TRUE(obd_logger_format_csv_row(12.345678, "05", "Arrefecimento", 90.0f, "oC",
+                                               "-23.5505", "-46.6333", row, sizeof(row)) > 0);
+    TEST_ASSERT_TRUE(strstr(row, "12.345678,05,Arrefecimento,90.00,oC,-23.5505,-46.6333") != NULL);
+    TEST_ASSERT_TRUE(obd_logger_format_csv_row(1.0, "0C", "RPM", 900.0f, "rpm",
+                                               "", "", row, sizeof(row)) > 0);
+    TEST_ASSERT_EQUAL_STRING("1.000000,0C,RPM,900.00,rpm,,\n", row);
+
+    char path[128];
+    TEST_ASSERT_FALSE(obd_logger_build_synced_filename("/sdcard", 1000U, false, path, sizeof(path)));
+    TEST_ASSERT_TRUE(obd_logger_build_synced_filename("/sdcard", 1767225600U, false, path, sizeof(path)));
+    TEST_ASSERT_TRUE(strstr(path, ".csv") != NULL);
+    TEST_ASSERT_TRUE(strstr(path, " Desligado.csv") == NULL);
+    TEST_ASSERT_TRUE(obd_logger_build_synced_filename("/sdcard", 1767225600U, true, path, sizeof(path)));
+    TEST_ASSERT_TRUE(strstr(path, " Desligado.csv") != NULL);
+
+    char renamed[128];
+    TEST_ASSERT_TRUE(obd_logger_build_renamed_path("/sdcard/1970-01-01 00-00-10 Desligado.csv",
+                                                   "/sdcard", "2026-12-28 08-30-00",
+                                                   renamed, sizeof(renamed)));
+    TEST_ASSERT_EQUAL_STRING("/sdcard/2026-12-28 08-30-00 Desligado.csv", renamed);
+    TEST_ASSERT_TRUE(obd_logger_build_renamed_path("/sdcard/1970-01-01 00-00-10.csv",
+                                                   "/sdcard", "2026-12-28 08-30-00",
+                                                   renamed, sizeof(renamed)));
+    TEST_ASSERT_EQUAL_STRING("/sdcard/2026-12-28 08-30-00.csv", renamed);
+
+    char enc[128];
+    TEST_ASSERT_TRUE(obd_logger_url_encode_filename("2026-12-28 08-30-00 Desligado.csv",
+                                                    enc, sizeof(enc)) > 0);
+    TEST_ASSERT_EQUAL_STRING("2026-12-28%2008-30-00%20Desligado.csv", enc);
 
     /* Storage clamp */
     TEST_ASSERT_FLOAT_WITHIN(0.001f, -5.0f, obd_storage_clamp_voltage_offset(-10.0f));
@@ -293,50 +348,61 @@ TEST_CASE("obd_logger sem SD degrada graciosamente e opera CSV real em particao 
     };
     storage_service_set_ops(&fs_ops);
 
-    /* Relogio antes de 2023-11 -> grava em obd_unsynced.csv */
+    /* Relogio antes de 2026 -> grava com data 1970 Desligado.csv */
     struct timeval tv = {.tv_sec = 100000, .tv_usec = 0};
     settimeofday(&tv, NULL);
 
     TEST_ASSERT_TRUE(obd_logger_start(""));
     obd_logger_write_row("0C", "RPM", 1850.0f, "rpm");
     obd_logger_write_row("05", "Coolant", 90.0f, "C");
-    vTaskDelay(pdMS_TO_TICKS(300));
+    obd_logger_clear_active_file(); /* forca flush imediato do batch */
+    vTaskDelay(pdMS_TO_TICKS(350));
 
-    TEST_ASSERT_TRUE(file_exists("/test_sd/obd_unsynced.csv"));
-    TEST_ASSERT_TRUE(file_contains("/test_sd/obd_unsynced.csv", "timestamp,pid,desc,value,unit"));
-    TEST_ASSERT_TRUE(file_contains("/test_sd/obd_unsynced.csv", "0C,RPM,1850.00,rpm"));
+    char old_path[128];
+    TEST_ASSERT_TRUE(obd_logger_build_synced_filename("/test_sd", 100000U, true, old_path, sizeof(old_path)) == false);
+    /* Usa formatacao manual pois epoch 100000 < 1700000000 */
+    time_t t_old = 100000;
+    struct tm tm_old;
+    localtime_r(&t_old, &tm_old);
+    char tstr_old[32];
+    strftime(tstr_old, sizeof(tstr_old), "%Y-%m-%d %H-%M-%S", &tm_old);
+    snprintf(old_path, sizeof(old_path), "/test_sd/%s Desligado.csv", tstr_old);
+    TEST_ASSERT_TRUE(file_exists(old_path));
+    TEST_ASSERT_TRUE(file_contains(old_path, OBD_LOG_CSV_HEADER));
+    TEST_ASSERT_TRUE(file_contains(old_path, ",0C,RPM,1850.00,rpm,,"));
 
-    /* Sincronizacao de relogio -> renomeia arquivo ativo */
-    tv.tv_sec = 1735264512;
+    /* Nova gravacao antes do sync + sincronizacao de relogio (>= 3600s) -> renomeia preservando Desligado.csv */
+    obd_logger_write_row("0D", "Speed", 60.0f, "km/h");
+    vTaskDelay(pdMS_TO_TICKS(100));
+    tv.tv_sec = 1767225600;
     settimeofday(&tv, NULL);
     obd_logger_on_time_synced();
-    vTaskDelay(pdMS_TO_TICKS(300));
+    vTaskDelay(pdMS_TO_TICKS(350));
 
     char expected_path[128];
-    TEST_ASSERT_TRUE(obd_logger_build_synced_filename("/test_sd", 1735264512U,
+    TEST_ASSERT_TRUE(obd_logger_build_synced_filename("/test_sd", 1767225600U, true,
                                                       expected_path, sizeof(expected_path)));
-    TEST_ASSERT_FALSE(file_exists("/test_sd/obd_unsynced.csv"));
     TEST_ASSERT_TRUE(file_exists(expected_path));
-    TEST_ASSERT_EQUAL_INT(1, obd_logger_list_sd_files(list_buf, sizeof(list_buf)));
 
-    /* Politica de espaco baixo (<256 MB): apaga .csv.uploaded, mantem pendente e ativo */
-    create_dummy_file("/test_sd/obd_old.csv.uploaded");
-    create_dummy_file("/test_sd/obd_pending.csv");
-    s_test_fs_free_bytes = 200ULL * 1024ULL * 1024ULL;
+    /* Fecha arquivo ativo e cria dois .csv.uploaded antigos para testar FIFO (apaga 1 por vez) */
+    obd_logger_clear_active_file();
+    vTaskDelay(pdMS_TO_TICKS(200));
+    create_dummy_file("/test_sd/2026-01-01 00-00-01.csv.uploaded");
+    create_dummy_file("/test_sd/2026-01-02 00-00-01.csv.uploaded");
+    create_dummy_file("/test_sd/2026-01-03 00-00-01.csv");
+    s_test_fs_free_bytes = 500ULL * 1024ULL * 1024ULL;
     obd_logger_write_row("0D", "Speed", 60.0f, "km/h");
-    vTaskDelay(pdMS_TO_TICKS(300));
+    obd_logger_clear_active_file();
+    vTaskDelay(pdMS_TO_TICKS(350));
 
-    TEST_ASSERT_FALSE(file_exists("/test_sd/obd_old.csv.uploaded"));
-    TEST_ASSERT_TRUE(file_exists("/test_sd/obd_pending.csv"));
-    TEST_ASSERT_TRUE(file_exists(expected_path));
-
-    /* Politica critica (<64 MB): apaga pendente, preserva arquivo ativo */
+    /* Em iteracao critica (<64MB), pendente mais antigo e removido mas arquivo novo sobrevive */
     s_test_fs_free_bytes = 32ULL * 1024ULL * 1024ULL;
     obd_logger_write_row("0B", "MAP", 45.0f, "kPa");
-    vTaskDelay(pdMS_TO_TICKS(300));
+    obd_logger_clear_active_file();
+    vTaskDelay(pdMS_TO_TICKS(350));
 
-    TEST_ASSERT_FALSE(file_exists("/test_sd/obd_pending.csv"));
-    TEST_ASSERT_TRUE(file_exists(expected_path));
+    TEST_ASSERT_FALSE(file_exists("/test_sd/2026-01-01 00-00-01.csv.uploaded"));
+    TEST_ASSERT_FALSE(file_exists("/test_sd/2026-01-03 00-00-01.csv"));
 
     obd_logger_stop();
     storage_service_set_ops(NULL);

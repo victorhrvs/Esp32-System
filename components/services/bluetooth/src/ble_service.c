@@ -56,6 +56,7 @@ static uint32_t s_wake_expires_ms = 0U;
 static ble_obd_config_t s_obd_cfg = {0};
 static bool s_obd_active = false;
 static bool s_obd_connecting = false;
+static bool s_obd_manual_connecting = false;
 static bool s_obd_ready = false;
 static bool s_obd_paused_for_wifi = false;
 static uint8_t s_obd_reconnect_attempt = 0U;
@@ -99,6 +100,14 @@ void ble_service_format_static_random_addr(uint8_t addr[6])
     } else if (and_low == 0xFFU && top_low == 0x3FU) {
         addr[0] = 0xFEU;
     }
+}
+
+bool ble_service_is_obd_device_name(const char *name)
+{
+    if (name == NULL || name[0] == '\0') {
+        return false;
+    }
+    return (strstr(name, "OBDII") != NULL || strstr(name, "ODBII") != NULL);
 }
 
 uint32_t ble_service_calc_reconnect_delay_ms(uint8_t attempt)
@@ -870,6 +879,11 @@ static int ble_gap_listener_cb(struct ble_gap_event *event, void *arg)
         if (s_cbs.on_passkey_clear != NULL) {
             s_cbs.on_passkey_clear();
         }
+        if (event->enc_change.conn_handle == s_obd_conn_handle &&
+            s_obd_conn_handle != BLE_HS_CONN_HANDLE_NONE &&
+            s_obd_write_handle == 0) {
+            (void)ble_gattc_disc_all_svcs(s_obd_conn_handle, obd_on_svc_disc, NULL);
+        }
     } else if (event->type == BLE_GAP_EVENT_DISCONNECT) {
         if (s_cbs.on_passkey_clear != NULL) {
             s_cbs.on_passkey_clear();
@@ -1303,9 +1317,20 @@ static int ble_gap_event_cb(struct ble_gap_event *event, void *arg)
                 }
                 s_has_last_connected_mac = true;
 
-                bool is_obd = s_obd_connecting ||
-                              (s_obd_active && matches_obd_mac_le(mac, s_obd_cfg.target_mac));
+                bool name_is_obd = false;
+                lock_ble();
+                for (int i = 0; i < s_device_count; i++) {
+                    if (memcmp(s_devices[i].mac, mac, 6) == 0) {
+                        name_is_obd = ble_service_is_obd_device_name(s_devices[i].name);
+                        break;
+                    }
+                }
+                bool is_obd = s_obd_connecting || s_obd_manual_connecting ||
+                              (s_obd_active && (matches_obd_mac_le(mac, s_obd_cfg.target_mac) || name_is_obd));
+                s_obd_manual_connecting = false;
+                unlock_ble();
                 if (is_obd) {
+                    bool need_sec = false;
                     lock_ble();
                     s_obd_conn_handle = event->connect.conn_handle;
                     s_obd_connecting = false;
@@ -1319,11 +1344,18 @@ static int ble_gap_event_cb(struct ble_gap_event *event, void *arg)
                     s_obd_disc_start_ms = s_last_tick_ms ? s_last_tick_ms : 1U;
                     s_connected = true;
                     s_scanning = false;
+                    need_sec = (s_obd_cfg.passkey != 0U) && !desc.sec_state.encrypted;
                     unlock_ble();
                     if (s_obd_cfg.on_obd_connected != NULL) {
                         s_obd_cfg.on_obd_connected(s_last_connected_mac);
                     }
-                    (void)ble_gattc_disc_all_svcs(s_obd_conn_handle, obd_on_svc_disc, NULL);
+                    if (need_sec) {
+                        if (ble_gap_security_initiate(s_obd_conn_handle) != 0) {
+                            (void)ble_gattc_disc_all_svcs(s_obd_conn_handle, obd_on_svc_disc, NULL);
+                        }
+                    } else {
+                        (void)ble_gattc_disc_all_svcs(s_obd_conn_handle, obd_on_svc_disc, NULL);
+                    }
                     return 0;
                 }
 
@@ -1338,6 +1370,7 @@ static int ble_gap_event_cb(struct ble_gap_event *event, void *arg)
                 }
             } else {
                 lock_ble();
+                s_obd_manual_connecting = false;
                 if (s_obd_connecting) {
                     s_obd_connecting = false;
                     schedule_obd_reconnect_locked(s_last_tick_ms);
@@ -2046,6 +2079,7 @@ bool ble_service_connect_mac(const uint8_t mac[6])
 
     uint8_t addr_type = 0;
     bool is_hid = false;
+    bool is_obd_name = false;
     ble_hid_type_t htype = BLE_HID_TYPE_NONE;
     lock_ble();
     for (int i = 0; i < s_device_count; i++) {
@@ -2053,6 +2087,7 @@ bool ble_service_connect_mac(const uint8_t mac[6])
             addr_type = s_devices[i].addr_type;
             is_hid = s_devices[i].is_hid;
             htype = s_devices[i].hid_type;
+            is_obd_name = ble_service_is_obd_device_name(s_devices[i].name);
             break;
         }
     }
@@ -2063,9 +2098,13 @@ bool ble_service_connect_mac(const uint8_t mac[6])
     }
 
     lock_ble();
+    s_obd_manual_connecting = is_obd_name;
     bool ok = s_has_custom_ops && s_custom_ops.connect_mac != NULL
                   ? s_custom_ops.connect_mac(mac, addr_type)
                   : real_connect_mac(mac, addr_type);
+    if (!ok) {
+        s_obd_manual_connecting = false;
+    }
     unlock_ble();
     return ok;
 }
@@ -2450,9 +2489,13 @@ bool ble_service_notify_phone_obd(const char *csv_payload)
 #endif
 }
 
-bool ble_service_trigger_phone_app_wake(void)
+ble_wake_result_t ble_service_trigger_phone_app_wake_ex(void)
 {
     lock_ble();
+    if (!s_active || !s_phone_server_enabled) {
+        unlock_ble();
+        return BLE_WAKE_FAILED;
+    }
     s_wake_seq++;
     if (s_wake_seq == 0U) {
         s_wake_seq = 1U;
@@ -2462,14 +2505,19 @@ bool ble_service_trigger_phone_app_wake(void)
             s_wake_active = false;
             s_wake_expires_ms = 0U;
             unlock_ble();
-            return true;
+            return BLE_WAKE_SENT_GATT;
         }
     }
     s_wake_active = true;
     s_wake_expires_ms = s_last_tick_ms + PHONE_WAKE_ADV_DUR_MS;
     real_refresh_advertise();
     unlock_ble();
-    return true;
+    return BLE_WAKE_ADVERTISING;
+}
+
+bool ble_service_trigger_phone_app_wake(void)
+{
+    return (ble_service_trigger_phone_app_wake_ex() != BLE_WAKE_FAILED);
 }
 
 /* --- Sessao Cliente OBD2 --- */

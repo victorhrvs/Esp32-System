@@ -1,6 +1,6 @@
 # `unity-app` — Suíte de Testes Unitários (ESP32-S3)
 
-Este projeto executa todos os testes unitários Unity dos componentes e aplicativos do sistema (`core`, `storage_service`, `bluetooth`, `wifi`, `system_hal` e `app_example`), sem exigir LCD JD9853, Touch AXS5106L ou cartão microSD conectados.
+Este projeto executa todos os testes unitários Unity dos componentes e aplicativos do sistema (`core`, `storage_service`, `bluetooth`, `wifi`, `system_hal` e `app_clock`), sem exigir LCD JD9853, Touch AXS5106L ou cartão microSD conectados.
 
 Para testar em bancada com um **ESP32-S3 SuperMini** antes de gravar a imagem final na **Waveshare ESP32-S3-Touch-LCD-1.47**, use o perfil dedicado [`sdkconfig.supermini`](./sdkconfig.supermini).
 
@@ -54,7 +54,7 @@ idf.py -B build_supermini -D SDKCONFIG=build_supermini/sdkconfig -p COMx flash m
 Ao iniciar, a placa abre diretamente o menu interativo Unity (compatível com o painel **Testing** da extensão ESP-IDF na IDE):
 
 - `*` — executa todos os testes.
-- `[core]`, `[bluetooth]`, `[wifi]`, `[storage_service]`, `[system_hal]`, `[app_example]` — executa apenas os testes da tag informada.
+- `[core]`, `[bluetooth]`, `[wifi]`, `[storage_service]`, `[system_hal]`, `[app_clock]` — executa apenas os testes da tag informada.
 - Número do teste — executa um caso específico.
 - `Ctrl + ]` — encerra o monitor serial.
 

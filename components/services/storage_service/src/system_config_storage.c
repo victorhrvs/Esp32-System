@@ -17,8 +17,10 @@ static const char *TAG = "sys_cfg_storage";
 #define SYS_CFG_KEY_SB_HIDE_IN   "sb_hidein"
 #define SYS_CFG_KEY_HID_AUTORECO "hid_autorec"
 #define SYS_CFG_KEY_PHONE_SYNC   "phone_sync"
+#define SYS_CFG_KEY_LAST_EPOCH   "last_ts"
 #define SYS_CFG_KEY_HID_LIST     "hid_paired"
 #define SYS_CFG_KEY_WIFI_LIST    "wifi_nets"
+#define SYS_CFG_MIN_VALID_EPOCH  1767225600U /* 2026-01-01 00:00:00 UTC */
 
 typedef struct {
     uint8_t count;
@@ -591,6 +593,49 @@ bool system_config_save_phone_sync_boot(bool enabled)
     return true;
 }
 
+uint32_t system_config_load_last_epoch(uint32_t default_epoch)
+{
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(SYS_CFG_NAMESPACE, NVS_READONLY, &handle);
+    if (err != ESP_OK) {
+        return default_epoch;
+    }
+    uint32_t val = default_epoch;
+    err = nvs_get_u32(handle, SYS_CFG_KEY_LAST_EPOCH, &val);
+    nvs_close(handle);
+    if (err != ESP_OK || val < SYS_CFG_MIN_VALID_EPOCH) {
+        return default_epoch;
+    }
+    return val;
+}
+
+bool system_config_save_last_epoch(uint32_t epoch_sec)
+{
+    if (epoch_sec < SYS_CFG_MIN_VALID_EPOCH) {
+        return false;
+    }
+    uint32_t cur = system_config_load_last_epoch(0U);
+    if (cur >= epoch_sec || (epoch_sec - cur) < 60U) {
+        return true;
+    }
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(SYS_CFG_NAMESPACE, NVS_READWRITE, &handle);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "nvs_open failed: %s", esp_err_to_name(err));
+        return false;
+    }
+    err = nvs_set_u32(handle, SYS_CFG_KEY_LAST_EPOCH, epoch_sec);
+    if (err == ESP_OK) {
+        err = nvs_commit(handle);
+    }
+    nvs_close(handle);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Failed saving last_ts: %s", esp_err_to_name(err));
+        return false;
+    }
+    return true;
+}
+
 int system_config_load_paired_hids(system_paired_hid_t *out_list, int max_items)
 {
     if (out_list == NULL || max_items <= 0) {
@@ -737,6 +782,7 @@ static bool s_mock_hid_autorec = false;
 static bool s_mock_hid_autorec_set = false;
 static bool s_mock_phone_sync = false;
 static bool s_mock_phone_sync_set = false;
+static uint32_t s_mock_last_epoch = 0U;
 static paired_hid_blob_t s_mock_hid_blob = {0};
 static wifi_list_blob_t s_mock_wifi_blob = {0};
 
@@ -871,6 +917,23 @@ bool system_config_save_phone_sync_boot(bool enabled)
 {
     s_mock_phone_sync = enabled;
     s_mock_phone_sync_set = true;
+    return true;
+}
+
+uint32_t system_config_load_last_epoch(uint32_t default_epoch)
+{
+    return (s_mock_last_epoch >= SYS_CFG_MIN_VALID_EPOCH) ? s_mock_last_epoch : default_epoch;
+}
+
+bool system_config_save_last_epoch(uint32_t epoch_sec)
+{
+    if (epoch_sec < SYS_CFG_MIN_VALID_EPOCH) {
+        return false;
+    }
+    if (s_mock_last_epoch >= epoch_sec || (epoch_sec - s_mock_last_epoch) < 60U) {
+        return true;
+    }
+    s_mock_last_epoch = epoch_sec;
     return true;
 }
 

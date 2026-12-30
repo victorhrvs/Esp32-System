@@ -11,6 +11,7 @@ static system_hal_provider_fn_t s_custom_provider = NULL;
 
 #if !defined(HOST_TESTING) && !defined(PC_SIMULATOR)
 #include "esp_chip_info.h"
+#include "esp_system.h"
 #include "esp_heap_caps.h"
 #include "esp_ota_ops.h"
 #include "esp_partition.h"
@@ -137,6 +138,8 @@ bool system_hal_get_info(system_hal_info_t *out)
     usb_conn = usb_serial_jtag_is_connected();
 #endif
     out->battery_charging = system_hal_eval_battery_charging(vbat, out->has_battery, usb_conn);
+    snprintf(out->reset_reason_str, sizeof(out->reset_reason_str), "%s",
+             system_hal_reset_reason_to_str((int)esp_reset_reason()));
 
     return true;
 }
@@ -155,9 +158,33 @@ bool system_hal_get_info(system_hal_info_t *out)
     }
     snprintf(out->chip_name, sizeof(out->chip_name), "ESP32-S3 (Mock)");
     out->cpu_freq_mhz = 240;
+    snprintf(out->reset_reason_str, sizeof(out->reset_reason_str), "POWERON");
     return true;
 }
 #endif
+
+const char *system_hal_reset_reason_to_str(int reason)
+{
+    /* Valores estaveis de esp_reset_reason_t (ESP-IDF) */
+    switch (reason) {
+        case 1:  return "POWERON";
+        case 2:  return "EXT";
+        case 3:  return "SW";
+        case 4:  return "PANIC";
+        case 5:  return "INT_WDT";
+        case 6:  return "TASK_WDT";
+        case 7:  return "WDT";
+        case 8:  return "DEEPSLEEP";
+        case 9:  return "BROWNOUT";
+        case 10: return "SDIO";
+        case 11: return "USB";
+        case 12: return "JTAG";
+        case 13: return "EFUSE";
+        case 14: return "PWR_GLITCH";
+        case 15: return "CPU_LOCKUP";
+        default: return "UNKNOWN";
+    }
+}
 
 bool system_hal_eval_battery_charging(float vbat_v, bool has_battery, bool usb_connected)
 {

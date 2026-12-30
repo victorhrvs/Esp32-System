@@ -25,6 +25,7 @@ static lv_obj_t *s_lbl_psram = NULL;
 static lv_obj_t *s_lbl_flash = NULL;
 static lv_obj_t *s_lbl_sd = NULL;
 static lv_obj_t *s_lbl_bat = NULL;
+static lv_obj_t *s_lbl_reset = NULL;
 
 static void set_label_if_changed(lv_obj_t *lbl, const char *text)
 {
@@ -120,6 +121,9 @@ static void refresh_cb(lv_timer_t *t)
     } else {
         set_label_if_changed(s_lbl_bat, "--");
     }
+
+    set_label_if_changed(s_lbl_reset,
+                         (info.reset_reason_str[0] != '\0') ? info.reset_reason_str : "--");
 }
 
 static lv_obj_t *add_info_row(lv_obj_t *list, const char *key, const char *val_init, bool narrow)
@@ -278,6 +282,7 @@ void system_info_screen_init(lv_obj_t *parent, const system_info_callbacks_t *cb
     s_lbl_flash = add_info_row(list, "Flash", "--", narrow);
     s_lbl_sd = add_info_row(list, narrow ? "SD" : "SD Card", "--", narrow);
     s_lbl_bat = add_info_row(list, "Bateria", "--", narrow);
+    s_lbl_reset = add_info_row(list, narrow ? "Reset" : "Último Reset", "--", narrow);
 
     /* Slider de brilho na base (sincronizado com Tela e Rotação) */
     s_slider_bright = lv_slider_create(parent);
@@ -311,6 +316,7 @@ void system_info_screen_deinit(void)
     s_lbl_flash = NULL;
     s_lbl_sd = NULL;
     s_lbl_bat = NULL;
+    s_lbl_reset = NULL;
 }
 
 void system_info_screen_refresh_now(void)

@@ -55,6 +55,7 @@ static bool mock_sys_hal_provider(system_hal_info_t *out)
     out->has_battery = true;
     out->battery_voltage_v = 4.12f;
     out->battery_charging = s_battery_charging;
+    snprintf(out->reset_reason_str, sizeof(out->reset_reason_str), "POWERON");
     return true;
 }
 
@@ -83,7 +84,7 @@ void pc_mocks_init(lv_display_t *disp)
 
     app_trigger_t trig = {
         .name = "sim_key_t",
-        .app_id = "app_example",
+        .app_id = "app_clock",
         .should_activate = mock_trigger_fn,
         .auto_switch = true,
     };
