@@ -1,6 +1,7 @@
 #include "ota_screen.h"
 #include "shell_ui.h"
 #include "ui_fonts.h"
+#include "ui_theme.h"
 #include "ota_service.h"
 #include "ui_fonts.h"
 
@@ -173,8 +174,8 @@ void ota_screen_init(lv_obj_t *parent)
     s_card_ready = lv_obj_create(parent);
     lv_obj_set_size(s_card_ready, card_w, card_h);
     lv_obj_align(s_card_ready, LV_ALIGN_CENTER, 0, 0);
-    lv_obj_set_style_bg_color(s_card_ready, lv_color_make(22, 22, 30), 0);
-    lv_obj_set_style_border_color(s_card_ready, lv_color_make(45, 47, 60), 0);
+    lv_obj_set_style_bg_color(s_card_ready, lv_color_hex(ui_theme_get_active()->list_bg), 0);
+    lv_obj_set_style_border_color(s_card_ready, lv_color_hex(ui_theme_get_active()->list_border), 0);
     lv_obj_set_style_border_width(s_card_ready, 1, 0);
     lv_obj_set_style_radius(s_card_ready, 8, 0);
     lv_obj_set_style_pad_all(s_card_ready, 8, 0);
@@ -224,8 +225,8 @@ void ota_screen_init(lv_obj_t *parent)
     s_card_status = lv_obj_create(parent);
     lv_obj_set_size(s_card_status, card_w, card_h);
     lv_obj_align(s_card_status, LV_ALIGN_CENTER, 0, 0);
-    lv_obj_set_style_bg_color(s_card_status, lv_color_make(22, 22, 30), 0);
-    lv_obj_set_style_border_color(s_card_status, lv_color_make(45, 47, 60), 0);
+    lv_obj_set_style_bg_color(s_card_status, lv_color_hex(ui_theme_get_active()->list_bg), 0);
+    lv_obj_set_style_border_color(s_card_status, lv_color_hex(ui_theme_get_active()->list_border), 0);
     lv_obj_set_style_border_width(s_card_status, 1, 0);
     lv_obj_set_style_radius(s_card_status, 8, 0);
     lv_obj_set_style_pad_all(s_card_status, 10, 0);

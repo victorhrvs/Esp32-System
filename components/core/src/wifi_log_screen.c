@@ -1,6 +1,7 @@
 #include "wifi_log_screen.h"
 #include "shell_ui.h"
 #include "ui_fonts.h"
+#include "ui_theme.h"
 #include "ota_service.h"
 #include "ui_fonts.h"
 
@@ -130,8 +131,8 @@ void wifi_log_screen_init(lv_obj_t *parent)
     lv_obj_t *card = lv_obj_create(parent);
     lv_obj_set_size(card, card_w, card_h);
     lv_obj_align(card, LV_ALIGN_CENTER, 0, 0);
-    lv_obj_set_style_bg_color(card, lv_color_make(22, 22, 30), 0);
-    lv_obj_set_style_border_color(card, lv_color_make(45, 47, 60), 0);
+    lv_obj_set_style_bg_color(card, lv_color_hex(ui_theme_get_active()->list_bg), 0);
+    lv_obj_set_style_border_color(card, lv_color_hex(ui_theme_get_active()->list_border), 0);
     lv_obj_set_style_border_width(card, 1, 0);
     lv_obj_set_style_radius(card, 8, 0);
     lv_obj_set_style_pad_all(card, 8, 0);

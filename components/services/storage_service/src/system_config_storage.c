@@ -18,6 +18,7 @@ static const char *TAG = "sys_cfg_storage";
 #define SYS_CFG_KEY_HID_AUTORECO "hid_autorec"
 #define SYS_CFG_KEY_PHONE_SYNC   "phone_sync"
 #define SYS_CFG_KEY_LAST_EPOCH   "last_ts"
+#define SYS_CFG_KEY_UI_THEME     "ui_theme"
 #define SYS_CFG_KEY_HID_LIST     "hid_paired"
 #define SYS_CFG_KEY_WIFI_LIST    "wifi_nets"
 #define SYS_CFG_MIN_VALID_EPOCH  1767225600U /* 2026-01-01 00:00:00 UTC */
@@ -609,6 +610,39 @@ uint32_t system_config_load_last_epoch(uint32_t default_epoch)
     return val;
 }
 
+uint8_t system_config_load_theme(uint8_t default_theme)
+{
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(SYS_CFG_NAMESPACE, NVS_READONLY, &handle);
+    if (err != ESP_OK) {
+        return default_theme;
+    }
+    uint8_t val = default_theme;
+    err = nvs_get_u8(handle, SYS_CFG_KEY_UI_THEME, &val);
+    nvs_close(handle);
+    return (err == ESP_OK) ? val : default_theme;
+}
+
+bool system_config_save_theme(uint8_t theme_id)
+{
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(SYS_CFG_NAMESPACE, NVS_READWRITE, &handle);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "nvs_open failed: %s", esp_err_to_name(err));
+        return false;
+    }
+    err = nvs_set_u8(handle, SYS_CFG_KEY_UI_THEME, theme_id);
+    if (err == ESP_OK) {
+        err = nvs_commit(handle);
+    }
+    nvs_close(handle);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Failed saving ui_theme: %s", esp_err_to_name(err));
+        return false;
+    }
+    return true;
+}
+
 bool system_config_save_last_epoch(uint32_t epoch_sec)
 {
     if (epoch_sec < SYS_CFG_MIN_VALID_EPOCH) {
@@ -783,6 +817,8 @@ static bool s_mock_hid_autorec_set = false;
 static bool s_mock_phone_sync = false;
 static bool s_mock_phone_sync_set = false;
 static uint32_t s_mock_last_epoch = 0U;
+static uint8_t s_mock_ui_theme = 0U;
+static bool s_mock_ui_theme_set = false;
 static paired_hid_blob_t s_mock_hid_blob = {0};
 static wifi_list_blob_t s_mock_wifi_blob = {0};
 
@@ -917,6 +953,18 @@ bool system_config_save_phone_sync_boot(bool enabled)
 {
     s_mock_phone_sync = enabled;
     s_mock_phone_sync_set = true;
+    return true;
+}
+
+uint8_t system_config_load_theme(uint8_t default_theme)
+{
+    return s_mock_ui_theme_set ? s_mock_ui_theme : default_theme;
+}
+
+bool system_config_save_theme(uint8_t theme_id)
+{
+    s_mock_ui_theme = theme_id;
+    s_mock_ui_theme_set = true;
     return true;
 }
 

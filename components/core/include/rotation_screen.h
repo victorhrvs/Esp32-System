@@ -18,6 +18,7 @@ typedef struct {
     uint16_t (*get_rotation)(void);
     uint16_t (*on_toggle_rotation)(void);
     void (*on_display_settings_changed)(void);
+    void (*on_open_themes)(void);
 } rotation_screen_callbacks_t;
 
 void rotation_screen_init(lv_obj_t *parent, const rotation_screen_callbacks_t *cbs);

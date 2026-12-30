@@ -1,6 +1,7 @@
 #include "ble_scan_screen.h"
 #include "shell_ui.h"
 #include "ui_fonts.h"
+#include "ui_theme.h"
 #include "ui_flex_list.h"
 #include "ui_fonts.h"
 #include "ble_service.h"
@@ -171,7 +172,7 @@ static void rebuild_list(void)
         lv_obj_t *hdr = lv_label_create(s_list);
         lv_label_set_text(hdr, "HID Pareados");
         lv_obj_set_style_text_font(hdr, &ui_font_10, 0);
-        lv_obj_set_style_text_color(hdr, lv_color_make(0, 180, 255), 0);
+        lv_obj_set_style_text_color(hdr, lv_color_hex(ui_theme_get_active()->accent_text), 0);
 
         for (int i = 0; i < s_paired_count; i++) {
             bool conn = ble_service_is_mac_connected(s_paired[i].mac);
@@ -244,7 +245,7 @@ static void rebuild_list(void)
             lv_obj_set_style_text_font(btn, &ui_font_10, 0);
         }
         if (s_sorted[i].is_hid) {
-            lv_obj_set_style_border_color(btn, lv_color_make(0, 140, 255), 0);
+            lv_obj_set_style_border_color(btn, lv_color_hex(ui_theme_get_active()->accent), 0);
         }
         lv_obj_add_event_cb(btn, device_click_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
         shown++;
@@ -307,8 +308,8 @@ void ble_scan_screen_init(lv_obj_t *parent)
     s_list = ui_flex_list_create(parent);
     lv_obj_set_size(s_list, s_narrow ? (dw - 8) : 304, s_narrow ? (body_h - 52) : (body_h - 40));
     lv_obj_align(s_list, LV_ALIGN_TOP_MID, 0, 4);
-    lv_obj_set_style_bg_color(s_list, lv_color_make(22, 22, 30), 0);
-    lv_obj_set_style_border_color(s_list, lv_color_make(45, 47, 60), 0);
+    lv_obj_set_style_bg_color(s_list, lv_color_hex(ui_theme_get_active()->list_bg), 0);
+    lv_obj_set_style_border_color(s_list, lv_color_hex(ui_theme_get_active()->list_border), 0);
     lv_obj_set_style_border_width(s_list, 1, 0);
     lv_obj_set_style_radius(s_list, 6, 0);
     lv_obj_set_style_pad_all(s_list, 4, 0);

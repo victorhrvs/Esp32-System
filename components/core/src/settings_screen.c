@@ -1,6 +1,7 @@
 #include "settings_screen.h"
 #include "shell_ui.h"
 #include "ui_fonts.h"
+#include "ui_theme.h"
 #include "ui_flex_list.h"
 
 #ifndef HOST_TESTING
@@ -66,8 +67,8 @@ void settings_screen_init(lv_obj_t *parent, const settings_screen_callbacks_t *c
     lv_obj_t *list = ui_flex_list_create(parent);
     lv_obj_set_size(list, narrow ? (dw - 8) : 304, body_h - 10);
     lv_obj_align(list, LV_ALIGN_TOP_MID, 0, 4);
-    lv_obj_set_style_bg_color(list, lv_color_make(22, 22, 30), 0);
-    lv_obj_set_style_border_color(list, lv_color_make(45, 47, 60), 0);
+    lv_obj_set_style_bg_color(list, lv_color_hex(ui_theme_get_active()->list_bg), 0);
+    lv_obj_set_style_border_color(list, lv_color_hex(ui_theme_get_active()->list_border), 0);
     lv_obj_set_style_border_width(list, 1, 0);
     lv_obj_set_style_radius(list, 6, 0);
     lv_obj_set_style_pad_all(list, 4, 0);

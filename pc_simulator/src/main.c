@@ -12,6 +12,7 @@
 #include "pc_mocks.h"
 #include "pc_ble_bridge.h"
 #include "shell_ui.h"
+#include "ui_theme.h"
 #include "launcher_screen.h"
 #include "hid_input.h"
 #include "app_manager.h"
@@ -477,10 +478,10 @@ static int run_rotation_screen_e2e_test(void)
     }
     send_hid_key(HID_ACTION_ENTER);
     run_frames(2);
-    /* 0=Brilho(slider), 1=Tempo, 2=Pre-dim, 3=Sleep, 4=Auto-rot, 5=Rotacionar, 6=%bat, 7=Ocultar */
+    /* 0=Brilho(slider), 1=Tema, 2=Tempo, 3=Pre-dim, 4=Sleep, 5=Auto-rot, 6=Rotacionar, 7=%bat, 8=Ocultar */
     if (shell_ui_get_top_subscreen() != SHELL_SUBSCREEN_ROTATION ||
-        shell_ui_get_focus_count() != 8) {
-        fprintf(stderr, "FAIL: Tela e Rotacao (with sensor) expected 8 focus items, got top=%d cnt=%d\n",
+        shell_ui_get_focus_count() != 9) {
+        fprintf(stderr, "FAIL: Tela e Rotacao (with sensor) expected 9 focus items, got top=%d cnt=%d\n",
                 (int)shell_ui_get_top_subscreen(), shell_ui_get_focus_count());
         return 1;
     }
@@ -499,6 +500,52 @@ static int run_rotation_screen_e2e_test(void)
         return 1;
     }
     pc_mocks_set_brightness(orig_b, true);
+
+    /* Tema (index 1): abre subtela Temas, alterna para Classico e volta para Grafite Fosco */
+    send_hid_key(HID_ACTION_DOWN); /* 1 = Tema */
+    send_hid_key(HID_ACTION_ENTER);
+    run_frames(2);
+    if (shell_ui_get_top_subscreen() != SHELL_SUBSCREEN_THEMES ||
+        shell_ui_get_focus_count() != (int)ui_theme_get_count()) {
+        fprintf(stderr, "FAIL: Temas subscreen expected count=%u got top=%d cnt=%d\n",
+                (unsigned)ui_theme_get_count(), (int)shell_ui_get_top_subscreen(),
+                shell_ui_get_focus_count());
+        return 1;
+    }
+    send_hid_key(HID_ACTION_DOWN); /* 0 = Grafite Fosco */
+    send_hid_key(HID_ACTION_DOWN); /* 1 = Classico */
+    send_hid_key(HID_ACTION_ENTER);
+    run_frames(3);
+    if (ui_theme_get_active_id() != UI_THEME_CLASSIC ||
+        system_config_load_theme(UI_THEME_GRAPHITE) != UI_THEME_CLASSIC) {
+        fprintf(stderr, "FAIL: switching to Classic theme did not persist\n");
+        return 1;
+    }
+    send_hid_key(HID_ACTION_DOWN); /* 2 = Grafite Escuro */
+    send_hid_key(HID_ACTION_ENTER);
+    run_frames(3);
+    if (ui_theme_get_active_id() != UI_THEME_GRAPHITE_DARK ||
+        system_config_load_theme(UI_THEME_GRAPHITE) != UI_THEME_GRAPHITE_DARK) {
+        fprintf(stderr, "FAIL: switching to Graphite Dark theme did not persist\n");
+        return 1;
+    }
+    send_hid_key(HID_ACTION_UP);   /* 1 = Classico */
+    send_hid_key(HID_ACTION_UP);   /* 0 = Grafite Fosco */
+    send_hid_key(HID_ACTION_ENTER);
+    run_frames(3);
+    if (ui_theme_get_active_id() != UI_THEME_GRAPHITE ||
+        system_config_load_theme(UI_THEME_CLASSIC) != UI_THEME_GRAPHITE) {
+        fprintf(stderr, "FAIL: switching back to Graphite theme did not persist\n");
+        return 1;
+    }
+    send_hid_key(HID_ACTION_BACK);
+    run_frames(2);
+    if (shell_ui_get_top_subscreen() != SHELL_SUBSCREEN_ROTATION) {
+        fprintf(stderr, "FAIL: BACK from Temas did not return to Tela e Rotacao\n");
+        return 1;
+    }
+    send_hid_key(HID_ACTION_DOWN); /* 0 = Brilho */
+    send_hid_key(HID_ACTION_DOWN); /* 1 = Tema */
 
     /* Tempo de tela (index 2): 30 -> 60 */
     send_hid_key(HID_ACTION_DOWN);
@@ -555,8 +602,8 @@ static int run_rotation_screen_e2e_test(void)
         return 1;
     }
 
-    /* Mostrar % bateria (index 6): true -> false */
-    for (int i = 0; i < 7; i++) {
+    /* Mostrar % bateria (index 7): true -> false */
+    for (int i = 0; i < 8; i++) {
         send_hid_key(HID_ACTION_DOWN);
     }
     send_hid_key(HID_ACTION_ENTER);
@@ -566,7 +613,7 @@ static int run_rotation_screen_e2e_test(void)
         return 1;
     }
 
-    /* Ocultar icones inativos (index 7): false -> true */
+    /* Ocultar icones inativos (index 8): false -> true */
     send_hid_key(HID_ACTION_DOWN);
     send_hid_key(HID_ACTION_ENTER);
     run_frames(1);
@@ -575,21 +622,21 @@ static int run_rotation_screen_e2e_test(void)
         return 1;
     }
 
-    /* 2. Sem sensor: deve ocultar o switch (7 itens) */
+    /* 2. Sem sensor: deve ocultar o switch (8 itens) */
     send_hid_key(HID_ACTION_BACK);
     run_frames(2);
     pc_mocks_set_has_rotation_sensor(false);
     shell_ui_push_subscreen(SHELL_SUBSCREEN_ROTATION);
     run_frames(2);
     if (shell_ui_get_top_subscreen() != SHELL_SUBSCREEN_ROTATION ||
-        shell_ui_get_focus_count() != 7) {
-        fprintf(stderr, "FAIL: Tela e Rotacao (no sensor) expected 7 focus items, got top=%d cnt=%d\n",
+        shell_ui_get_focus_count() != 8) {
+        fprintf(stderr, "FAIL: Tela e Rotacao (no sensor) expected 8 focus items, got top=%d cnt=%d\n",
                 (int)shell_ui_get_top_subscreen(), shell_ui_get_focus_count());
         pc_mocks_set_has_rotation_sensor(true);
         return 1;
     }
-    for (int i = 0; i < 5; i++) {
-        send_hid_key(HID_ACTION_DOWN); /* 0..4 -> 4 = Rotacionar Tela */
+    for (int i = 0; i < 6; i++) {
+        send_hid_key(HID_ACTION_DOWN); /* 0..5 -> 5 = Rotacionar Tela */
     }
     send_hid_key(HID_ACTION_ENTER);
     run_frames(2);
@@ -1700,12 +1747,25 @@ static int run_capture_portrait(const char *dir)
     CreateDirectoryA(dir, NULL);
     int rc = 0;
 
-    /* 0. Horizontal Launcher (with live GPS icon) */
+    /* 0. Horizontal Launcher (Grafite Fosco padrao + live GPS icon) */
     phone_sync_on_connection_changed(true);
     phone_sync_on_gps_payload("-23.5505,-46.6333,72.5,5.0", lv_tick_get());
+    (void)ui_theme_set_active(UI_THEME_GRAPHITE, false);
     pc_mocks_set_rotation(90U);
+    shell_ui_refresh_theme();
     shell_ui_handle_home_button();
     rc |= save_shot(dir, "00_launcher_landscape.bmp");
+
+    /* 0b. Horizontal Launcher (Classic) */
+    (void)ui_theme_set_active(UI_THEME_CLASSIC, false);
+    shell_ui_refresh_theme();
+    rc |= save_shot(dir, "00b_launcher_classic.bmp");
+    /* 0c. Horizontal Launcher (Grafite Escuro) */
+    (void)ui_theme_set_active(UI_THEME_GRAPHITE_DARK, false);
+    shell_ui_refresh_theme();
+    rc |= save_shot(dir, "00c_launcher_graphite_dark.bmp");
+    (void)ui_theme_set_active(UI_THEME_GRAPHITE, false);
+    shell_ui_refresh_theme();
 
     pc_mocks_set_rotation(0U);
     run_frames(4);
@@ -1727,9 +1787,15 @@ static int run_capture_portrait(const char *dir)
     system_info_screen_refresh_now();
     rc |= save_shot(dir, "02_system_info.bmp");
 
-    /* 3. Settings */
+    /* 3. Settings + Tela e Rotacao + Temas */
     shell_ui_push_subscreen(SHELL_SUBSCREEN_SETTINGS);
     rc |= save_shot(dir, "03_settings.bmp");
+    shell_ui_push_subscreen(SHELL_SUBSCREEN_ROTATION);
+    rc |= save_shot(dir, "03a_rotation.bmp");
+    shell_ui_push_subscreen(SHELL_SUBSCREEN_THEMES);
+    rc |= save_shot(dir, "03b_themes.bmp");
+    shell_ui_pop_subscreen();
+    shell_ui_pop_subscreen();
 
     /* 4. BLE Scan */
     shell_ui_push_subscreen(SHELL_SUBSCREEN_BLE_SCAN);

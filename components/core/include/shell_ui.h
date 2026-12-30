@@ -44,6 +44,7 @@ typedef enum {
     SHELL_SUBSCREEN_BT_CONFIG,
     SHELL_SUBSCREEN_BLE_SCAN,
     SHELL_SUBSCREEN_ROTATION,
+    SHELL_SUBSCREEN_THEMES,
     SHELL_SUBSCREEN_ADVANCED,
     SHELL_SUBSCREEN_APP_SETTINGS,
     SHELL_SUBSCREEN_OTA,
@@ -89,6 +90,7 @@ typedef void (*ui_confirm_cb_t)(bool confirmed, void *user_data);
 
 void shell_ui_init(const shell_ui_config_t *cfg);
 void shell_ui_refresh_launcher(void);
+void shell_ui_refresh_theme(void);
 void shell_ui_on_rotation_changed(void);
 void shell_ui_deinit(void);
 

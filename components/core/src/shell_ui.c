@@ -11,6 +11,8 @@
 #include "bt_config_screen.h"
 #include "ui_fonts.h"
 #include "rotation_screen.h"
+#include "theme_screen.h"
+#include "ui_theme.h"
 #include "ui_fonts.h"
 #include "advanced_settings_screen.h"
 #include "ui_fonts.h"
@@ -215,6 +217,8 @@ static void *s_kbd_user_data = NULL;
 static void rebuild_strip(void);
 static void rebuild_strip_at_col(int desired_col);
 static void render_top_subscreen(void);
+static void set_focus_obj(lv_obj_t *obj);
+static int collect_sorted_focusables(lv_obj_t *root, hid_focus_item_t *out_list, int max_items);
 static void ensure_focus_styles(void);
 static void clear_focus_obj(void);
 static void set_focus_visible(bool visible);
@@ -319,6 +323,22 @@ static void on_settings_open_ble(void)
 static void on_settings_open_rotation(void)
 {
     shell_ui_push_subscreen(SHELL_SUBSCREEN_ROTATION);
+}
+
+static void on_settings_open_themes(void)
+{
+    shell_ui_push_subscreen(SHELL_SUBSCREEN_THEMES);
+}
+
+static void async_refresh_theme_cb(void *arg)
+{
+    (void)arg;
+    shell_ui_refresh_theme();
+}
+
+static void on_theme_changed_cb(void)
+{
+    (void)lv_async_call(async_refresh_theme_cb, NULL);
 }
 
 static void on_settings_open_advanced(void)
@@ -445,6 +465,8 @@ static void clear_sub_overlay(void)
             ble_scan_screen_deinit();
         } else if (cur == SHELL_SUBSCREEN_ROTATION) {
             rotation_screen_deinit();
+        } else if (cur == SHELL_SUBSCREEN_THEMES) {
+            theme_screen_deinit();
         } else if (cur == SHELL_SUBSCREEN_ADVANCED) {
             advanced_settings_screen_deinit();
         } else if (cur == SHELL_SUBSCREEN_OTA) {
@@ -508,6 +530,7 @@ static void render_top_subscreen(void)
         case SHELL_SUBSCREEN_BT_CONFIG:    sub_title = "Config. Bluetooth"; break;
         case SHELL_SUBSCREEN_BLE_SCAN:     sub_title = "Buscar Bluetooth"; break;
         case SHELL_SUBSCREEN_ROTATION:     sub_title = "Tela e Rotação"; break;
+        case SHELL_SUBSCREEN_THEMES:       sub_title = "Temas"; break;
         case SHELL_SUBSCREEN_ADVANCED:     sub_title = "Config. Avançadas"; break;
         case SHELL_SUBSCREEN_OTA:          sub_title = "Atualização OTA"; break;
         case SHELL_SUBSCREEN_WIFI_LOGS:    sub_title = "Logs Wi-Fi"; break;
@@ -518,10 +541,11 @@ static void render_top_subscreen(void)
         default: break;
     }
 
+    const ui_theme_t *th = ui_theme_get_active();
     s_sub_overlay = lv_obj_create(s_root);
     lv_obj_set_size(s_sub_overlay, dw, dh);
     lv_obj_align(s_sub_overlay, LV_ALIGN_CENTER, 0, 0);
-    lv_obj_set_style_bg_color(s_sub_overlay, lv_color_make(18, 18, 24), 0);
+    lv_obj_set_style_bg_color(s_sub_overlay, lv_color_hex(th->bg_overlay), 0);
     lv_obj_set_style_bg_opa(s_sub_overlay, LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(s_sub_overlay, 0, 0);
     lv_obj_set_style_radius(s_sub_overlay, 0, 0);
@@ -535,9 +559,9 @@ static void render_top_subscreen(void)
         lv_obj_t *title_bar = lv_obj_create(s_sub_overlay);
         lv_obj_set_size(title_bar, dw, 24);
         lv_obj_align(title_bar, LV_ALIGN_TOP_MID, 0, UI_STATUS_BAR_HEIGHT_V);
-        lv_obj_set_style_bg_color(title_bar, lv_color_make(20, 24, 34), 0);
+        lv_obj_set_style_bg_color(title_bar, lv_color_hex(th->bg_title_bar), 0);
         lv_obj_set_style_bg_opa(title_bar, LV_OPA_COVER, 0);
-        lv_obj_set_style_border_color(title_bar, lv_color_make(36, 42, 56), 0);
+        lv_obj_set_style_border_color(title_bar, lv_color_hex(th->status_divider), 0);
         lv_obj_set_style_border_width(title_bar, 1, 0);
         lv_obj_set_style_border_side(title_bar, LV_BORDER_SIDE_BOTTOM, 0);
         lv_obj_set_style_radius(title_bar, 0, 0);
@@ -552,7 +576,7 @@ static void render_top_subscreen(void)
         lv_label_set_long_mode(title, LV_LABEL_LONG_MODE_DOTS);
         lv_obj_set_style_text_align(title, LV_TEXT_ALIGN_CENTER, 0);
         lv_obj_set_style_text_font(title, &ui_font_12, 0);
-        lv_obj_set_style_text_color(title, lv_color_make(245, 247, 250), 0);
+        lv_obj_set_style_text_color(title, lv_color_hex(th->text_primary), 0);
         lv_obj_align(title, LV_ALIGN_CENTER, 0, 0);
     } else {
         /* Horizontal: barra unica 26px (titulo + icones monocromaticos, sem botao voltar) */
@@ -595,8 +619,14 @@ static void render_top_subscreen(void)
             .get_rotation = s_cfg.get_rotation,
             .on_toggle_rotation = on_settings_toggle_rotation,
             .on_display_settings_changed = on_display_settings_changed_cb,
+            .on_open_themes = on_settings_open_themes,
         };
         rotation_screen_init(body, &rcbs);
+    } else if (top == SHELL_SUBSCREEN_THEMES) {
+        theme_screen_callbacks_t tcbs = {
+            .on_theme_changed = on_theme_changed_cb,
+        };
+        theme_screen_init(body, &tcbs);
     } else if (top == SHELL_SUBSCREEN_ADVANCED) {
         advanced_settings_callbacks_t acbs = {
             .on_open_ota = on_settings_open_ota,
@@ -1027,6 +1057,7 @@ static bool hook_get_multitouch(app_multitouch_state_t *out)
 void shell_ui_init(const shell_ui_config_t *cfg)
 {
     ui_fonts_init();
+    ui_theme_init();
     lv_display_t *default_disp = lv_display_get_default();
     if (default_disp != NULL) {
         lv_theme_t *th = lv_theme_default_init(default_disp,
@@ -1055,7 +1086,7 @@ void shell_ui_init(const shell_ui_config_t *cfg)
 
     s_root = lv_screen_active();
     lv_obj_clean(s_root);
-    lv_obj_set_style_bg_color(s_root, lv_color_make(18, 18, 24), 0);
+    lv_obj_set_style_bg_color(s_root, lv_color_hex(ui_theme_get_active()->bg_overlay), 0);
     lv_obj_set_style_bg_opa(s_root, LV_OPA_COVER, 0);
     lv_obj_set_scrollable(s_root, false);
 
@@ -1075,6 +1106,39 @@ void shell_ui_refresh_launcher(void)
 {
     if (app_manager_get_active() == NULL && s_sub_depth == 0) {
         rebuild_strip();
+    }
+}
+
+void shell_ui_refresh_theme(void)
+{
+    if (s_root == NULL) {
+        return;
+    }
+    ui_flex_list_refresh_theme();
+    if (s_focus_styles_inited) {
+        lv_style_set_outline_color(&s_focus_style, lv_color_hex(ui_theme_get_active()->accent));
+        lv_obj_report_style_change(&s_focus_style);
+    }
+    lv_obj_set_style_bg_color(s_root, lv_color_hex(ui_theme_get_active()->bg_overlay), 0);
+
+    int saved_col = s_current_col;
+    int saved_focus = shell_ui_get_focus_index();
+    bool had_sub = (s_sub_depth > 0);
+
+    if (app_manager_get_active() == NULL) {
+        rebuild_strip_at_col(saved_col);
+    }
+    if (had_sub) {
+        clear_sub_overlay();
+        render_top_subscreen();
+        if (saved_focus >= 0 && s_sub_overlay != NULL) {
+            hid_focus_item_t items[24];
+            int cnt = collect_sorted_focusables(s_sub_overlay, items, 24);
+            if (cnt > 0) {
+                int idx = (saved_focus < cnt) ? saved_focus : (cnt - 1);
+                set_focus_obj((lv_obj_t *)items[idx].user_ptr);
+            }
+        }
     }
 }
 
@@ -1233,7 +1297,7 @@ static void ensure_focus_styles(void)
     }
     lv_style_init(&s_focus_style);
     lv_style_set_outline_width(&s_focus_style, 2);
-    lv_style_set_outline_color(&s_focus_style, lv_color_make(0, 140, 255));
+    lv_style_set_outline_color(&s_focus_style, lv_color_hex(ui_theme_get_active()->accent));
     lv_style_set_outline_pad(&s_focus_style, 1);
     lv_style_set_outline_opa(&s_focus_style, LV_OPA_COVER);
 
@@ -2430,6 +2494,7 @@ int shell_ui_get_sd_files_modal_page_count(void)
 #else
 void shell_ui_init(const shell_ui_config_t *cfg) { (void)cfg; }
 void shell_ui_refresh_launcher(void) {}
+void shell_ui_refresh_theme(void) {}
 void shell_ui_on_rotation_changed(void) {}
 void shell_ui_deinit(void) {}
 bool shell_ui_open_app(const char *app_id) { return app_manager_launch(app_id); }

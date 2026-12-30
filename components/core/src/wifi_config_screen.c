@@ -1,5 +1,6 @@
 #include "wifi_config_screen.h"
 #include "ui_fonts.h"
+#include "ui_theme.h"
 #include "shell_ui.h"
 #include "ui_fonts.h"
 #include "ui_flex_list.h"
@@ -537,8 +538,8 @@ void wifi_config_screen_init(lv_obj_t *parent)
     s_list = ui_flex_list_create(parent);
     lv_obj_set_size(s_list, dw - 8, list_h);
     lv_obj_align(s_list, LV_ALIGN_TOP_MID, 0, act_h + 7);
-    lv_obj_set_style_bg_color(s_list, lv_color_make(22, 22, 30), 0);
-    lv_obj_set_style_border_color(s_list, lv_color_make(45, 47, 60), 0);
+    lv_obj_set_style_bg_color(s_list, lv_color_hex(ui_theme_get_active()->list_bg), 0);
+    lv_obj_set_style_border_color(s_list, lv_color_hex(ui_theme_get_active()->list_border), 0);
     lv_obj_set_style_border_width(s_list, 1, 0);
     lv_obj_set_style_radius(s_list, 6, 0);
     lv_obj_set_style_pad_all(s_list, 4, 0);

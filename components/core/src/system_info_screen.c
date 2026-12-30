@@ -1,5 +1,6 @@
 #include "system_info_screen.h"
 #include "ui_fonts.h"
+#include "ui_theme.h"
 #include "ui_flex_list.h"
 #include "ui_status_bar.h"
 #include "system_hal.h"
@@ -204,7 +205,7 @@ void system_info_screen_init(lv_obj_t *parent, const system_info_callbacks_t *cb
     if (dh <= 0) dh = 172;
     bool narrow = (dw < 240);
 
-    lv_obj_set_style_bg_color(parent, lv_color_make(18, 18, 24), 0);
+    lv_obj_set_style_bg_color(parent, lv_color_hex(ui_theme_get_active()->bg_overlay), 0);
     lv_obj_set_style_bg_opa(parent, LV_OPA_COVER, 0);
     lv_obj_set_style_pad_all(parent, 0, 0);
     lv_obj_set_style_border_width(parent, 0, 0);
@@ -223,9 +224,9 @@ void system_info_screen_init(lv_obj_t *parent, const system_info_callbacks_t *cb
     lv_obj_t *list = ui_flex_list_create(parent);
     lv_obj_set_size(list, narrow ? (dw - 8) : 304, list_h);
     lv_obj_align(list, LV_ALIGN_TOP_MID, 0, list_y);
-    lv_obj_set_style_bg_color(list, lv_color_make(22, 22, 30), 0);
+    lv_obj_set_style_bg_color(list, lv_color_hex(ui_theme_get_active()->list_bg), 0);
     lv_obj_set_style_bg_opa(list, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_color(list, lv_color_make(45, 47, 60), 0);
+    lv_obj_set_style_border_color(list, lv_color_hex(ui_theme_get_active()->list_border), 0);
     lv_obj_set_style_border_width(list, 1, 0);
     lv_obj_set_style_radius(list, 6, 0);
     lv_obj_set_style_pad_all(list, 4, 0);
@@ -285,10 +286,14 @@ void system_info_screen_init(lv_obj_t *parent, const system_info_callbacks_t *cb
     s_lbl_reset = add_info_row(list, narrow ? "Reset" : "Último Reset", "--", narrow);
 
     /* Slider de brilho na base (sincronizado com Tela e Rotação) */
+    const ui_theme_t *th = ui_theme_get_active();
     s_slider_bright = lv_slider_create(parent);
     lv_slider_set_range(s_slider_bright, 1, 100);
     lv_slider_set_value(s_slider_bright, init_b, LV_ANIM_OFF);
     lv_obj_set_size(s_slider_bright, narrow ? (dw - 36) : 220, 8);
+    lv_obj_set_style_bg_color(s_slider_bright, lv_color_hex(th->dot_inactive), LV_PART_MAIN);
+    lv_obj_set_style_bg_color(s_slider_bright, lv_color_hex(th->accent), LV_PART_INDICATOR);
+    lv_obj_set_style_bg_color(s_slider_bright, lv_color_hex(th->icon_color), LV_PART_KNOB);
     lv_obj_align(s_slider_bright, LV_ALIGN_BOTTOM_MID, 0, -9);
     lv_obj_set_ext_click_area(s_slider_bright, 10);
     lv_obj_add_event_cb(s_slider_bright, slider_cb, LV_EVENT_VALUE_CHANGED, NULL);

@@ -1,5 +1,6 @@
 #include "launcher_screen.h"
 #include "ui_fonts.h"
+#include "ui_theme.h"
 #include "ui_status_bar.h"
 #include "app_manager.h"
 #include "system_hal.h"
@@ -55,11 +56,26 @@ static lv_color_t blend_accent(uint32_t hex, uint8_t br, uint8_t bg, uint8_t bb,
 
 static void apply_card_style(lv_obj_t *card, uint32_t accent_hex, int32_t radius)
 {
-    lv_color_t top_col = blend_accent(accent_hex, 21, 24, 34, 18);
-    lv_color_t bot_col = lv_color_make(19, 22, 31);
-    lv_color_t brd_col = blend_accent(accent_hex, 21, 24, 34, 46);
-    lv_color_t press_top = blend_accent(accent_hex, 21, 24, 34, 34);
-    lv_color_t press_brd = blend_accent(accent_hex, 21, 24, 34, 82);
+    const ui_theme_t *th = ui_theme_get_active();
+    lv_color_t top_col;
+    lv_color_t bot_col;
+    lv_color_t brd_col;
+    lv_color_t press_top;
+    lv_color_t press_brd;
+
+    if (th->launcher_use_app_accents) {
+        top_col = blend_accent(accent_hex, 21, 24, 34, 18);
+        bot_col = lv_color_make(19, 22, 31);
+        brd_col = blend_accent(accent_hex, 21, 24, 34, 46);
+        press_top = blend_accent(accent_hex, 21, 24, 34, 34);
+        press_brd = blend_accent(accent_hex, 21, 24, 34, 82);
+    } else {
+        top_col = lv_color_hex(th->card_top);
+        bot_col = lv_color_hex(th->card_bottom);
+        brd_col = lv_color_hex(th->card_border);
+        press_top = lv_color_hex(th->card_pressed_top);
+        press_brd = lv_color_hex(th->card_pressed_border);
+    }
 
     lv_obj_set_style_radius(card, radius, 0);
     lv_obj_set_style_bg_color(card, top_col, 0);
@@ -71,7 +87,7 @@ static void apply_card_style(lv_obj_t *card, uint32_t accent_hex, int32_t radius
     lv_obj_set_style_shadow_width(card, 0, 0);
 
     lv_obj_set_style_bg_color(card, press_top, LV_STATE_PRESSED);
-    lv_obj_set_style_bg_grad_color(card, top_col, LV_STATE_PRESSED);
+    lv_obj_set_style_bg_grad_color(card, th->launcher_use_app_accents ? top_col : bot_col, LV_STATE_PRESSED);
     lv_obj_set_style_border_color(card, press_brd, LV_STATE_PRESSED);
 }
 
@@ -186,13 +202,14 @@ static void create_featured_card(lv_obj_t *parent,
                                  int32_t w,
                                  int32_t h)
 {
+    const ui_theme_t *th = ui_theme_get_active();
     uint32_t accent = app->accent_color_hex ? app->accent_color_hex : 0x0A84FF;
     lv_obj_t *card = lv_button_create(parent);
     lv_obj_set_size(card, w, h);
     apply_card_style(card, accent, 14);
-    lv_obj_set_style_pad_hor(card, 8, 0);
+    lv_obj_set_style_pad_hor(card, th->launcher_show_icon_badge ? 8 : 12, 0);
     lv_obj_set_style_pad_ver(card, 6, 0);
-    lv_obj_set_style_pad_column(card, 8, 0);
+    lv_obj_set_style_pad_column(card, th->launcher_show_icon_badge ? 8 : 12, 0);
     lv_obj_set_flex_flow(card, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(card, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_scrollable(card, false);
@@ -202,7 +219,14 @@ static void create_featured_card(lv_obj_t *parent,
         lv_obj_add_event_cb(card, card_click_cb, LV_EVENT_CLICKED, (void *)app->id);
     }
 
-    (void)create_squircle_badge(card, accent, 36, 10, app->icon_symbol);
+    if (th->launcher_show_icon_badge) {
+        (void)create_squircle_badge(card, accent, 36, 10, app->icon_symbol);
+    } else {
+        lv_obj_t *icon = lv_label_create(card);
+        lv_label_set_text(icon, app->icon_symbol != NULL ? app->icon_symbol : LV_SYMBOL_PLAY);
+        lv_obj_set_style_text_font(icon, &lv_font_montserrat_24, 0);
+        lv_obj_set_style_text_color(icon, lv_color_hex(th->icon_color), 0);
+    }
 
     lv_obj_t *col = lv_obj_create(card);
     lv_obj_set_size(col, 0, LV_SIZE_CONTENT);
@@ -221,7 +245,7 @@ static void create_featured_card(lv_obj_t *parent,
     lv_obj_set_width(name_lbl, LV_PCT(100));
     lv_label_set_long_mode(name_lbl, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_set_style_text_font(name_lbl, &ui_font_12, 0);
-    lv_obj_set_style_text_color(name_lbl, lv_color_make(248, 250, 255), 0);
+    lv_obj_set_style_text_color(name_lbl, lv_color_hex(th->text_primary), 0);
 
     if (app->subtitle != NULL && app->subtitle[0] != '\0') {
         lv_obj_t *sub_lbl = lv_label_create(col);
@@ -229,13 +253,13 @@ static void create_featured_card(lv_obj_t *parent,
         lv_obj_set_width(sub_lbl, LV_PCT(100));
         lv_label_set_long_mode(sub_lbl, LV_LABEL_LONG_MODE_DOTS);
         lv_obj_set_style_text_font(sub_lbl, &ui_font_10, 0);
-        lv_obj_set_style_text_color(sub_lbl, lv_color_make(145, 155, 175), 0);
+        lv_obj_set_style_text_color(sub_lbl, lv_color_hex(th->text_secondary), 0);
     }
 
     lv_obj_t *chev = lv_label_create(card);
     lv_label_set_text(chev, LV_SYMBOL_RIGHT);
     lv_obj_set_style_text_font(chev, &ui_font_10, 0);
-    lv_obj_set_style_text_color(chev, lv_color_make(115, 125, 145), 0);
+    lv_obj_set_style_text_color(chev, lv_color_hex(th->text_muted), 0);
 }
 
 static void create_vertical_card(lv_obj_t *parent,
@@ -246,12 +270,13 @@ static void create_vertical_card(lv_obj_t *parent,
                                  int32_t badge_sz,
                                  int32_t radius)
 {
+    const ui_theme_t *th = ui_theme_get_active();
     uint32_t accent = app->accent_color_hex ? app->accent_color_hex : 0x0A84FF;
     lv_obj_t *card = lv_button_create(parent);
     lv_obj_set_size(card, w, h);
     apply_card_style(card, accent, radius);
     lv_obj_set_style_pad_all(card, 5, 0);
-    lv_obj_set_style_pad_row(card, 6, 0);
+    lv_obj_set_style_pad_row(card, th->launcher_show_icon_badge ? 6 : 8, 0);
     lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(card, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_scrollable(card, false);
@@ -261,7 +286,15 @@ static void create_vertical_card(lv_obj_t *parent,
         lv_obj_add_event_cb(card, card_click_cb, LV_EVENT_CLICKED, (void *)app->id);
     }
 
-    (void)create_squircle_badge(card, accent, badge_sz, 11, app->icon_symbol);
+    if (th->launcher_show_icon_badge) {
+        (void)create_squircle_badge(card, accent, badge_sz, 11, app->icon_symbol);
+    } else {
+        /* Versao ultra-leve: icone direto sobre o card (-1 lv_obj por card) */
+        lv_obj_t *icon = lv_label_create(card);
+        lv_label_set_text(icon, app->icon_symbol != NULL ? app->icon_symbol : LV_SYMBOL_PLAY);
+        lv_obj_set_style_text_font(icon, (w >= 88) ? &lv_font_montserrat_24 : &lv_font_montserrat_20, 0);
+        lv_obj_set_style_text_color(icon, lv_color_hex(th->icon_color), 0);
+    }
 
     lv_obj_t *text_box = lv_obj_create(card);
     lv_obj_set_size(text_box, w - 10, LV_SIZE_CONTENT);
@@ -280,7 +313,7 @@ static void create_vertical_card(lv_obj_t *parent,
     lv_obj_set_style_text_align(name_lbl, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_long_mode(name_lbl, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_set_style_text_font(name_lbl, is_settings ? &ui_font_10 : &ui_font_12, 0);
-    lv_obj_set_style_text_color(name_lbl, lv_color_make(248, 250, 255), 0);
+    lv_obj_set_style_text_color(name_lbl, lv_color_hex(th->text_primary), 0);
 
     if (app->subtitle != NULL && app->subtitle[0] != '\0') {
         lv_obj_t *sub_lbl = lv_label_create(text_box);
@@ -289,7 +322,7 @@ static void create_vertical_card(lv_obj_t *parent,
         lv_obj_set_style_text_align(sub_lbl, LV_TEXT_ALIGN_CENTER, 0);
         lv_label_set_long_mode(sub_lbl, LV_LABEL_LONG_MODE_DOTS);
         lv_obj_set_style_text_font(sub_lbl, &ui_font_10, 0);
-        lv_obj_set_style_text_color(sub_lbl, lv_color_make(145, 155, 175), 0);
+        lv_obj_set_style_text_color(sub_lbl, lv_color_hex(th->text_secondary), 0);
     }
 }
 
@@ -334,8 +367,9 @@ void launcher_screen_create_page(lv_obj_t *parent,
         memset(refs, 0, sizeof(*refs));
     }
 
-    /* Fundo obsidiana escuro */
-    lv_obj_set_style_bg_color(parent, lv_color_make(11, 13, 18), 0);
+    const ui_theme_t *th = ui_theme_get_active();
+    /* Fundo do tema ativo */
+    lv_obj_set_style_bg_color(parent, lv_color_hex(th->bg_screen), 0);
     lv_obj_set_style_bg_opa(parent, LV_OPA_COVER, 0);
     lv_obj_set_style_pad_all(parent, 0, 0);
     lv_obj_set_style_border_width(parent, 0, 0);
@@ -362,7 +396,7 @@ void launcher_screen_create_page(lv_obj_t *parent,
         lv_obj_t *clock_lbl = lv_label_create(hero);
         lv_label_set_text(clock_lbl, "--:--");
         lv_obj_set_style_text_font(clock_lbl, &lv_font_montserrat_24, 0);
-        lv_obj_set_style_text_color(clock_lbl, lv_color_make(255, 255, 255), 0);
+        lv_obj_set_style_text_color(clock_lbl, lv_color_hex(th->text_primary), 0);
         lv_obj_align(clock_lbl, LV_ALIGN_CENTER, 0, 0);
         if (refs != NULL) {
             refs->hero_clock = clock_lbl;
@@ -448,7 +482,7 @@ void launcher_screen_create_page(lv_obj_t *parent,
         bool active = (i == page_index);
         lv_obj_set_size(d, active ? 18 : 6, 6);
         lv_obj_set_style_radius(d, LV_RADIUS_CIRCLE, 0);
-        lv_obj_set_style_bg_color(d, active ? lv_color_make(10, 132, 255) : lv_color_make(68, 72, 88), 0);
+        lv_obj_set_style_bg_color(d, lv_color_hex(active ? th->dot_active : th->dot_inactive), 0);
         lv_obj_set_style_border_width(d, 0, 0);
         lv_obj_set_style_pad_all(d, 0, 0);
         lv_obj_set_scrollable(d, false);

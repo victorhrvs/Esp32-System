@@ -7,6 +7,7 @@ idf_component_register(
         "test_hid_input.c"
         "test_ui_fonts.c"
         "test_ui_keyboard.c"
+        "test_ui_theme.c"
     INCLUDE_DIRS "."
     REQUIRES unity core
 )

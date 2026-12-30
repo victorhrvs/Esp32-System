@@ -110,6 +110,14 @@ TEST_CASE("system_config persiste phone_sync_boot", "[storage_service]")
     TEST_ASSERT_FALSE(system_config_load_phone_sync_boot(true));
 }
 
+TEST_CASE("system_config persiste ui_theme", "[storage_service]")
+{
+    TEST_ASSERT_TRUE(system_config_save_theme(1U));
+    TEST_ASSERT_EQUAL_UINT8(1U, system_config_load_theme(0U));
+    TEST_ASSERT_TRUE(system_config_save_theme(0U));
+    TEST_ASSERT_EQUAL_UINT8(0U, system_config_load_theme(1U));
+}
+
 TEST_CASE("system_config gerencia lista HID pareados com limite e fronteiras", "[storage_service]")
 {
     TEST_ASSERT_TRUE(system_config_clear_paired_hids());

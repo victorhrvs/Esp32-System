@@ -17,6 +17,7 @@ lv_obj_t *ui_flex_list_add_switch(lv_obj_t *list,
                                   void *user_data);
 void ui_flex_list_bind_switch_row(lv_obj_t *row, lv_obj_t *sw);
 bool ui_flex_list_is_item(lv_obj_t *obj);
+void ui_flex_list_refresh_theme(void);
 
 #ifdef __cplusplus
 }

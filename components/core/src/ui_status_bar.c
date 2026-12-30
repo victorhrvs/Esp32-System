@@ -1,5 +1,6 @@
 #include "ui_status_bar.h"
 #include "ui_fonts.h"
+#include "ui_theme.h"
 #include "ble_service.h"
 #include "wifi_service.h"
 #include "system_config_storage.h"
@@ -27,11 +28,11 @@ int32_t ui_status_bar_get_height(bool narrow)
 
 #ifndef HOST_TESTING
 
-#define SB_BG_COLOR       lv_color_make(15, 19, 28)    /* #0F131C */
-#define SB_DIV_COLOR      lv_color_make(36, 42, 56)    /* #242A38 */
-#define SB_TEXT_PRIMARY   lv_color_make(245, 247, 250) /* #F5F7FA */
-#define SB_ICON_ACTIVE    lv_color_make(220, 227, 236) /* #DCE3EC */
-#define SB_ICON_MID       lv_color_make(142, 152, 168) /* #8E98A8 */
+#define SB_BG_COLOR       lv_color_hex(ui_theme_get_active()->bg_status_bar)
+#define SB_DIV_COLOR      lv_color_hex(ui_theme_get_active()->status_divider)
+#define SB_TEXT_PRIMARY   lv_color_hex(ui_theme_get_active()->text_primary)
+#define SB_ICON_ACTIVE    lv_color_hex(ui_theme_get_active()->icon_color)
+#define SB_ICON_MID       lv_color_hex(ui_theme_get_active()->text_secondary)
 #define SB_ICON_INACTIVE  lv_color_make(74, 83, 99)    /* #4A5363 */
 #define SB_BAT_OUTLINE    lv_color_make(154, 164, 181) /* #9AA4B5 */
 #define SB_BAT_CHARGING   lv_color_make(0, 184, 101)   /* #00B865 */
