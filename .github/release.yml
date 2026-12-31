@@ -1,0 +1,25 @@
+changelog:
+  categories:
+    - title: Novidades
+      labels:
+        - enhancement
+        - feature
+        - feat
+    - title: Correções
+      labels:
+        - bug
+        - fix
+    - title: Hardware & Drivers (S3 / C6)
+      labels:
+        - hardware
+        - esp32s3
+        - esp32c6
+        - drivers
+    - title: Documentação e Ferramentas
+      labels:
+        - documentation
+        - docs
+        - tooling
+    - title: Outras alterações
+      labels:
+        - "*"

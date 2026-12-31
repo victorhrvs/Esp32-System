@@ -143,3 +143,69 @@ Usa o próprio Python do venv do ESP-IDF (sem dependências extras):
 | `Bateria baixa (< 3.50V)` | Tensão abaixo do limite de segurança | Conecte o cabo USB ou carregue a bateria |
 | `Falha ao conectar em 'ESP32-OTA-...'` | Placa desligada, timeout de 5 min ou sinal fraco | Reinicie a sessão OTA na tela e aproxime o PC |
 | PC ficou sem internet após erro abrupto | Processo encerrado à força antes do `finally` | Delete o perfil `ESP32-OTA-XXXX` via `netsh wlan delete profile name="ESP32-OTA-XXXX"` e reconecte sua rede |
+
+---
+
+## 8. Empacotamento e Publicação de Releases (`release.ps1` / `release_tool.py`)
+
+Gera pacotes unificados de release (SemVer `vX.Y.Z`) para **Waveshare ESP32-S3-Touch-LCD-1.47** (`esp32s3`) e **Waveshare ESP32-C6-Touch-LCD-1.47** (`esp32c6`) usando diretórios de build isolados (`build_release_s3/` e `build_release_c6/`), sem alterar `build/`, `build_c6/` ou o `sdkconfig` da raiz.
+
+### Pré-requisitos
+
+- Ambiente **ESP-IDF v6.1.1** instalado em `C:\Espressif\`.
+- Árvore Git limpa (ignora estado sujo interno de submodulos via `--ignore-submodules=dirty`; use `-AllowDirty` apenas para empacotamento local de validação).
+- Para publicação automática (`-Publish`): `gh` CLI autenticado **ou** variável de ambiente `GITHUB_TOKEN`/`GH_TOKEN`.
+
+### Uso rápido
+
+```powershell
+# Empacotar localmente em dist\releases\v1.0.0\ (sem criar tag nem publicar)
+.\tools\release.ps1 -Version v1.0.0
+
+# Build limpa das duas placas + empacotamento local
+.\tools\release.ps1 -Version v1.0.0 -Clean
+
+# Empacotar permitindo árvore Git suja (validação local)
+.\tools\release.ps1 -Version v1.0.0 -AllowDirty
+
+# Criar tag Git, enviar para origin e abrir Draft no GitHub Releases
+.\tools\release.ps1 -Version v1.0.0 -SkipBuild -SkipTests -Publish
+
+# Publicar diretamente (sem rascunho)
+.\tools\release.ps1 -Version v1.0.0 -SkipBuild -SkipTests -Publish -NoDraft
+```
+
+### Flags disponíveis
+
+| Flag | Efeito |
+| :--- | :--- |
+| `-Version <vX.Y.Z>` | Obrigatório. Tag SemVer gravada em `esp_app_desc_t.version` via `-D PROJECT_VER` (pré-lançamento detectado em `-alpha`/`-beta`/`-rc`). |
+| `-Clean` | Remove `build_release_s3/` e `build_release_c6/` antes de compilar. |
+| `-SkipBuild` | Reaproveita builds existentes em `build_release_s3/` e `build_release_c6/`. |
+| `-SkipTests` | Pula `unittest discover` em `tools/`. |
+| `-AllowDirty` | Permite executar com alterações não commitadas no repositório. |
+| `-Publish` | Cria/envia a tag anotada e cria a Release no GitHub como **Draft** por padrão. |
+| `-NoDraft` | Com `-Publish`, publica imediatamente (fora de Draft). |
+| `-PreRelease` | Com `-Publish`, força flag de pré-lançamento mesmo sem sufixo SemVer. |
+| `-OutDir <caminho>` | Diretório alternativo de saída (padrão: `dist\releases\<versao>`). |
+
+### Saída gerada em `dist\releases\<versao>\`
+
+- `esp32-s3-touch-lcd-1.47-<versao>-ota.bin` *(upload)*
+- `esp32-s3-touch-lcd-1.47-<versao>-merged.bin` *(upload)*
+- `esp32-c6-touch-lcd-1.47-<versao>-ota.bin` *(upload)*
+- `esp32-c6-touch-lcd-1.47-<versao>-merged.bin` *(upload)*
+- `SHA256SUMS.txt` *(upload)*
+- `RELEASE_NOTES.md` *(local — pronto para colar na interface web do GitHub ou usado por `-Publish`)*
+
+### Publicação manual no GitHub
+
+1. Abra `https://github.com/victorhrvs/Esp32-System/releases/new`.
+2. Crie/selecione a tag `vX.Y.Z`, cole o conteúdo de `RELEASE_NOTES.md` na descrição.
+3. Anexe os 5 arquivos de upload listados acima e salve como Draft ou publique.
+
+### Checagens automáticas executadas
+
+- `CONFIG_IDF_TARGET` correto em ambos os `sdkconfig`, `CONFIG_SYSTEM_HEADLESS_BENCH=y` desabilitado e `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y` habilitado.
+- Validação dos dois `.bin` OTA via `ota_tool.validate_firmware_bin()` (`chip_id 0x0009` vs `0x000D`, limites `4 MB` vs `3584 KB`, `project_name == "esp32s3_system"` e `version == -Version`).
+- Geração dos binários completos `-merged.bin` em `0x0` com `esptool merge-bin` (compactos, sem `--pad-to-size`) e conferência do magic byte `0xE9`.

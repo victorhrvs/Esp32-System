@@ -5,6 +5,9 @@ Este perfil permite compilar, gravar via USB e atualizar via OTA na placa **Wave
 > [!IMPORTANT]
 > **Nunca** execute `idf.py set-target esp32c6` na raiz do projeto, pois isso sobrescreveria a configuração do ESP32-S3. Use sempre `-B build_c6 -D IDF_TARGET=esp32c6 -D SDKCONFIG=build_c6/sdkconfig -D SDKCONFIG_DEFAULTS=sdkconfig.esp32c6`.
 
+> [!TIP]
+> Para instalação rápida sem compilar, use os binários pré-compilados **`esp32-c6-touch-lcd-1.47-<versao>-merged.bin`** (1ª gravação USB em `0x0`) e **`esp32-c6-touch-lcd-1.47-<versao>-ota.bin`** (atualização OTA) na área de [Releases do GitHub](https://github.com/victorhrvs/Esp32-System/releases) ou gere ambos localmente com `.\tools\release.ps1 -Version vX.Y.Z`.
+
 ---
 
 ## 1. Resumo de Hardware (ESP32-C6 vs. S3)
