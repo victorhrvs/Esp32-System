@@ -5,6 +5,7 @@ param(
     [switch]$SuperMini,
     [switch]$C6,
     [switch]$NoWifiSwitch,
+    [switch]$ResetWifi,
     [string]$Bin = "",
     [string]$HostIp = "192.168.4.1",
     [string]$Ssid = "",
@@ -80,6 +81,7 @@ $pyArgs = @($toolPy, "--host", $HostIp, "--bin", (Join-Path $repoRoot $Bin), "--
 if ($Flash)        { $pyArgs += "--flash" }
 if ($Monitor)      { $pyArgs += "--monitor" }
 if ($NoWifiSwitch) { $pyArgs += "--no-wifi-switch" }
+if ($ResetWifi)    { $pyArgs += "--reset-wifi" }
 if ($Ssid)         { $pyArgs += @("--ssid", $Ssid) }
 if ($Pass)         { $pyArgs += @("--password", $Pass) }
 if ($Pin)          { $pyArgs += @("--pin", $Pin) }

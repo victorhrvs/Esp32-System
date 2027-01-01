@@ -45,6 +45,7 @@ void app_main(void)
 #include "bsp_battery.h"
 #include "bsp_qmi8658.h"
 #include "storage_service.h"
+#include "sd_log_service.h"
 #include "system_config_storage.h"
 #include "ble_service.h"
 #include "wifi_service.h"
@@ -54,6 +55,7 @@ void app_main(void)
 #include "app_manager.h"
 #include "shell_ui.h"
 #include "screen_power.h"
+#include "power_guard.h"
 #include "auto_rotate.h"
 #include "app_clock.h"
 #include "app_obd2.h"
@@ -482,7 +484,13 @@ static void enter_light_sleep_until_wake(void)
 #endif
     (void)esp_sleep_enable_gpio_wakeup();
     ESP_LOGI(TAG, "Entering Light Sleep (btn=%d touch=%d)", (int)wake_btn, (int)wake_tp);
+    sd_log_service_flush_now(500);
     (void)esp_light_sleep_start();
+    uint32_t wake_causes = esp_sleep_get_wakeup_causes();
+    int tp_lvl = -1;
+#ifdef BSP_PIN_TP_INT
+    tp_lvl = gpio_get_level(BSP_PIN_TP_INT);
+#endif
 
     if (wake_btn) {
         (void)gpio_wakeup_disable(BSP_PIN_HOME_BTN);
@@ -503,7 +511,8 @@ static void enter_light_sleep_until_wake(void)
     }
     bsp_button_reset_for_test();
     on_user_activity();
-    ESP_LOGI(TAG, "Woke from Light Sleep");
+    ESP_LOGI(TAG, "Woke from Light Sleep (causes=0x%08lx, btn=%d, tp=%d)",
+             (unsigned long)wake_causes, gpio_get_level(BSP_PIN_HOME_BTN), tp_lvl);
 }
 
 static void enter_deep_sleep_now(void)
@@ -532,6 +541,7 @@ static void enter_deep_sleep_now(void)
     (void)esp_sleep_enable_ext0_wakeup(BSP_PIN_HOME_BTN, 0);
     ESP_LOGI(TAG, "Entering Deep Sleep (press BOOT to wake)");
 #endif
+    sd_log_service_flush_now(500);
     vTaskDelay(pdMS_TO_TICKS(50));
     esp_deep_sleep_start();
 }
@@ -541,7 +551,15 @@ static void screen_power_task(void *arg)
     (void)arg;
     (void)esp_task_wdt_add(NULL);
     uint32_t next_telemetry_ms = now_ms() + 15000U;
+    uint32_t next_guard_poll_ms = now_ms() + 3000U;
+    power_guard_state_t pwr_guard;
+    power_guard_init(&pwr_guard);
+    power_guard_output_t guard_out = { .max_brightness_pct = 100U };
+    bool prev_low_bat_warn = false;
+    bool prev_thermal_warn = false;
     uint32_t touch_wait_release_ms = 0U;
+    bool prev_keep_on = false;
+    bool keep_on_inited = false;
 
     while (true) {
         uint32_t t = now_ms();
@@ -601,22 +619,78 @@ static void screen_power_task(void *arg)
             lvgl_port_unlock();
         }
 
-        ble_service_tick(t);
-        ota_service_tick(t);
+        ble_service_tick(now_ms());
+        ota_service_tick(now_ms());
 
         bool keep_on = app_manager_wants_keep_screen_on() || shell_ui_wants_keep_screen_on();
-        bool has_active_app = (app_manager_get_active() != NULL);
+        const app_desc_t *active_app = app_manager_get_active();
+        bool has_active_app = (active_app != NULL);
+        const char *app_name = has_active_app ? active_app->id : "none";
+        if (!keep_on_inited || keep_on != prev_keep_on) {
+            keep_on_inited = true;
+            prev_keep_on = keep_on;
+            ESP_LOGI(TAG, "keep_screen_on -> %d (app=%s car_state=%d)",
+                     (int)keep_on, app_name, (int)app_obd2_get_car_state());
+        }
         bool radios_busy = ble_service_is_active() || wifi_service_is_active() ||
-                           ota_service_is_busy() || ota_service_is_log_active();
+                           ota_service_is_busy() || ota_service_is_log_active() ||
+                           ota_service_is_sd_log_session_active();
         uint32_t last_act = s_last_activity_ms;
         uint32_t eval_now = now_ms();
+
+        if ((int32_t)(eval_now - next_guard_poll_ms) >= 0) {
+            next_guard_poll_ms = eval_now + 2000U;
+            system_hal_info_t hinfo;
+            if (system_hal_get_info(&hinfo)) {
+                power_guard_input_t gin = {
+                    .now_ms = eval_now,
+                    .has_battery = hinfo.has_battery,
+                    .battery_voltage_v = hinfo.battery_voltage_v,
+                    .battery_charging = hinfo.battery_charging,
+                    .has_temp = hinfo.has_temp,
+                    .chip_temp_c = hinfo.chip_temp_c,
+                    .ota_busy = ota_service_is_busy(),
+                };
+                power_guard_step(&pwr_guard, &gin, &guard_out);
+                if (guard_out.low_bat_warn != prev_low_bat_warn) {
+                    prev_low_bat_warn = guard_out.low_bat_warn;
+                    ESP_LOGW(TAG, "Low battery guard -> %d (vbat=%.2fV, cap=%u%%)",
+                             (int)guard_out.low_bat_warn,
+                             (double)hinfo.battery_voltage_v,
+                             (unsigned)guard_out.max_brightness_pct);
+                }
+                if (guard_out.thermal_warn != prev_thermal_warn) {
+                    prev_thermal_warn = guard_out.thermal_warn;
+                    ESP_LOGW(TAG, "Thermal guard -> %d (temp=%.1fC, cap=%u%%)",
+                             (int)guard_out.thermal_warn,
+                             (double)hinfo.chip_temp_c,
+                             (unsigned)guard_out.max_brightness_pct);
+                }
+                if (guard_out.request_deep_sleep) {
+                    const char *reason_str = (guard_out.shutdown_reason == POWER_GUARD_SHUTDOWN_OVER_TEMP)
+                                                 ? "over_temp"
+                                                 : "low_battery";
+                    ESP_LOGE(TAG, "Safety shutdown -> Deep Sleep (reason=%s, vbat=%.2fV, temp=%.1fC)",
+                             reason_str, (double)hinfo.battery_voltage_v, (double)hinfo.chip_temp_c);
+                    if (lvgl_port_lock(200)) {
+                        app_manager_stop_active();
+                        lvgl_port_unlock();
+                    }
+                    enter_deep_sleep_now();
+                }
+            }
+        }
+
+        uint8_t eff_brightness = (s_brightness > guard_out.max_brightness_pct)
+                                     ? guard_out.max_brightness_pct
+                                     : s_brightness;
         screen_power_input_t pwr_in = {
             .now_ms = eval_now,
             .last_activity_ms = last_act,
             .timeout_ms = (uint32_t)s_screen_timeout_s * 1000U,
             .pre_dim_enabled = s_pre_dim,
             .sleep_mode = (screen_sleep_mode_t)s_sleep_mode,
-            .configured_brightness = s_brightness,
+            .configured_brightness = eff_brightness,
             .keep_screen_on = keep_on,
             .has_active_app = has_active_app,
             .radios_busy = radios_busy,
@@ -627,6 +701,7 @@ static void screen_power_task(void *arg)
 
         if (pwr_out.target_brightness != s_applied_brightness) {
             bool was_on = s_screen_on;
+            uint8_t prev_bright = s_applied_brightness;
             s_applied_brightness = pwr_out.target_brightness;
             s_screen_on = (pwr_out.target_brightness > 0U);
             if (!s_screen_on) {
@@ -635,8 +710,13 @@ static void screen_power_task(void *arg)
                 touch_wait_release_ms = eval_now;
             }
             bsp_display_set_brightness(s_applied_brightness);
-            if (was_on != s_screen_on) {
-                ESP_LOGI(TAG, "Backlight -> %s", s_screen_on ? "ON" : "OFF");
+            if (was_on != s_screen_on || s_applied_brightness != eff_brightness) {
+                uint32_t idle_ms = (eval_now >= last_act) ? (uint32_t)(eval_now - last_act) : 0U;
+                ESP_LOGI(TAG, "Backlight -> %s (bright=%u->%u act=%d idle=%lu/%lu ms keep_on=%d app=%s radios=%d sleep_md=%u)",
+                         s_screen_on ? ((s_applied_brightness < eff_brightness) ? "DIM" : "ON") : "OFF",
+                         (unsigned)prev_bright, (unsigned)s_applied_brightness,
+                         (int)pwr_out.action, (unsigned long)idle_ms, (unsigned long)pwr_in.timeout_ms,
+                         (int)keep_on, app_name, (int)radios_busy, (unsigned)s_sleep_mode);
             }
         }
 
@@ -713,6 +793,8 @@ void app_main(void)
 
     /* Se houve OTA com -Monitor, arma captura de logs do boot (one-shot, apaga NVS ja) */
     bool has_post_ota_log = ota_service_boot_prepare_log_capture();
+    /* Se Logs no SD estiver ativo em NVS, arma tee de vprintf antes de montar SD */
+    (void)sd_log_service_boot_init();
 
     s_boot_rotation = 90U;
     s_current_rotation = system_config_load_rotation(90U);
@@ -735,6 +817,7 @@ void app_main(void)
     s_imu_hw_enabled = s_auto_rotation;
     (void)storage_service_sdcard_init();
     (void)storage_service_restore_offline_clock();
+    sd_log_service_on_sd_ready();
     bsp_battery_init();
     bsp_button_init();
     system_hal_init();

@@ -306,6 +306,32 @@ class TestOtaTool(unittest.TestCase):
         with self.assertRaises(ota_tool.OtaToolError):
             ota_tool.validate_firmware_bin(c6_bin, max_size_bytes=4194304, expected_chip="esp32s3")
 
+    def test_wifi_cache_save_load_resolve_and_clear(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            cache_path = os.path.join(td, "wifi_cache.json")
+            # Inexistente -> vazio
+            self.assertEqual({"last_ssid": "", "networks": {}}, ota_tool.load_wifi_cache(cache_path))
+
+            # Salva e resolve automaticamente
+            ota_tool.save_wifi_cache_entry("ESP32-OTA-AB12", "FIXA2345", cache_path=cache_path)
+            ssid, pw, used = ota_tool.resolve_cached_wifi_creds("", "", cache_path=cache_path)
+            self.assertTrue(used)
+            self.assertEqual("ESP32-OTA-AB12", ssid)
+            self.assertEqual("FIXA2345", pw)
+
+            # Reset limpa cache
+            ssid2, pw2, used2 = ota_tool.resolve_cached_wifi_creds(
+                "", "", reset_wifi=True, cache_path=cache_path
+            )
+            self.assertFalse(used2)
+            self.assertEqual("", ssid2)
+            self.assertEqual("", pw2)
+
+            # Arquivo corrompido nao quebra
+            with open(cache_path, "w", encoding="utf-8") as fh:
+                fh.write("{invalido")
+            self.assertEqual({"last_ssid": "", "networks": {}}, ota_tool.load_wifi_cache(cache_path))
+
 
 if __name__ == "__main__":
     unittest.main()

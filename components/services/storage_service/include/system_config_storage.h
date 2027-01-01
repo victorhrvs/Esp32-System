@@ -2,6 +2,7 @@
 #define SYSTEM_CONFIG_STORAGE_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -61,6 +62,14 @@ bool system_config_save_hid_auto_reconnect(bool enabled);
 
 bool system_config_load_phone_sync_boot(bool default_enabled);
 bool system_config_save_phone_sync_boot(bool enabled);
+
+bool system_config_load_sd_log_enabled(bool default_enabled);
+bool system_config_save_sd_log_enabled(bool enabled);
+uint32_t system_config_next_sd_log_boot_seq(void);
+
+bool system_config_load_softap_pass(char *out, size_t out_sz);
+bool system_config_save_softap_pass(const char *pass);
+bool system_config_clear_softap_pass(void);
 
 uint32_t system_config_load_last_epoch(uint32_t default_epoch);
 bool system_config_save_last_epoch(uint32_t epoch_sec);

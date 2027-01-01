@@ -260,3 +260,41 @@ TEST_CASE("storage_service restaura epoch offline com NVS e nomes de arquivo SD"
     TEST_ASSERT_EQUAL_UINT32(1767226000U, storage_service_select_restore_epoch(1767225600U, 1767226000U));
     TEST_ASSERT_EQUAL_UINT32(1767226501U, storage_service_select_restore_epoch(1767226500U, 1767226000U));
 }
+
+TEST_CASE("system_config persiste sd_log_en, sd_log_seq e ap_pass", "[storage_service]")
+{
+    TEST_ASSERT_TRUE(system_config_save_sd_log_enabled(true));
+    TEST_ASSERT_TRUE(system_config_load_sd_log_enabled(false));
+    TEST_ASSERT_TRUE(system_config_save_sd_log_enabled(false));
+    TEST_ASSERT_FALSE(system_config_load_sd_log_enabled(true));
+
+    uint32_t s1 = system_config_next_sd_log_boot_seq();
+    uint32_t s2 = system_config_next_sd_log_boot_seq();
+    TEST_ASSERT_TRUE(s1 >= 1U);
+    TEST_ASSERT_EQUAL_UINT32(s1 + 1U, s2);
+
+    TEST_ASSERT_TRUE(system_config_clear_softap_pass());
+    char buf[65] = {0};
+    TEST_ASSERT_FALSE(system_config_load_softap_pass(buf, sizeof(buf)));
+    TEST_ASSERT_FALSE(system_config_load_softap_pass(NULL, 16));
+    TEST_ASSERT_FALSE(system_config_load_softap_pass(buf, 8));
+
+    /* Fronteiras invalidas: < 8 ou > 63 */
+    TEST_ASSERT_FALSE(system_config_save_softap_pass(NULL));
+    TEST_ASSERT_FALSE(system_config_save_softap_pass("1234567"));
+    TEST_ASSERT_FALSE(system_config_save_softap_pass(
+        "1234567890123456789012345678901234567890123456789012345678901234")); /* 64 */
+
+    TEST_ASSERT_TRUE(system_config_save_softap_pass("ABCDEFGH"));
+    TEST_ASSERT_TRUE(system_config_load_softap_pass(buf, sizeof(buf)));
+    TEST_ASSERT_EQUAL_STRING("ABCDEFGH", buf);
+    TEST_ASSERT_FALSE(system_config_load_softap_pass(buf, 8));
+
+    const char *p63 = "123456789012345678901234567890123456789012345678901234567890123";
+    TEST_ASSERT_TRUE(system_config_save_softap_pass(p63));
+    TEST_ASSERT_TRUE(system_config_load_softap_pass(buf, sizeof(buf)));
+    TEST_ASSERT_EQUAL_STRING(p63, buf);
+
+    TEST_ASSERT_TRUE(system_config_clear_softap_pass());
+    TEST_ASSERT_FALSE(system_config_load_softap_pass(buf, sizeof(buf)));
+}

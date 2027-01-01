@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import os
 import re
 import struct
@@ -31,6 +32,88 @@ MIN_HEADER_LEN = 288
 DEFAULT_MAX_OTA_BYTES = 4 * 1024 * 1024
 DEFAULT_HOST = "192.168.4.1"
 PIN_PATTERN = re.compile(r"^[0-9]{6}$")
+
+
+def default_wifi_cache_path() -> str:
+    base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+    return os.path.join(base, "esp32-system", "wifi_cache.json")
+
+
+def load_wifi_cache(cache_path: Optional[str] = None) -> dict:
+    path = cache_path or default_wifi_cache_path()
+    if not os.path.isfile(path):
+        return {"last_ssid": "", "networks": {}}
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        if not isinstance(data, dict):
+            return {"last_ssid": "", "networks": {}}
+        nets = data.get("networks")
+        if not isinstance(nets, dict):
+            nets = {}
+        last = data.get("last_ssid")
+        if not isinstance(last, str):
+            last = ""
+        return {"last_ssid": last, "networks": nets}
+    except Exception:
+        return {"last_ssid": "", "networks": {}}
+
+
+def save_wifi_cache_entry(ssid: str, password: str, cache_path: Optional[str] = None) -> None:
+    if not ssid or not password:
+        return
+    path = cache_path or default_wifi_cache_path()
+    data = load_wifi_cache(path)
+    data["last_ssid"] = ssid
+    data["networks"][ssid] = password
+    parent = os.path.dirname(path)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(data, fh, indent=2)
+
+
+def clear_wifi_cache(ssid: Optional[str] = None, cache_path: Optional[str] = None) -> None:
+    path = cache_path or default_wifi_cache_path()
+    if not os.path.isfile(path):
+        return
+    if not ssid:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+        return
+    data = load_wifi_cache(path)
+    data["networks"].pop(ssid, None)
+    if data.get("last_ssid") == ssid:
+        data["last_ssid"] = next(iter(data["networks"].keys()), "")
+    parent = os.path.dirname(path)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(data, fh, indent=2)
+
+
+def resolve_cached_wifi_creds(
+    ssid: str,
+    password: str,
+    reset_wifi: bool = False,
+    cache_path: Optional[str] = None,
+) -> tuple[str, str, bool]:
+    """Retorna (ssid, password, used_cache)."""
+    if reset_wifi:
+        clear_wifi_cache(None, cache_path=cache_path)
+    if ssid and password:
+        return ssid, password, False
+    cache = load_wifi_cache(cache_path)
+    nets = cache.get("networks", {})
+    if ssid and not password and isinstance(nets.get(ssid), str) and nets[ssid]:
+        return ssid, nets[ssid], True
+    if not ssid and not password:
+        last_ssid = cache.get("last_ssid", "")
+        if last_ssid and isinstance(nets.get(last_ssid), str) and nets[last_ssid]:
+            return last_ssid, nets[last_ssid], True
+    return ssid, password, False
 
 
 @dataclass(frozen=True)
@@ -551,6 +634,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--host", default=DEFAULT_HOST, help="IP do SoftAP (padrao: 192.168.4.1)")
     p.add_argument("--ssid", default="", help="SSID exibido na tela do ESP32-S3 (ESP32-OTA-XXXX)")
     p.add_argument("--password", default="", help="Senha WPA2 de 8 chars exibida na tela")
+    p.add_argument("--reset-wifi", action="store_true", help="Ignorar/limpar cache local de senha Wi-Fi")
     p.add_argument("--pin", default="", help="PIN de 6 digitos exibido na tela")
     p.add_argument("--port", default="", help="Opcional: usar monitor serial USB (ex.: COM4)")
     return p
@@ -584,12 +668,19 @@ def main(argv: Optional[list[str]] = None) -> int:
         return run_serial_monitor(args.port)
 
     use_wifi_switch = not args.no_wifi_switch
+    used_cache = False
+    if use_wifi_switch:
+        ssid, password, used_cache = resolve_cached_wifi_creds(
+            ssid, password, reset_wifi=bool(args.reset_wifi)
+        )
+        if used_cache:
+            print(f"[Wi-Fi] Usando credenciais em cache: {ssid} (use -ResetWifi para trocar)")
     if use_wifi_switch and not ssid:
         ssid = input("SSID do SoftAP (exibido na tela, ex. ESP32-OTA-XXXX): ").strip()
     if use_wifi_switch and not password:
         password = input("Senha WPA2 (exibida na tela): ").strip()
     if not pin:
-        pin = input("PIN de 6 digitos (exibido na tela): ").strip()
+        pin = input("PIN de 6 digitos (exibido na tela ou app Android): ").strip()
     pin = validate_pin(pin)
 
     wifi_mgr = WindowsWifiManager(
@@ -601,7 +692,18 @@ def main(argv: Optional[list[str]] = None) -> int:
     try:
         if use_wifi_switch:
             wifi_mgr.capture_previous()
-            wifi_mgr.connect(timeout_s=20.0)
+            try:
+                wifi_mgr.connect(timeout_s=20.0)
+            except OtaToolError:
+                if used_cache:
+                    print(f"[Wi-Fi] Falha com senha em cache para {ssid}; limpando cache.")
+                    clear_wifi_cache(ssid)
+                    password = input("Nova senha WPA2 (exibida na tela): ").strip()
+                    wifi_mgr.password = password
+                    wifi_mgr.connect(timeout_s=20.0)
+                else:
+                    raise
+            save_wifi_cache_entry(ssid, password)
 
         if args.flash and fw is not None:
             wait_for_host(args.host, timeout_s=15.0)

@@ -248,6 +248,10 @@ TEST_CASE("ota_service controla timeout com wraparound uint32_t", "[ota_service]
                                                      last, OTA_INACTIVITY_TIMEOUT_MS, OTA_STATE_UPLOADING));
     TEST_ASSERT_FALSE(ota_service_is_session_expired(last + OTA_INACTIVITY_TIMEOUT_MS + 1000U,
                                                      last, OTA_INACTIVITY_TIMEOUT_MS, OTA_STATE_SUCCESS));
+    /* Timestamp stale (now < last_activity) nao pode sofrer underflow e expirar na hora */
+    TEST_ASSERT_FALSE(ota_service_is_session_expired(34900U, 34972U, OTA_INACTIVITY_TIMEOUT_MS, OTA_STATE_READY));
+    TEST_ASSERT_FALSE(ota_service_is_session_expired(34900U, 34972U, OTA_INACTIVITY_TIMEOUT_MS, OTA_STATE_LOG_ACTIVE));
+    TEST_ASSERT_FALSE(ota_service_is_session_expired(0x00000010U, 0x00000050U, OTA_INACTIVITY_TIMEOUT_MS, OTA_STATE_SD_LOGS_ACTIVE));
 }
 
 TEST_CASE("ota_service faz upload fragmentado, agenda reboot e persiste one-shot", "[ota_service]")
@@ -582,3 +586,29 @@ TEST_CASE("ota_service SoftAP e HTTP reais via loopback (OTA, PIN lock e logs)",
     TEST_ASSERT_EQUAL_INT(0, wifi_service_get_refcount());
 }
 #endif
+
+TEST_CASE("ota_service suporta senha persistente por placa e sessao SD logs", "[ota_service]")
+{
+    uint8_t mac[6] = {0xAA, 0xBB, 0xCC, 0xDD, 0x12, 0x34};
+    ota_session_creds_t c1, c2;
+
+    TEST_ASSERT_TRUE(ota_service_generate_session_credentials(mac, "FIXA9876", mock_rng, &c1));
+    TEST_ASSERT_EQUAL_STRING("ESP32-OTA-1234", c1.ssid);
+    TEST_ASSERT_EQUAL_STRING("FIXA9876", c1.password);
+    TEST_ASSERT_EQUAL_UINT32(OTA_PIN_LEN, (uint32_t)strlen(c1.pin));
+
+    /* Senha invalida (< 8) gera uma aleatoria */
+    TEST_ASSERT_TRUE(ota_service_generate_session_credentials(mac, "1234", mock_rng, &c2));
+    TEST_ASSERT_EQUAL_UINT32(OTA_WPA2_PASS_LEN, (uint32_t)strlen(c2.password));
+
+    /* Timeout vale tambem para SD_LOGS_ACTIVE */
+    TEST_ASSERT_TRUE(ota_service_is_session_expired(OTA_INACTIVITY_TIMEOUT_MS, 0U,
+                                                    OTA_INACTIVITY_TIMEOUT_MS, OTA_STATE_SD_LOGS_ACTIVE));
+    TEST_ASSERT_FALSE(ota_service_is_session_expired(OTA_INACTIVITY_TIMEOUT_MS - 1U, 0U,
+                                                     OTA_INACTIVITY_TIMEOUT_MS, OTA_STATE_SD_LOGS_ACTIVE));
+
+    /* Rotacao de senha */
+    char rotated[16] = {0};
+    TEST_ASSERT_TRUE(ota_service_rotate_softap_password(rotated, sizeof(rotated)));
+    TEST_ASSERT_EQUAL_UINT32(OTA_WPA2_PASS_LEN, (uint32_t)strlen(rotated));
+}

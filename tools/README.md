@@ -255,3 +255,24 @@ Compila **ESP32-S3** (`build/`), **ESP32-C6** (`build_c6/`) e **`unity-app`** (`
 # Compilar apenas um componente específico no unity-app
 .\tools\build_all.ps1 -Unity -UnityComponents "phone_sync"
 ```
+
+---
+
+## 11. Logs no Cartão SD (`sd_logs.ps1` / `sd_logs.py`) e Cache Wi-Fi
+
+Em **`Config. Avançadas -> Logs no SD`**, você pode ativar gravação contínua dos logs `ESP_LOG` (com prefixo `[HH:MM:SS]`, rotação `512 KB`, retenção `10 MB` em `/sdcard/logs/`) e iniciar o servidor Wi-Fi para download (`http://192.168.4.1/sdlogs`).
+
+- A senha WPA2 do SoftAP (`ESP32-OTA-XXXX`) agora é **fixa por placa** (gerada 1× e salva na NVS), com opção **"Trocar senha Wi-Fi"** na tela `Logs no SD`.
+- O **PIN de 6 dígitos** continua efêmero por sessão e também é exibido automaticamente na aba **Controle** do app Android **AutoMonitor** (via BLE GATT `0xFF55`).
+- `ota.ps1` e `sd_logs.ps1` compartilham cache local de SSID/senha fora do Git em `%LOCALAPPDATA%\esp32-system\wifi_cache.json` (use `-ResetWifi` para trocar).
+
+```powershell
+# Baixar apenas arquivos novos/atualizados (usa senha Wi-Fi em cache)
+.\tools\sd_logs.ps1
+
+# Baixar todos, validar tamanho, limpar no SD e encerrar o SoftAP
+.\tools\sd_logs.ps1 -All -Clear -StopSession -Pin "123456"
+
+# Trocar senha em cache no PC
+.\tools\sd_logs.ps1 -ResetWifi
+```

@@ -48,6 +48,8 @@ static bool s_phone_server_enabled = false;
 static bool s_phone_connected = false;
 static bool s_phone_obd_subscribed = false;
 static bool s_phone_car_event_subscribed = false;
+static bool s_phone_wifi_subscribed = false;
+static char s_phone_wifi_payload[64] = "IDLE";
 static bool s_wake_active = false;
 static uint8_t s_wake_seq = 0U;
 static uint32_t s_wake_expires_ms = 0U;
@@ -63,6 +65,10 @@ static uint8_t s_obd_reconnect_attempt = 0U;
 static bool s_obd_reconnect_pending = false;
 static uint32_t s_obd_reconnect_due_ms = 0U;
 static uint32_t s_obd_disc_start_ms = 0U;
+#if !defined(HOST_TESTING) && !defined(PC_SIMULATOR)
+static uint32_t s_obd_connected_at_ms = 0U;
+static uint32_t s_obd_last_write_err_ms = 0U;
+#endif
 static uint32_t s_last_tick_ms = 0U;
 static uint8_t s_last_connected_mac[6] = {0};
 static bool s_has_last_connected_mac = false;
@@ -326,6 +332,7 @@ static uint16_t s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
 static uint16_t s_phone_conn_handle = BLE_HS_CONN_HANDLE_NONE;
 static uint16_t s_phone_obd_val_handle = 0;
 static uint16_t s_phone_car_event_val_handle = 0;
+static uint16_t s_phone_wifi_val_handle = 0;
 
 static uint16_t s_obd_conn_handle = BLE_HS_CONN_HANDLE_NONE;
 static uint16_t s_obd_write_handle = 0;
@@ -469,6 +476,21 @@ static int phone_gatt_car_event_read(uint16_t conn_handle, uint16_t attr_handle,
     return (rc == 0) ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
 }
 
+static int phone_gatt_wifi_session_read(uint16_t conn_handle, uint16_t attr_handle,
+                                        struct ble_gatt_access_ctxt *ctxt, void *arg)
+{
+    (void)conn_handle; (void)attr_handle; (void)arg;
+    if (ctxt->op != BLE_GATT_ACCESS_OP_READ_CHR) {
+        return BLE_ATT_ERR_UNLIKELY;
+    }
+    char payload[64];
+    lock_ble();
+    snprintf(payload, sizeof(payload), "%s", s_phone_wifi_payload[0] != '\0' ? s_phone_wifi_payload : "IDLE");
+    unlock_ble();
+    int rc = os_mbuf_append(ctxt->om, payload, (uint16_t)strlen(payload));
+    return (rc == 0) ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
+}
+
 static const struct ble_gatt_svc_def s_phone_gatt_svcs[] = {
     {
         .type = BLE_GATT_SVC_TYPE_PRIMARY,
@@ -494,6 +516,12 @@ static const struct ble_gatt_svc_def s_phone_gatt_svcs[] = {
                 .uuid = BLE_UUID16_DECLARE(0xFF54),
                 .access_cb = phone_gatt_car_event_read,
                 .val_handle = &s_phone_car_event_val_handle,
+                .flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_NOTIFY,
+            },
+            {
+                .uuid = BLE_UUID16_DECLARE(0xFF55),
+                .access_cb = phone_gatt_wifi_session_read,
+                .val_handle = &s_phone_wifi_val_handle,
                 .flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_NOTIFY,
             },
             { 0 },
@@ -589,10 +617,13 @@ static int obd_on_cccd_write(uint16_t conn_handle, const struct ble_gatt_error *
         s_obd_ready = true;
         s_obd_disc_start_ms = 0U;
         unlock_ble();
-        ESP_LOGI(TAG, "OBD2 GATT notifications enabled");
+        ESP_LOGI(TAG, "OBD2 GATT notifications enabled (wr=%u nt=%u cccd=%u)",
+                 (unsigned)s_obd_write_handle, (unsigned)s_obd_notify_handle, (unsigned)s_obd_cccd_handle);
         if (s_obd_cfg.on_obd_ready != NULL) {
             s_obd_cfg.on_obd_ready();
         }
+    } else if (error != NULL && error->status != 0) {
+        ESP_LOGW(TAG, "OBD2 CCCD write failed: status=%d", error->status);
     }
     return 0;
 }
@@ -601,6 +632,9 @@ static int obd_on_dsc_disc(uint16_t conn_handle, const struct ble_gatt_error *er
                            uint16_t chr_val_handle, const struct ble_gatt_dsc *dsc, void *arg)
 {
     (void)chr_val_handle; (void)arg;
+    if (error != NULL && error->status != 0 && error->status != BLE_HS_EDONE) {
+        ESP_LOGW(TAG, "OBD2 dsc disc failed: status=%d", error->status);
+    }
     if (error != NULL && error->status == 0 && dsc != NULL) {
         if (ble_uuid_u16(&dsc->uuid.u) == 0x2902) {
             s_obd_cccd_handle = dsc->handle;
@@ -608,7 +642,10 @@ static int obd_on_dsc_disc(uint16_t conn_handle, const struct ble_gatt_error *er
     }
     if (dsc == NULL && s_obd_cccd_handle != 0 && !s_obd_notif_subscribed) {
         uint8_t val[2] = {0x01, 0x00};
-        (void)ble_gattc_write_flat(conn_handle, s_obd_cccd_handle, val, 2, obd_on_cccd_write, NULL);
+        int rc = ble_gattc_write_flat(conn_handle, s_obd_cccd_handle, val, 2, obd_on_cccd_write, NULL);
+        if (rc != 0) {
+            ESP_LOGW(TAG, "OBD2 CCCD write submit failed: rc=%d", rc);
+        }
     }
     return 0;
 }
@@ -617,6 +654,9 @@ static int obd_on_chr_disc(uint16_t conn_handle, const struct ble_gatt_error *er
                            const struct ble_gatt_chr *chr, void *arg)
 {
     (void)arg;
+    if (error != NULL && error->status != 0 && error->status != BLE_HS_EDONE) {
+        ESP_LOGW(TAG, "OBD2 chr disc failed: status=%d", error->status);
+    }
     if (error != NULL && error->status == 0 && chr != NULL) {
         uint16_t u16 = ble_uuid_u16(&chr->uuid.u);
         if ((chr->properties & BLE_GATT_CHR_PROP_WRITE) ||
@@ -629,8 +669,11 @@ static int obd_on_chr_disc(uint16_t conn_handle, const struct ble_gatt_error *er
             (chr->properties & BLE_GATT_CHR_PROP_INDICATE)) {
             if (s_obd_notify_handle == 0 || u16 == 0xFFF1 || u16 == 0xFFE1) {
                 s_obd_notify_handle = chr->val_handle;
-                (void)ble_gattc_disc_all_dscs(conn_handle, chr->val_handle, s_obd_svc_end_handle,
-                                              obd_on_dsc_disc, NULL);
+                int rc = ble_gattc_disc_all_dscs(conn_handle, chr->val_handle, s_obd_svc_end_handle,
+                                                 obd_on_dsc_disc, NULL);
+                if (rc != 0) {
+                    ESP_LOGW(TAG, "OBD2 disc_all_dscs failed: rc=%d", rc);
+                }
             }
         }
     }
@@ -641,14 +684,20 @@ static int obd_on_svc_disc(uint16_t conn_handle, const struct ble_gatt_error *er
                            const struct ble_gatt_svc *service, void *arg)
 {
     (void)arg;
+    if (error != NULL && error->status != 0 && error->status != BLE_HS_EDONE) {
+        ESP_LOGW(TAG, "OBD2 svc disc failed: status=%d", error->status);
+    }
     if (error != NULL && error->status == 0 && service != NULL) {
         uint16_t uuid16 = ble_uuid_u16(&service->uuid.u);
         if (uuid16 == 0x1800 || uuid16 == 0x1801) {
             return 0;
         }
         s_obd_svc_end_handle = service->end_handle;
-        (void)ble_gattc_disc_all_chrs(conn_handle, service->start_handle, service->end_handle,
-                                      obd_on_chr_disc, NULL);
+        int rc = ble_gattc_disc_all_chrs(conn_handle, service->start_handle, service->end_handle,
+                                         obd_on_chr_disc, NULL);
+        if (rc != 0) {
+            ESP_LOGW(TAG, "OBD2 disc_all_chrs failed: rc=%d", rc);
+        }
     }
     return 0;
 }
@@ -1188,6 +1237,7 @@ static int ble_gap_event_cb(struct ble_gap_event *event, void *arg)
                 ble_addr_t peer = event->disc.addr;
                 int rc = ble_gap_connect(BLE_OWN_ADDR_PUBLIC, &peer, 15000, NULL, ble_gap_event_cb, NULL);
                 if (rc != 0) {
+                    ESP_LOGW(TAG, "OBD2 ble_gap_connect failed: rc=%d", rc);
                     s_obd_connecting = false;
                     lock_ble();
                     schedule_obd_reconnect_locked(s_last_tick_ms);
@@ -1298,13 +1348,14 @@ static int ble_gap_event_cb(struct ble_gap_event *event, void *arg)
                     s_phone_connected = true;
                     unlock_ble();
                     struct ble_gap_upd_params upd = {
-                        .itvl_min = 6,
-                        .itvl_max = 12,
+                        .itvl_min = 16,
+                        .itvl_max = 32,
                         .latency = 0,
-                        .supervision_timeout = 500,
+                        .supervision_timeout = 600,
                     };
                     (void)ble_gap_update_params(s_phone_conn_handle, &upd);
-                    ESP_LOGI(TAG, "Android companion connected");
+                    ESP_LOGI(TAG, "Android companion connected (handle=%u)",
+                             (unsigned)s_phone_conn_handle);
                     if (s_phone_cbs.on_phone_connected != NULL) {
                         s_phone_cbs.on_phone_connected(mac);
                     }
@@ -1342,6 +1393,7 @@ static int ble_gap_event_cb(struct ble_gap_event *event, void *arg)
                     s_obd_notif_subscribed = false;
                     s_obd_ready = false;
                     s_obd_disc_start_ms = s_last_tick_ms ? s_last_tick_ms : 1U;
+                    s_obd_connected_at_ms = s_last_tick_ms;
                     s_connected = true;
                     s_scanning = false;
                     need_sec = (s_obd_cfg.passkey != 0U) && !desc.sec_state.encrypted;
@@ -1393,8 +1445,11 @@ static int ble_gap_event_cb(struct ble_gap_event *event, void *arg)
                 s_phone_connected = false;
                 s_phone_obd_subscribed = false;
                 s_phone_car_event_subscribed = false;
+                s_phone_wifi_subscribed = false;
                 unlock_ble();
-                ESP_LOGI(TAG, "Android companion disconnected");
+                ESP_LOGW(TAG, "Android companion disconnected (reason=0x%04x (%d), handle=%u)",
+                         (unsigned)event->disconnect.reason, (int)event->disconnect.reason,
+                         (unsigned)event->disconnect.conn.conn_handle);
                 if (s_phone_cbs.on_phone_disconnected != NULL) {
                     s_phone_cbs.on_phone_disconnected();
                 }
@@ -1404,7 +1459,14 @@ static int ble_gap_event_cb(struct ble_gap_event *event, void *arg)
                 return 0;
             }
             if (event->disconnect.conn.conn_handle == s_obd_conn_handle) {
+                uint32_t dur_ms = 0U;
+                bool was_ready = false;
                 lock_ble();
+                was_ready = s_obd_ready;
+                if (s_obd_connected_at_ms != 0U && s_last_tick_ms >= s_obd_connected_at_ms) {
+                    dur_ms = s_last_tick_ms - s_obd_connected_at_ms;
+                }
+                s_obd_connected_at_ms = 0U;
                 s_obd_conn_handle = BLE_HS_CONN_HANDLE_NONE;
                 s_obd_connecting = false;
                 s_obd_ready = false;
@@ -1415,7 +1477,9 @@ static int ble_gap_event_cb(struct ble_gap_event *event, void *arg)
                               (s_conn_handle != BLE_HS_CONN_HANDLE_NONE);
                 schedule_obd_reconnect_locked(s_last_tick_ms);
                 unlock_ble();
-                ESP_LOGI(TAG, "OBD2 disconnected");
+                ESP_LOGW(TAG, "OBD2 disconnected (reason=0x%04x (%d), handle=%u, ready=%d, duration=%lu ms)",
+                         (unsigned)event->disconnect.reason, (int)event->disconnect.reason,
+                         (unsigned)event->disconnect.conn.conn_handle, (int)was_ready, (unsigned long)dur_ms);
                 if (s_obd_cfg.on_obd_disconnected != NULL) {
                     s_obd_cfg.on_obd_disconnected();
                 }
@@ -1447,6 +1511,11 @@ static int ble_gap_event_cb(struct ble_gap_event *event, void *arg)
             return 0;
         }
 
+        case BLE_GAP_EVENT_MTU:
+            ESP_LOGI(TAG, "BLE MTU updated: handle=%u mtu=%u",
+                     (unsigned)event->mtu.conn_handle, (unsigned)event->mtu.value);
+            return 0;
+
         case BLE_GAP_EVENT_SUBSCRIBE:
             if (event->subscribe.attr_handle == s_phone_obd_val_handle) {
                 s_phone_obd_subscribed = (event->subscribe.cur_notify != 0);
@@ -1456,6 +1525,19 @@ static int ble_gap_event_cb(struct ble_gap_event *event, void *arg)
                     if (send_phone_wake_notify()) {
                         s_wake_active = false;
                         real_refresh_advertise();
+                    }
+                }
+            } else if (event->subscribe.attr_handle == s_phone_wifi_val_handle) {
+                s_phone_wifi_subscribed = (event->subscribe.cur_notify != 0);
+                if (s_phone_wifi_subscribed && s_phone_conn_handle != BLE_HS_CONN_HANDLE_NONE) {
+                    char payload[64];
+                    lock_ble();
+                    snprintf(payload, sizeof(payload), "%s",
+                             s_phone_wifi_payload[0] != '\0' ? s_phone_wifi_payload : "IDLE");
+                    unlock_ble();
+                    struct os_mbuf *om = ble_hs_mbuf_from_flat(payload, (uint16_t)strlen(payload));
+                    if (om != NULL) {
+                        (void)ble_gatts_notify_custom(s_phone_conn_handle, s_phone_wifi_val_handle, om);
                     }
                 }
             }
@@ -1481,6 +1563,7 @@ static void real_deinit_stack(void)
     s_phone_connected = false;
     s_phone_obd_subscribed = false;
     s_phone_car_event_subscribed = false;
+    s_phone_wifi_subscribed = false;
     s_obd_connecting = false;
     s_obd_ready = false;
     s_obd_reconnect_pending = false;
@@ -1954,6 +2037,8 @@ void ble_service_reset_for_test(void)
     memset(&s_phone_cbs, 0, sizeof(s_phone_cbs));
     s_phone_server_enabled = false;
     s_phone_connected = false;
+    s_phone_wifi_subscribed = false;
+    snprintf(s_phone_wifi_payload, sizeof(s_phone_wifi_payload), "IDLE");
     s_phone_obd_subscribed = false;
     s_phone_car_event_subscribed = false;
     s_wake_active = false;
@@ -2472,7 +2557,7 @@ bool ble_service_is_phone_connected(void)
 
 bool ble_service_notify_phone_obd(const char *csv_payload)
 {
-    if (csv_payload == NULL || csv_payload[0] == '\0' || !s_phone_connected) {
+    if (csv_payload == NULL || csv_payload[0] == '\0' || !s_phone_connected || !s_phone_obd_subscribed) {
         return false;
     }
 #if !defined(HOST_TESTING) && !defined(PC_SIMULATOR)
@@ -2487,6 +2572,32 @@ bool ble_service_notify_phone_obd(const char *csv_payload)
 #else
     return true;
 #endif
+}
+
+bool ble_service_set_phone_wifi_session(const char *payload)
+{
+    const char *src = (payload != NULL && payload[0] != '\0') ? payload : "IDLE";
+    lock_ble();
+    snprintf(s_phone_wifi_payload, sizeof(s_phone_wifi_payload), "%s", src);
+    bool do_notify = (s_phone_connected && s_phone_wifi_subscribed);
+#if !defined(HOST_TESTING) && !defined(PC_SIMULATOR)
+    uint16_t conn = s_phone_conn_handle;
+    uint16_t val_h = s_phone_wifi_val_handle;
+#endif
+    unlock_ble();
+
+#if !defined(HOST_TESTING) && !defined(PC_SIMULATOR)
+    if (do_notify && conn != BLE_HS_CONN_HANDLE_NONE && val_h != 0) {
+        struct os_mbuf *om = ble_hs_mbuf_from_flat(src, (uint16_t)strlen(src));
+        if (om == NULL) {
+            return false;
+        }
+        return (ble_gatts_notify_custom(conn, val_h, om) == 0);
+    }
+#else
+    (void)do_notify;
+#endif
+    return true;
 }
 
 ble_wake_result_t ble_service_trigger_phone_app_wake_ex(void)
@@ -2604,7 +2715,15 @@ bool ble_service_obd_write(const uint8_t *data, size_t len)
     if (s_obd_conn_handle == BLE_HS_CONN_HANDLE_NONE || s_obd_write_handle == 0) {
         return false;
     }
-    return (ble_gattc_write_flat(s_obd_conn_handle, s_obd_write_handle, data, (uint16_t)len, NULL, NULL) == 0);
+    int rc = ble_gattc_write_flat(s_obd_conn_handle, s_obd_write_handle, data, (uint16_t)len, NULL, NULL);
+    if (rc != 0) {
+        if (s_obd_last_write_err_ms == 0U || (uint32_t)(s_last_tick_ms - s_obd_last_write_err_ms) >= 5000U) {
+            s_obd_last_write_err_ms = s_last_tick_ms;
+            ESP_LOGW(TAG, "OBD2 write failed: rc=%d len=%u", rc, (unsigned)len);
+        }
+        return false;
+    }
+    return true;
 #else
     return true;
 #endif

@@ -44,6 +44,8 @@ TEST_CASE("app_obd2 decodifica PIDs ELM327, filtra erros e aplica offset ATRV", 
     TEST_ASSERT_TRUE(obd_reader_is_elm_error("NODATA"));
     TEST_ASSERT_TRUE(obd_reader_is_elm_error("UNABLETOCONNECT"));
     TEST_ASSERT_TRUE(obd_reader_is_elm_error("BUSINIT:...ERROR"));
+    TEST_ASSERT_TRUE(obd_reader_is_elm_error("BUSINIT:...UNABLETOCONNECT"));
+    TEST_ASSERT_FALSE(obd_reader_is_elm_error("BUSINIT:...4100BE3EB000"));
     TEST_ASSERT_TRUE(obd_reader_is_elm_error("STOPPED"));
     TEST_ASSERT_TRUE(obd_reader_is_elm_error("?"));
     TEST_ASSERT_FALSE(obd_reader_decode_clean_response("NODATA", 0.0f, &d));
@@ -129,6 +131,13 @@ TEST_CASE("app_obd2 calcula consumo Civic, prioridade e CAR_STATE_ON", "[app_obd
     TEST_ASSERT_EQUAL(CAR_STATE_OFF, obd_reader_get_car_state());
     obd_reader_set_car_state(CAR_STATE_ON);
     TEST_ASSERT_EQUAL(CAR_STATE_ON, obd_reader_get_car_state());
+
+    /* BUSINIT concatenado com 4100 valido liga o carro e aplica mascara de PIDs */
+    obd_reader_set_car_state(CAR_STATE_OFF);
+    obd_reader_inject_response_for_test("BUS INIT: ...41 00 BE 3E B0 00\r>");
+    TEST_ASSERT_EQUAL(CAR_STATE_ON, obd_reader_get_car_state());
+    TEST_ASSERT_TRUE(obd_reader_is_pid_supported(0x05));
+    TEST_ASSERT_FALSE(obd_reader_is_pid_supported(0x02));
 
     reset_env();
 }

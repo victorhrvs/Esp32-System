@@ -17,6 +17,9 @@ static const char *TAG = "sys_cfg_storage";
 #define SYS_CFG_KEY_SB_HIDE_IN   "sb_hidein"
 #define SYS_CFG_KEY_HID_AUTORECO "hid_autorec"
 #define SYS_CFG_KEY_PHONE_SYNC   "phone_sync"
+#define SYS_CFG_KEY_SD_LOG_EN    "sd_log_en"
+#define SYS_CFG_KEY_SD_LOG_SEQ   "sd_log_seq"
+#define SYS_CFG_KEY_AP_PASS      "ap_pass"
 #define SYS_CFG_KEY_LAST_EPOCH   "last_ts"
 #define SYS_CFG_KEY_UI_THEME     "ui_theme"
 #define SYS_CFG_KEY_HID_LIST     "hid_paired"
@@ -58,6 +61,15 @@ bool system_config_is_valid_screen_timeout_s(uint16_t seconds)
 bool system_config_is_valid_sleep_mode(uint8_t mode)
 {
     return (mode <= 2U);
+}
+
+static bool is_valid_softap_pass(const char *pass)
+{
+    if (pass == NULL) {
+        return false;
+    }
+    size_t len = strlen(pass);
+    return (len >= 8U && len <= 63U);
 }
 
 static bool mac_is_zero(const uint8_t mac[6])
@@ -594,6 +606,135 @@ bool system_config_save_phone_sync_boot(bool enabled)
     return true;
 }
 
+bool system_config_load_sd_log_enabled(bool default_enabled)
+{
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(SYS_CFG_NAMESPACE, NVS_READONLY, &handle);
+    if (err != ESP_OK) {
+        return default_enabled;
+    }
+    uint8_t val = default_enabled ? 1U : 0U;
+    err = nvs_get_u8(handle, SYS_CFG_KEY_SD_LOG_EN, &val);
+    nvs_close(handle);
+    if (err != ESP_OK) {
+        return default_enabled;
+    }
+    return val != 0U;
+}
+
+bool system_config_save_sd_log_enabled(bool enabled)
+{
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(SYS_CFG_NAMESPACE, NVS_READWRITE, &handle);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "nvs_open failed: %s", esp_err_to_name(err));
+        return false;
+    }
+    err = nvs_set_u8(handle, SYS_CFG_KEY_SD_LOG_EN, enabled ? 1U : 0U);
+    if (err == ESP_OK) {
+        err = nvs_commit(handle);
+    }
+    nvs_close(handle);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Failed saving sd_log_en: %s", esp_err_to_name(err));
+        return false;
+    }
+    return true;
+}
+
+uint32_t system_config_next_sd_log_boot_seq(void)
+{
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(SYS_CFG_NAMESPACE, NVS_READWRITE, &handle);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "nvs_open failed: %s", esp_err_to_name(err));
+        return 1U;
+    }
+    uint32_t seq = 0U;
+    (void)nvs_get_u32(handle, SYS_CFG_KEY_SD_LOG_SEQ, &seq);
+    seq++;
+    if (seq == 0U) {
+        seq = 1U;
+    }
+    err = nvs_set_u32(handle, SYS_CFG_KEY_SD_LOG_SEQ, seq);
+    if (err == ESP_OK) {
+        err = nvs_commit(handle);
+    }
+    nvs_close(handle);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Failed saving sd_log_seq: %s", esp_err_to_name(err));
+    }
+    return seq;
+}
+
+bool system_config_load_softap_pass(char *out, size_t out_sz)
+{
+    if (out == NULL || out_sz < 9U) {
+        return false;
+    }
+    out[0] = '\0';
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(SYS_CFG_NAMESPACE, NVS_READONLY, &handle);
+    if (err != ESP_OK) {
+        return false;
+    }
+    char buf[65] = {0};
+    size_t len = sizeof(buf);
+    err = nvs_get_str(handle, SYS_CFG_KEY_AP_PASS, buf, &len);
+    nvs_close(handle);
+    if (err != ESP_OK || !is_valid_softap_pass(buf)) {
+        return false;
+    }
+    size_t slen = strlen(buf);
+    if (slen + 1U > out_sz) {
+        return false;
+    }
+    memcpy(out, buf, slen + 1U);
+    return true;
+}
+
+bool system_config_save_softap_pass(const char *pass)
+{
+    if (!is_valid_softap_pass(pass)) {
+        ESP_LOGE(TAG, "Invalid SoftAP password length");
+        return false;
+    }
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(SYS_CFG_NAMESPACE, NVS_READWRITE, &handle);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "nvs_open failed: %s", esp_err_to_name(err));
+        return false;
+    }
+    err = nvs_set_str(handle, SYS_CFG_KEY_AP_PASS, pass);
+    if (err == ESP_OK) {
+        err = nvs_commit(handle);
+    }
+    nvs_close(handle);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Failed saving ap_pass: %s", esp_err_to_name(err));
+        return false;
+    }
+    return true;
+}
+
+bool system_config_clear_softap_pass(void)
+{
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(SYS_CFG_NAMESPACE, NVS_READWRITE, &handle);
+    if (err != ESP_OK) {
+        return false;
+    }
+    err = nvs_erase_key(handle, SYS_CFG_KEY_AP_PASS);
+    if (err == ESP_ERR_NVS_NOT_FOUND) {
+        err = ESP_OK;
+    }
+    if (err == ESP_OK) {
+        err = nvs_commit(handle);
+    }
+    nvs_close(handle);
+    return (err == ESP_OK);
+}
+
 uint32_t system_config_load_last_epoch(uint32_t default_epoch)
 {
     nvs_handle_t handle;
@@ -816,6 +957,10 @@ static bool s_mock_hid_autorec = false;
 static bool s_mock_hid_autorec_set = false;
 static bool s_mock_phone_sync = false;
 static bool s_mock_phone_sync_set = false;
+static bool s_mock_sd_log_en = false;
+static bool s_mock_sd_log_en_set = false;
+static uint32_t s_mock_sd_log_seq = 0U;
+static char s_mock_ap_pass[65] = {0};
 static uint32_t s_mock_last_epoch = 0U;
 static uint8_t s_mock_ui_theme = 0U;
 static bool s_mock_ui_theme_set = false;
@@ -953,6 +1098,61 @@ bool system_config_save_phone_sync_boot(bool enabled)
 {
     s_mock_phone_sync = enabled;
     s_mock_phone_sync_set = true;
+    return true;
+}
+
+bool system_config_load_sd_log_enabled(bool default_enabled)
+{
+    return s_mock_sd_log_en_set ? s_mock_sd_log_en : default_enabled;
+}
+
+bool system_config_save_sd_log_enabled(bool enabled)
+{
+    s_mock_sd_log_en = enabled;
+    s_mock_sd_log_en_set = true;
+    return true;
+}
+
+uint32_t system_config_next_sd_log_boot_seq(void)
+{
+    s_mock_sd_log_seq++;
+    if (s_mock_sd_log_seq == 0U) {
+        s_mock_sd_log_seq = 1U;
+    }
+    return s_mock_sd_log_seq;
+}
+
+bool system_config_load_softap_pass(char *out, size_t out_sz)
+{
+    if (out == NULL || out_sz < 9U) {
+        return false;
+    }
+    if (!is_valid_softap_pass(s_mock_ap_pass)) {
+        out[0] = '\0';
+        return false;
+    }
+    size_t len = strlen(s_mock_ap_pass);
+    if (len + 1U > out_sz) {
+        out[0] = '\0';
+        return false;
+    }
+    memcpy(out, s_mock_ap_pass, len + 1U);
+    return true;
+}
+
+bool system_config_save_softap_pass(const char *pass)
+{
+    if (!is_valid_softap_pass(pass)) {
+        return false;
+    }
+    size_t len = strlen(pass);
+    memcpy(s_mock_ap_pass, pass, len + 1U);
+    return true;
+}
+
+bool system_config_clear_softap_pass(void)
+{
+    s_mock_ap_pass[0] = '\0';
     return true;
 }
 

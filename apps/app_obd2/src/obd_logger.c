@@ -355,7 +355,9 @@ static int upload_pending_logs_with_url(const char *base_url)
         return -1;
     }
 
+    #define OBD_UPLOAD_MAX_CONSECUTIVE_FAILS 3
     int uploaded = 0;
+    int consecutive_failures = 0;
     struct dirent *ent;
     while (!ota_service_is_busy()) {
         if (!storage_service_sdcard_lock(2000)) {
@@ -402,6 +404,7 @@ static int upload_pending_logs_with_url(const char *base_url)
         }
 
         if (err == ESP_OK) {
+            consecutive_failures = 0;
             char done_path[304];
             snprintf(done_path, sizeof(done_path), "%s.uploaded", path);
             if (storage_service_sdcard_lock(1000)) {
@@ -410,6 +413,13 @@ static int upload_pending_logs_with_url(const char *base_url)
             }
             uploaded++;
             ESP_LOGI(TAG, "Uploaded %s", ent->d_name);
+        } else {
+            consecutive_failures++;
+            if (consecutive_failures >= OBD_UPLOAD_MAX_CONSECUTIVE_FAILS) {
+                ESP_LOGW(TAG, "Aborting upload batch after %d consecutive network errors (uploaded=%d)",
+                         consecutive_failures, uploaded);
+                break;
+            }
         }
     }
 

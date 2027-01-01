@@ -1,6 +1,7 @@
 #include "ota_github.h"
 #include "ota_service.h"
 #include "wifi_service.h"
+#include "sd_log_service.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -1383,6 +1384,7 @@ void ota_github_tick(uint32_t now_ms)
 
     if (do_reboot) {
         gh_release_wifi_if_owned();
+        sd_log_service_flush_now(500);
         ESP_LOGI(TAG, "Restarting into GitHub OTA firmware...");
         esp_restart();
     }

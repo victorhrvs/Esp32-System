@@ -63,6 +63,13 @@ bool phone_sync_get_coords(char *lat_out, size_t lat_sz, char *lon_out, size_t l
 /* Telemetria e wake enviados ao AutoMonitor Android */
 void phone_sync_register_telemetry_provider(phone_sync_telemetry_provider_t provider);
 bool phone_sync_notify_obd(const char *csv);
+size_t phone_sync_format_wifi_session_payload(const char *mode,
+                                              const char *ssid,
+                                              const char *pin,
+                                              char *out,
+                                              size_t out_sz);
+bool phone_sync_set_wifi_session(const char *mode, const char *ssid, const char *pin);
+void phone_sync_clear_wifi_session(void);
 ble_wake_result_t phone_sync_trigger_wake_ex(void);
 bool phone_sync_trigger_wake(void);
 

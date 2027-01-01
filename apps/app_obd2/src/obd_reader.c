@@ -109,7 +109,13 @@ static uint32_t s_last_cons_ms = 0U;
 static uint32_t s_last_sim_notify_ms = 0U;
 #if !defined(HOST_TESTING) && !defined(PC_SIMULATOR)
 static uint32_t s_settle_start_ms = 0U;
-static uint32_t s_last_reinit_ms = 0U;
+static uint32_t s_off_probe_ms = 0U;
+static uint8_t s_off_probe_step = 0U;
+static uint8_t s_off_comm_fail_streak = 0U;
+static uint32_t s_last_err_log_ms = 0U;
+static uint32_t s_query_timeout_streak = 0U;
+static char s_last_err_str[32] = {0};
+static char s_last_rsp_str[32] = {0};
 static obd_query_state_t s_query_idx = QUERY_COOLANT;
 static bool s_last_query_prio = false;
 static bool s_prio_alt_tick = false;
@@ -173,18 +179,46 @@ static bool parse_hex_u8(const char *p, uint8_t *out)
     return true;
 }
 
+static const char *find_businit_obd_payload(const char *clean)
+{
+    if (clean == NULL || strstr(clean, "BUSINIT") == NULL) {
+        return NULL;
+    }
+    if (strstr(clean, "ERROR") != NULL ||
+        strstr(clean, "UNABLETOCONNECT") != NULL ||
+        strstr(clean, "NODATA") != NULL ||
+        strstr(clean, "CANERROR") != NULL ||
+        strstr(clean, "STOPPED") != NULL) {
+        return NULL;
+    }
+    const char *p = strstr(clean, "41");
+    while (p != NULL) {
+        if (isxdigit((unsigned char)p[2]) && isxdigit((unsigned char)p[3]) &&
+            isxdigit((unsigned char)p[4]) && isxdigit((unsigned char)p[5])) {
+            return p;
+        }
+        p = strstr(p + 2, "41");
+    }
+    return NULL;
+}
+
 bool obd_reader_is_elm_error(const char *clean)
 {
     if (clean == NULL || clean[0] == '\0') {
         return true;
     }
-    return (strstr(clean, "NODATA") != NULL ||
-            strstr(clean, "UNABLETOCONNECT") != NULL ||
-            strstr(clean, "BUSINIT") != NULL ||
-            strstr(clean, "CANERROR") != NULL ||
-            strstr(clean, "STOPPED") != NULL ||
-            strstr(clean, "ERROR") != NULL ||
-            strcmp(clean, "?") == 0);
+    if (strstr(clean, "NODATA") != NULL ||
+        strstr(clean, "UNABLETOCONNECT") != NULL ||
+        strstr(clean, "CANERROR") != NULL ||
+        strstr(clean, "STOPPED") != NULL ||
+        strstr(clean, "ERROR") != NULL ||
+        strcmp(clean, "?") == 0) {
+        return true;
+    }
+    if (strstr(clean, "BUSINIT") != NULL) {
+        return (find_businit_obd_payload(clean) == NULL);
+    }
+    return false;
 }
 
 bool obd_reader_decode_clean_response(const char *clean, float voltage_offset_v, obd_decoded_pid_t *out)
@@ -193,6 +227,10 @@ bool obd_reader_decode_clean_response(const char *clean, float voltage_offset_v,
     memset(out, 0, sizeof(*out));
     if (clean == NULL || clean[0] == '\0' || obd_reader_is_elm_error(clean)) {
         return false;
+    }
+    const char *bus_payload = find_businit_obd_payload(clean);
+    if (bus_payload != NULL) {
+        clean = bus_payload;
     }
 
     if (strncmp(clean, "41", 2) == 0) {
@@ -370,6 +408,8 @@ static void ensure_eff_inited(void)
     }
 }
 
+static void set_car_state_with_reason(car_state_t state, const char *reason);
+
 static void process_response_line(const char *response)
 {
     char clean[OBD_RX_BUF_SIZE];
@@ -380,18 +420,55 @@ static void process_response_line(const char *response)
         }
     }
     clean[clen] = '\0';
+    if (clean[0] == '\0') {
+        return;
+    }
+#if !defined(HOST_TESTING) && !defined(PC_SIMULATOR)
+    {
+        size_t rlen = strlen(clean);
+        if (rlen >= sizeof(s_last_rsp_str)) {
+            rlen = sizeof(s_last_rsp_str) - 1U;
+        }
+        memcpy(s_last_rsp_str, clean, rlen);
+        s_last_rsp_str[rlen] = '\0';
+    }
+#endif
     if (obd_reader_is_elm_error(clean)) {
+#if !defined(HOST_TESTING) && !defined(PC_SIMULATOR)
+        uint32_t now = obd_now_ms();
+        bool expected_off_err = (s_car_state == CAR_STATE_OFF) &&
+                                (strstr(clean, "UNABLETOCONNECT") != NULL ||
+                                 strstr(clean, "NODATA") != NULL);
+        uint32_t min_interval_ms = expected_off_err ? 300000U : 10000U;
+        if ((!expected_off_err && strcmp(clean, s_last_err_str) != 0) ||
+            s_last_err_log_ms == 0U || (uint32_t)(now - s_last_err_log_ms) >= min_interval_ms) {
+            size_t elen = strlen(clean);
+            if (elen >= sizeof(s_last_err_str)) {
+                elen = sizeof(s_last_err_str) - 1U;
+            }
+            memcpy(s_last_err_str, clean, elen);
+            s_last_err_str[elen] = '\0';
+            s_last_err_log_ms = now;
+            ESP_LOGW(TAG, "ELM327 err [init=%d car=%d]: '%s'",
+                     (int)s_init_state, (int)s_car_state, clean);
+        }
+#endif
         return;
     }
 
-    if (strncmp(clean, "41", 2) == 0) {
+    const char *payload = find_businit_obd_payload(clean);
+    if (payload == NULL) {
+        payload = clean;
+    }
+
+    if (strncmp(payload, "41", 2) == 0) {
         lock_obd();
         s_last_ecu_ms = obd_now_ms();
         unlock_obd();
-        obd_reader_set_car_state(CAR_STATE_ON);
+        set_car_state_with_reason(CAR_STATE_ON, "ecu_41_rx");
 
         uint32_t mask = 0U;
-        if (obd_reader_parse_pid_00_mask(clean, &mask)) {
+        if (obd_reader_parse_pid_00_mask(payload, &mask)) {
             obd_reader_apply_pid_00_mask(mask);
             ESP_LOGI(TAG, "PID 0100 mask decoded: 0x%08lX", (unsigned long)mask);
             return;
@@ -399,7 +476,7 @@ static void process_response_line(const char *response)
     }
 
     obd_decoded_pid_t d;
-    if (!obd_reader_decode_clean_response(clean, s_voltage_offset_v, &d) || !d.valid) {
+    if (!obd_reader_decode_clean_response(payload, s_voltage_offset_v, &d) || !d.valid) {
         return;
     }
 
@@ -506,6 +583,11 @@ static void on_ble_obd_connected(const uint8_t mac[6])
     s_rx_buf[0] = '\0';
     memset(s_cons_buf, 0, sizeof(s_cons_buf));
     s_cons_idx = 0;
+#if !defined(HOST_TESTING) && !defined(PC_SIMULATOR)
+    s_off_probe_ms = 0U;
+    s_off_probe_step = 0U;
+    s_off_comm_fail_streak = 0U;
+#endif
     for (int i = 0; i < OBD_PIDS_COUNT; i++) {
         s_obd_pids[i].supported = false;
     }
@@ -524,7 +606,7 @@ static void on_ble_obd_ready(void)
 
 static void on_ble_obd_disconnected(void)
 {
-    obd_reader_set_car_state(CAR_STATE_OFF);
+    set_car_state_with_reason(CAR_STATE_OFF, "ble_disconnect");
     lock_obd();
     s_connected = false;
     s_init_state = OBD_INIT_IDLE;
@@ -534,6 +616,11 @@ static void on_ble_obd_disconnected(void)
     memset(&s_real, 0, sizeof(s_real));
     memset(s_cons_buf, 0, sizeof(s_cons_buf));
     s_cons_idx = 0;
+#if !defined(HOST_TESTING) && !defined(PC_SIMULATOR)
+    s_off_probe_ms = 0U;
+    s_off_probe_step = 0U;
+    s_off_comm_fail_streak = 0U;
+#endif
     restore_default_civic_pids();
     eff_tracker_update(&s_real_eff, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, false, false);
     unlock_obd();
@@ -604,20 +691,30 @@ static void obd_task(void *arg)
         uint32_t now = obd_now_ms();
 
         while (s_rx_queue != NULL && xQueueReceive(s_rx_queue, frame, 0) == pdTRUE) {
+            if (s_query_timeout_streak > 0U) {
+                ESP_LOGI(TAG, "OBD2 query recovered after %lu timeouts",
+                         (unsigned long)s_query_timeout_streak);
+                s_query_timeout_streak = 0U;
+            }
+            s_off_comm_fail_streak = 0U;
             process_response_line(frame);
             lock_obd();
+            uint32_t rx_now = obd_now_ms();
             s_awaiting_rsp = false;
             if (s_init_state == OBD_INIT_ATZ) s_init_state = OBD_INIT_ATE0;
             else if (s_init_state == OBD_INIT_ATE0) s_init_state = OBD_INIT_ATSP3;
             else if (s_init_state == OBD_INIT_ATSP3) s_init_state = OBD_INIT_PID00;
             else if (s_init_state == OBD_INIT_PID00) {
-                s_settle_start_ms = now;
+                s_settle_start_ms = rx_now;
                 s_init_state = OBD_INIT_SETTLE;
             }
             unlock_obd();
         }
 
-        if (s_sim_mode && (s_last_sim_notify_ms == 0U || (now - s_last_sim_notify_ms) >= 500U)) {
+        /* Refresh timestamp after draining RX so s_last_ecu_ms is never ahead of now */
+        now = obd_now_ms();
+
+        if (s_sim_mode && (s_last_sim_notify_ms == 0U || (int32_t)(now - s_last_sim_notify_ms) >= 500)) {
             s_last_sim_notify_ms = now;
             char csv[96];
             if (obd_reader_format_phone_csv(csv, sizeof(csv)) > 0) {
@@ -630,53 +727,102 @@ static void obd_task(void *arg)
             continue;
         }
 
-        if (s_car_state == CAR_STATE_ON && s_last_ecu_ms != 0U && (now - s_last_ecu_ms) > 10000U) {
-            obd_reader_set_car_state(CAR_STATE_OFF);
-        }
-        if (s_init_state == OBD_INIT_READY && s_car_state == CAR_STATE_OFF && (now - s_last_reinit_ms) >= 10000U) {
-            s_last_reinit_ms = now;
-            s_init_state = OBD_INIT_ATZ;
-            s_awaiting_rsp = false;
+        uint32_t last_ecu = 0U;
+        lock_obd();
+        last_ecu = s_last_ecu_ms;
+        unlock_obd();
+        if (s_car_state == CAR_STATE_ON && last_ecu != 0U && (int32_t)(now - last_ecu) > 10000) {
+            set_car_state_with_reason(CAR_STATE_OFF, "ecu_timeout_10s");
         }
 
         switch (s_init_state) {
             case OBD_INIT_ATZ:
                 if (!s_awaiting_rsp) {
                     s_awaiting_rsp = true; s_last_query_ms = now; send_obd_cmd("ATZ\r");
-                } else if ((now - s_last_query_ms) > 4000U) {
+                } else if ((int32_t)(now - s_last_query_ms) > 4000) {
+                    ESP_LOGW(TAG, "ELM327 init timeout: ATZ");
                     s_awaiting_rsp = false; s_init_state = OBD_INIT_ATE0;
                 }
                 break;
             case OBD_INIT_ATE0:
                 if (!s_awaiting_rsp) {
                     s_awaiting_rsp = true; s_last_query_ms = now; send_obd_cmd("ATE0\r");
-                } else if ((now - s_last_query_ms) > 3000U) {
+                } else if ((int32_t)(now - s_last_query_ms) > 3000) {
+                    ESP_LOGW(TAG, "ELM327 init timeout: ATE0");
                     s_awaiting_rsp = false; s_init_state = OBD_INIT_ATSP3;
                 }
                 break;
             case OBD_INIT_ATSP3:
                 if (!s_awaiting_rsp) {
                     s_awaiting_rsp = true; s_last_query_ms = now; send_obd_cmd("ATSP3\r");
-                } else if ((now - s_last_query_ms) > 3000U) {
+                } else if ((int32_t)(now - s_last_query_ms) > 3000) {
+                    ESP_LOGW(TAG, "ELM327 init timeout: ATSP3");
                     s_awaiting_rsp = false; s_init_state = OBD_INIT_PID00;
                 }
                 break;
             case OBD_INIT_PID00:
                 if (!s_awaiting_rsp) {
                     s_awaiting_rsp = true; s_last_query_ms = now; send_obd_cmd("0100\r");
-                } else if ((now - s_last_query_ms) > 3000U) {
+                } else if ((int32_t)(now - s_last_query_ms) > 3000) {
+                    ESP_LOGW(TAG, "ELM327 init timeout: 0100 (using default Civic PIDs)");
                     restore_default_civic_pids();
                     s_awaiting_rsp = false; s_settle_start_ms = now; s_init_state = OBD_INIT_SETTLE;
                 }
                 break;
             case OBD_INIT_SETTLE:
-                if ((now - s_settle_start_ms) >= 1000U) {
+                if ((int32_t)(now - s_settle_start_ms) >= 1000) {
                     s_init_state = OBD_INIT_READY;
                     s_awaiting_rsp = false;
                 }
                 break;
             case OBD_INIT_READY:
-                if (!s_awaiting_rsp || (now - s_last_query_ms) > 2000U) {
+                if (s_car_state == CAR_STATE_OFF) {
+                    /* Standby leve em car=OFF: sonda apenas 0100 e ATRV a cada 10 s */
+                    if (s_awaiting_rsp) {
+                        if ((int32_t)(now - s_last_query_ms) > 3000) {
+                            s_off_comm_fail_streak++;
+                            s_awaiting_rsp = false;
+                            s_off_probe_ms = now;
+                            if (s_off_comm_fail_streak >= 3U) {
+                                ESP_LOGW(TAG, "OBD2 re-init (elm327 unresponsive x%u, car=OFF volt=%.2fV)",
+                                         (unsigned)s_off_comm_fail_streak, (double)s_real.voltage);
+                                s_off_comm_fail_streak = 0U;
+                                s_off_probe_step = 0U;
+                                s_init_state = OBD_INIT_ATZ;
+                            }
+                        }
+                    } else if (s_off_probe_step == 1U) {
+                        s_awaiting_rsp = true;
+                        s_last_query_ms = now;
+                        s_off_probe_step = 0U;
+                        s_off_probe_ms = now;
+                        send_obd_cmd("ATRV\r");
+                    } else if (s_off_probe_ms == 0U || (int32_t)(now - s_off_probe_ms) >= 10000) {
+                        s_awaiting_rsp = true;
+                        s_last_query_ms = now;
+                        s_off_probe_step = 1U;
+                        send_obd_cmd("0100\r");
+                    }
+
+                    if (s_last_cons_ms == 0U || (int32_t)(now - s_last_cons_ms) >= 500) {
+                        s_last_cons_ms = now;
+                        char csv[96];
+                        if (obd_reader_format_phone_csv(csv, sizeof(csv)) > 0) {
+                            (void)phone_sync_notify_obd(csv);
+                        }
+                    }
+                    break;
+                }
+
+                if (!s_awaiting_rsp || (int32_t)(now - s_last_query_ms) > 2000) {
+                    if (s_awaiting_rsp) {
+                        s_query_timeout_streak++;
+                        if (s_query_timeout_streak == 1U || (s_query_timeout_streak % 5U) == 0U) {
+                            ESP_LOGW(TAG, "OBD2 query timeout (streak=%lu q=%d car=%d last_rsp='%s')",
+                                     (unsigned long)s_query_timeout_streak, (int)s_query_idx,
+                                     (int)s_car_state, s_last_rsp_str);
+                        }
+                    }
                     if (s_awaiting_rsp && !s_last_query_prio) {
                         s_query_idx = (obd_query_state_t)((s_query_idx + 1) % 8);
                     }
@@ -713,7 +859,7 @@ static void obd_task(void *arg)
                     }
                 }
 
-                if (s_last_cons_ms == 0U || (now - s_last_cons_ms) >= 500U) {
+                if (s_last_cons_ms == 0U || (int32_t)(now - s_last_cons_ms) >= 500) {
                     float dt_s = (s_last_cons_ms == 0U) ? 0.5f : (float)(now - s_last_cons_ms) / 1000.0f;
                     if (dt_s < 0.05f) dt_s = 0.05f;
                     if (dt_s > 2.0f) dt_s = 2.0f;
@@ -775,6 +921,15 @@ bool obd_reader_start(const uint8_t target_mac[6], uint32_t passkey, float volta
     s_last_cons_ms = 0U;
     s_last_sim_notify_ms = 0U;
     s_last_ecu_ms = 0U;
+#if !defined(HOST_TESTING) && !defined(PC_SIMULATOR)
+    s_off_probe_ms = 0U;
+    s_off_probe_step = 0U;
+    s_off_comm_fail_streak = 0U;
+    s_last_err_log_ms = 0U;
+    s_query_timeout_streak = 0U;
+    s_last_err_str[0] = '\0';
+    s_last_rsp_str[0] = '\0';
+#endif
     s_low_prio_idx = -1;
     restore_default_civic_pids();
     s_running = true;
@@ -875,20 +1030,33 @@ void obd_reader_reset_trip(void)
 
 car_state_t obd_reader_get_car_state(void) { return s_car_state; }
 
-void obd_reader_set_car_state(car_state_t state)
+static void set_car_state_with_reason(car_state_t state, const char *reason)
 {
     lock_obd();
     if (s_car_state == state) {
         unlock_obd();
         return;
     }
+    car_state_t prev = s_car_state;
     s_car_state = state;
     bool sim_active = s_sim_mode;
+    float volt = s_real.voltage;
+    float rpm = s_real.rpm;
+    int init_st = (int)s_init_state;
+    uint32_t last_ecu = s_last_ecu_ms;
     if (state == CAR_STATE_ON) {
         ensure_eff_inited();
         eff_tracker_reset_trip(&s_real_eff);
     }
     unlock_obd();
+
+    uint32_t now = obd_now_ms();
+    uint32_t ecu_age = (last_ecu != 0U && now >= last_ecu) ? (now - last_ecu) : 0U;
+    ESP_LOGI(TAG, "CAR_STATE: %s -> %s (reason=%s ecu_age=%lu ms init=%d volt=%.2fV rpm=%.0f)",
+             (prev == CAR_STATE_ON) ? "ON" : "OFF",
+             (state == CAR_STATE_ON) ? "ON" : "OFF",
+             (reason != NULL) ? reason : "unknown",
+             (unsigned long)ecu_age, init_st, (double)volt, (double)rpm);
 
     obd_logger_clear_active_file();
 
@@ -904,6 +1072,11 @@ void obd_reader_set_car_state(car_state_t state)
         }
         obd_logger_trigger_pending_uploads();
     }
+}
+
+void obd_reader_set_car_state(car_state_t state)
+{
+    set_car_state_with_reason(state, "api");
 }
 
 int obd_reader_get_stack_hwm_bytes(void)

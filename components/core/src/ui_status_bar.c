@@ -11,14 +11,40 @@
 
 int ui_status_bar_voltage_to_pct(float voltage_v)
 {
-    float pct = (voltage_v - 3.30f) / (4.20f - 3.30f) * 100.0f;
-    if (pct < 0.0f) {
-        pct = 0.0f;
+    static const struct {
+        float v;
+        float pct;
+    } k_lipo_curve[] = {
+        { 3.30f,   0.0f },
+        { 3.50f,   8.0f },
+        { 3.60f,  15.0f },
+        { 3.68f,  28.0f },
+        { 3.75f,  50.0f },
+        { 3.85f,  68.0f },
+        { 3.95f,  82.0f },
+        { 4.08f,  93.0f },
+        { 4.20f, 100.0f },
+    };
+    const int n = (int)(sizeof(k_lipo_curve) / sizeof(k_lipo_curve[0]));
+    if (voltage_v <= k_lipo_curve[0].v) {
+        return 0;
     }
-    if (pct > 100.0f) {
-        pct = 100.0f;
+    if (voltage_v >= k_lipo_curve[n - 1].v) {
+        return 100;
     }
-    return (int)(pct + 0.5f);
+    for (int i = 0; i < n - 1; i++) {
+        float v0 = k_lipo_curve[i].v;
+        float v1 = k_lipo_curve[i + 1].v;
+        if (voltage_v <= v1) {
+            float p0 = k_lipo_curve[i].pct;
+            float p1 = k_lipo_curve[i + 1].pct;
+            float pct = p0 + ((voltage_v - v0) / (v1 - v0)) * (p1 - p0);
+            if (pct < 0.0f) pct = 0.0f;
+            if (pct > 100.0f) pct = 100.0f;
+            return (int)(pct + 0.5f);
+        }
+    }
+    return 100;
 }
 
 int32_t ui_status_bar_get_height(bool narrow)
@@ -36,6 +62,7 @@ int32_t ui_status_bar_get_height(bool narrow)
 #define SB_ICON_INACTIVE  lv_color_make(74, 83, 99)    /* #4A5363 */
 #define SB_BAT_OUTLINE    lv_color_make(154, 164, 181) /* #9AA4B5 */
 #define SB_BAT_CHARGING   lv_color_make(0, 184, 101)   /* #00B865 */
+#define SB_BAT_LOW        lv_color_make(229, 57, 53)   /* #E53935 */
 
 static void set_label_dirty(lv_obj_t *lbl, const char *text)
 {
@@ -321,17 +348,27 @@ void ui_status_bar_update(ui_status_bar_t *sb, const system_hal_info_t *info_opt
             if (fill_w > max_w) {
                 fill_w = max_w;
             }
+            bool is_low_bat = !info->battery_charging &&
+                              (bat_pct <= 20 || (info->battery_voltage_v >= 2.0f &&
+                                                 info->battery_voltage_v <= 3.45f));
             if (sb->bat_fill != NULL) {
                 lv_obj_set_width(sb->bat_fill, fill_w);
-                lv_obj_set_style_bg_color(sb->bat_fill,
-                                            info->battery_charging ? SB_BAT_CHARGING : SB_ICON_ACTIVE,
-                                            0);
+                lv_color_t fcol = SB_ICON_ACTIVE;
+                if (info->battery_charging) {
+                    fcol = SB_BAT_CHARGING;
+                } else if (is_low_bat) {
+                    fcol = SB_BAT_LOW;
+                }
+                lv_obj_set_style_bg_color(sb->bat_fill, fcol, 0);
             }
             if (sb->bat_lbl != NULL) {
                 lv_obj_set_hidden(sb->bat_lbl, !show_bat_pct);
                 if (show_bat_pct) {
                     char bat_buf[12];
                     snprintf(bat_buf, sizeof(bat_buf), "%d%%", bat_pct);
+                    lv_obj_set_style_text_color(sb->bat_lbl,
+                                                is_low_bat ? SB_BAT_LOW : SB_TEXT_PRIMARY,
+                                                0);
                     set_label_dirty(sb->bat_lbl, bat_buf);
                 }
             }

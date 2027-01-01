@@ -168,3 +168,23 @@ TEST_CASE("phone_sync parses optional R-19 speed limit and radar distance", "[ph
 
     reset_all();
 }
+
+TEST_CASE("phone_sync formata e publica sessao Wi-Fi (PIN) em 0xFF55", "[phone_sync]")
+{
+    reset_all();
+    char buf[64];
+    TEST_ASSERT_EQUAL_UINT32(0U, (uint32_t)phone_sync_format_wifi_session_payload("OTA", "S", "1", NULL, 0U));
+    TEST_ASSERT_EQUAL_UINT32(4U, (uint32_t)phone_sync_format_wifi_session_payload(NULL, "ESP32-OTA-1234", "123456", buf, sizeof(buf)));
+    TEST_ASSERT_EQUAL_STRING("IDLE", buf);
+    TEST_ASSERT_EQUAL_UINT32(4U, (uint32_t)phone_sync_format_wifi_session_payload("OTA", "", "123456", buf, sizeof(buf)));
+    TEST_ASSERT_EQUAL_STRING("IDLE", buf);
+    TEST_ASSERT_EQUAL_UINT32(4U, (uint32_t)phone_sync_format_wifi_session_payload("OTA", "ESP32-OTA-1234", "", buf, sizeof(buf)));
+    TEST_ASSERT_EQUAL_STRING("IDLE", buf);
+
+    TEST_ASSERT_TRUE(phone_sync_format_wifi_session_payload("SDLOGS", "ESP32-OTA-AB12", "482910", buf, sizeof(buf)) > 0U);
+    TEST_ASSERT_EQUAL_STRING("SDLOGS,ESP32-OTA-AB12,482910", buf);
+
+    TEST_ASSERT_TRUE(phone_sync_set_wifi_session("SDLOGS", "ESP32-OTA-AB12", "482910"));
+    phone_sync_clear_wifi_session();
+    reset_all();
+}

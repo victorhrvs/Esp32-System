@@ -4,6 +4,7 @@
 #include "ui_theme.h"
 #include "ui_flex_list.h"
 #include "storage_service.h"
+#include "sd_log_service.h"
 
 #include "esp_log.h"
 
@@ -40,6 +41,13 @@ static void wifi_logs_btn_cb(lv_event_t *e)
     }
 }
 
+static void sd_logs_btn_cb(lv_event_t *e)
+{
+    if (lv_event_get_code(e) == LV_EVENT_CLICKED && s_cbs.on_open_sd_logs != NULL) {
+        s_cbs.on_open_sd_logs();
+    }
+}
+
 static void format_sd_async_done(bool ok)
 {
     if (s_status_lbl != NULL) {
@@ -54,7 +62,9 @@ static void format_sd_async_done(bool ok)
 static void format_sd_task(void *arg)
 {
     (void)arg;
+    sd_log_service_pause_for_format();
     bool ok = storage_service_sdcard_format();
+    sd_log_service_resume_after_format();
     if (lvgl_port_lock(500)) {
         format_sd_async_done(ok);
         lvgl_port_unlock();
@@ -145,6 +155,10 @@ void advanced_settings_screen_init(lv_obj_t *parent, const advanced_settings_cal
     lv_obj_t *btn_logs = ui_flex_list_add_button(list, LV_SYMBOL_WIFI, "Logs Wi-Fi");
     style_adv_btn(btn_logs, narrow);
     lv_obj_add_event_cb(btn_logs, wifi_logs_btn_cb, LV_EVENT_CLICKED, NULL);
+
+    lv_obj_t *btn_sd_logs = ui_flex_list_add_button(list, LV_SYMBOL_SD_CARD, "Logs no SD");
+    style_adv_btn(btn_sd_logs, narrow);
+    lv_obj_add_event_cb(btn_sd_logs, sd_logs_btn_cb, LV_EVENT_CLICKED, NULL);
 
     lv_obj_t *btn_fmt = ui_flex_list_add_button(list, LV_SYMBOL_TRASH,
                                                 narrow ? "Formatar SD" : "Formatar Cartão SD");

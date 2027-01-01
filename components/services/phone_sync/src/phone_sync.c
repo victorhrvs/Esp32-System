@@ -1,6 +1,7 @@
 #include "phone_sync.h"
 #include "ble_service.h"
 #include "wifi_service.h"
+#include "sd_log_service.h"
 #include "system_config_storage.h"
 
 #include <math.h>
@@ -69,6 +70,11 @@ static bool s_has_speed_sample = false;
 static float s_last_speed_kmh = 0.0f;
 static uint16_t s_speed_limit_kmh = 0U;
 static uint16_t s_radar_dist_m = 0U;
+static bool s_first_gps_rx_logged = false;
+static bool s_r19_expired_logged = false;
+#if !defined(HOST_TESTING) && !defined(PC_SIMULATOR)
+static uint32_t s_last_r19_warn_ms = 0U;
+#endif
 static char s_lat_str[32] = "";
 static char s_lon_str[32] = "";
 
@@ -119,6 +125,8 @@ static void reset_gps_state_locked(void)
     s_last_speed_kmh = 0.0f;
     s_speed_limit_kmh = 0U;
     s_radar_dist_m = 0U;
+    s_first_gps_rx_logged = false;
+    s_r19_expired_logged = false;
     s_lat_str[0] = '\0';
     s_lon_str[0] = '\0';
 }
@@ -312,6 +320,9 @@ void phone_sync_on_connection_changed(bool connected)
         cb = s_observer.on_connection_changed;
     }
     unlock_ps();
+#if !defined(HOST_TESTING) && !defined(PC_SIMULATOR)
+    ESP_LOGI(TAG, "Android phone %s (0xFF50)", connected ? "connected" : "disconnected");
+#endif
 
     if (cb != NULL) {
         cb(connected);
@@ -332,6 +343,7 @@ void phone_sync_on_time_sync(uint32_t epoch_sec)
     ESP_LOGI(TAG, "Clock synced from Android: %lu", (unsigned long)epoch_sec);
 #endif
     (void)system_config_save_last_epoch(epoch_sec);
+    sd_log_service_notify_time_synced();
     wifi_service_notify_ble_time_synced();
 
     void (*cb)(uint32_t) = NULL;
@@ -410,6 +422,11 @@ void phone_sync_on_gps_payload(const char *payload, uint32_t now_ms)
 
     uint16_t parsed_limit_kmh = 0U;
     uint16_t parsed_radar_dist_m = 0U;
+    int token_count = 2;
+    if (tok3 != NULL) token_count = 3;
+    if (tok4 != NULL) token_count = 4;
+    if (tok5 != NULL) token_count = 5;
+    if (tok6 != NULL) token_count = 6;
     if (tok5 != NULL) {
         double v5 = 0.0;
         if (parse_double_token(tok5, &v5)) {
@@ -417,7 +434,21 @@ void phone_sync_on_gps_payload(const char *payload, uint32_t now_ms)
             if (rounded >= (long)PHONE_SPEED_LIMIT_MIN_KMH &&
                 rounded <= (long)PHONE_SPEED_LIMIT_MAX_KMH) {
                 parsed_limit_kmh = (uint16_t)rounded;
+            } else if (rounded != 0L) {
+#if !defined(HOST_TESTING) && !defined(PC_SIMULATOR)
+                if (s_last_r19_warn_ms == 0U || (uint32_t)(now_ms - s_last_r19_warn_ms) >= 30000U) {
+                    s_last_r19_warn_ms = now_ms;
+                    ESP_LOGW(TAG, "R-19 out-of-range in 0xFF52 payload: '%s'", payload);
+                }
+#endif
             }
+        } else {
+#if !defined(HOST_TESTING) && !defined(PC_SIMULATOR)
+            if (s_last_r19_warn_ms == 0U || (uint32_t)(now_ms - s_last_r19_warn_ms) >= 30000U) {
+                s_last_r19_warn_ms = now_ms;
+                ESP_LOGW(TAG, "R-19 parse error in 0xFF52 payload: '%s'", payload);
+            }
+#endif
         }
     }
     if (parsed_limit_kmh > 0U && tok6 != NULL) {
@@ -431,11 +462,33 @@ void phone_sync_on_gps_payload(const char *payload, uint32_t now_ms)
     }
 
     lock_ps();
+    bool first_rx = !s_first_gps_rx_logged;
+    s_first_gps_rx_logged = true;
+    uint16_t prev_limit = s_speed_limit_kmh;
+    bool prev_has_radar = (s_radar_dist_m > 0U);
+    bool new_has_radar = (parsed_radar_dist_m > 0U);
     s_phone_connected = true;
     s_speed_limit_kmh = parsed_limit_kmh;
     s_radar_dist_m = parsed_radar_dist_m;
+    if (parsed_limit_kmh > 0U) {
+        s_r19_expired_logged = false;
+    }
     snprintf(s_lat_str, sizeof(s_lat_str), "%.*s", (int)(sizeof(s_lat_str) - 1U), tok1);
     snprintf(s_lon_str, sizeof(s_lon_str), "%.*s", (int)(sizeof(s_lon_str) - 1U), tok2);
+    (void)token_count;
+    (void)first_rx;
+    (void)prev_limit;
+    (void)prev_has_radar;
+    (void)new_has_radar;
+#if !defined(HOST_TESTING) && !defined(PC_SIMULATOR)
+    if (first_rx) {
+        ESP_LOGI(TAG, "GPS 0xFF52 first rx (tokens=%d): '%s' -> speed_ok=%d limit=%u radar=%um",
+                 token_count, payload, (int)has_speed, (unsigned)parsed_limit_kmh, (unsigned)parsed_radar_dist_m);
+    } else if (prev_limit != parsed_limit_kmh || prev_has_radar != new_has_radar) {
+        ESP_LOGI(TAG, "R-19 updated: %u -> %u km/h (radar=%u m, raw='%s')",
+                 (unsigned)prev_limit, (unsigned)parsed_limit_kmh, (unsigned)parsed_radar_dist_m, payload);
+    }
+#endif
 
     if (has_speed) {
         s_prev_lat = lat;
@@ -571,6 +624,15 @@ bool phone_sync_get_speed_limit(uint32_t now_ms, uint16_t *out_limit_kmh, uint16
                   now_ms >= s_last_packet_ms &&
                   (now_ms - s_last_packet_ms) <= PHONE_GPS_TIMEOUT_MS &&
                   s_speed_limit_kmh > 0U);
+    bool log_exp = false;
+    uint16_t exp_limit = 0U;
+    if (!fresh && s_phone_connected && s_speed_limit_kmh > 0U && !s_r19_expired_logged &&
+        s_last_packet_ms != 0U && now_ms >= s_last_packet_ms &&
+        (now_ms - s_last_packet_ms) > PHONE_GPS_TIMEOUT_MS) {
+        s_r19_expired_logged = true;
+        log_exp = true;
+        exp_limit = s_speed_limit_kmh;
+    }
     if (out_limit_kmh != NULL) {
         *out_limit_kmh = fresh ? s_speed_limit_kmh : 0U;
     }
@@ -578,6 +640,13 @@ bool phone_sync_get_speed_limit(uint32_t now_ms, uint16_t *out_limit_kmh, uint16
         *out_radar_dist_m = fresh ? s_radar_dist_m : 0U;
     }
     unlock_ps();
+    (void)log_exp;
+    (void)exp_limit;
+#if !defined(HOST_TESTING) && !defined(PC_SIMULATOR)
+    if (log_exp) {
+        ESP_LOGW(TAG, "R-19 expired after GPS timeout (last=%u km/h)", (unsigned)exp_limit);
+    }
+#endif
     return fresh;
 }
 
@@ -623,6 +692,43 @@ void phone_sync_register_observer(const phone_sync_observer_t *obs)
 bool phone_sync_notify_obd(const char *csv)
 {
     return ble_service_notify_phone_obd(csv);
+}
+
+size_t phone_sync_format_wifi_session_payload(const char *mode,
+                                              const char *ssid,
+                                              const char *pin,
+                                              char *out,
+                                              size_t out_sz)
+{
+    if (out == NULL || out_sz == 0U) {
+        return 0U;
+    }
+    if (mode == NULL || mode[0] == '\0' ||
+        ssid == NULL || ssid[0] == '\0' ||
+        pin == NULL || pin[0] == '\0') {
+        int n = snprintf(out, out_sz, "IDLE");
+        return (n > 0 && (size_t)n < out_sz) ? (size_t)n : 0U;
+    }
+    int n = snprintf(out, out_sz, "%s,%s,%s", mode, ssid, pin);
+    if (n <= 0 || (size_t)n >= out_sz) {
+        out[0] = '\0';
+        return 0U;
+    }
+    return (size_t)n;
+}
+
+bool phone_sync_set_wifi_session(const char *mode, const char *ssid, const char *pin)
+{
+    char payload[64];
+    if (phone_sync_format_wifi_session_payload(mode, ssid, pin, payload, sizeof(payload)) == 0U) {
+        return false;
+    }
+    return ble_service_set_phone_wifi_session(payload);
+}
+
+void phone_sync_clear_wifi_session(void)
+{
+    (void)ble_service_set_phone_wifi_session("IDLE");
 }
 
 ble_wake_result_t phone_sync_trigger_wake_ex(void)

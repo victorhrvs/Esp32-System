@@ -33,7 +33,8 @@ typedef enum {
     OTA_STATE_ERROR,
     OTA_STATE_LOCKED,
     OTA_STATE_EXPIRED,
-    OTA_STATE_LOG_ACTIVE
+    OTA_STATE_LOG_ACTIVE,
+    OTA_STATE_SD_LOGS_ACTIVE
 } ota_state_t;
 
 typedef enum {
@@ -88,6 +89,11 @@ typedef struct {
 bool ota_service_generate_credentials(const uint8_t mac[6],
                                       uint32_t (*rng_fn)(void),
                                       ota_session_creds_t *out);
+bool ota_service_generate_session_credentials(const uint8_t mac[6],
+                                              const char *persistent_pass,
+                                              uint32_t (*rng_fn)(void),
+                                              ota_session_creds_t *out);
+bool ota_service_rotate_softap_password(char *out_pass, size_t out_sz);
 bool ota_service_pin_equals_const_time(const char *expected, const char *provided);
 ota_image_check_result_t ota_service_validate_image_header(const uint8_t *buf,
                                                            size_t len,
@@ -110,11 +116,13 @@ size_t ota_log_ring_read(const ota_log_ring_t *r, uint64_t *cursor, uint8_t *out
 /* Injeção de dependências para testes */
 void ota_service_set_ops(const ota_service_ops_t *ops);
 
-/* Ciclo de vida OTA e Logs Wi-Fi sob demanda */
+/* Ciclo de vida OTA, Logs Wi-Fi e Download de Logs SD sob demanda */
 bool ota_service_start_ota(void);
 void ota_service_stop_ota(void);
 bool ota_service_start_log_session(void);
 void ota_service_stop_log_session(void);
+bool ota_service_start_sd_log_session(void);
+void ota_service_stop_sd_log_session(void);
 
 /* Boot one-shot pós-OTA */
 bool ota_service_boot_prepare_log_capture(void);
@@ -127,6 +135,7 @@ void ota_service_tick(uint32_t now_ms);
 void ota_service_get_status(ota_status_t *out);
 bool ota_service_is_busy(void);
 bool ota_service_is_log_active(void);
+bool ota_service_is_sd_log_session_active(void);
 
 /* API de processamento de upload (usada pelo servidor HTTP e por testes) */
 int ota_service_verify_pin_attempt(const char *provided_pin);

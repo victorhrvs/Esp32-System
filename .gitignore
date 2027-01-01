@@ -25,6 +25,7 @@ Thumbs.db
 # PC Simulator build artifacts
 pc_simulator/build/
 pc_simulator/*.exe
+sd_logs_downloads/
 
 # Local secrets (if added later)
 main/app_config.h

@@ -1,5 +1,6 @@
 #include "unity.h"
 #include "screen_power.h"
+#include "power_guard.h"
 #include "ui_status_bar.h"
 
 TEST_CASE("screen_power apaga por inatividade e respeita keep_screen_on", "[core]")
@@ -146,7 +147,148 @@ TEST_CASE("ui_status_bar converte tensao da bateria com clamp", "[core]")
 {
     TEST_ASSERT_EQUAL_INT(0, ui_status_bar_voltage_to_pct(0.0f));
     TEST_ASSERT_EQUAL_INT(0, ui_status_bar_voltage_to_pct(3.30f));
+    TEST_ASSERT_EQUAL_INT(15, ui_status_bar_voltage_to_pct(3.60f));
     TEST_ASSERT_EQUAL_INT(50, ui_status_bar_voltage_to_pct(3.75f));
+    TEST_ASSERT_EQUAL_INT(82, ui_status_bar_voltage_to_pct(3.95f));
     TEST_ASSERT_EQUAL_INT(100, ui_status_bar_voltage_to_pct(4.20f));
     TEST_ASSERT_EQUAL_INT(100, ui_status_bar_voltage_to_pct(4.50f));
+
+    /* Curva LiPo 1S deve ser monotonicamente crescente */
+    int prev = -1;
+    for (float v = 3.25f; v <= 4.25f; v += 0.05f) {
+        int pct = ui_status_bar_voltage_to_pct(v);
+        TEST_ASSERT_TRUE(pct >= prev);
+        prev = pct;
+    }
+}
+
+TEST_CASE("power_guard protege bateria baixa, temperatura, histerese, OTA e USB-only", "[core]")
+{
+    power_guard_state_t st;
+    power_guard_output_t out;
+    power_guard_init(&st);
+
+    /* USB-only / pino flutuante (< 2.0 V) nunca dispara aviso nem corte */
+    power_guard_input_t in = {
+        .now_ms = 1000U,
+        .has_battery = true,
+        .battery_voltage_v = 0.0f,
+        .battery_charging = false,
+        .has_temp = true,
+        .chip_temp_c = 40.0f,
+        .ota_busy = false,
+    };
+    power_guard_step(&st, &in, &out);
+    TEST_ASSERT_FALSE(out.low_bat_warn);
+    TEST_ASSERT_FALSE(out.request_deep_sleep);
+    TEST_ASSERT_EQUAL_UINT8(100U, out.max_brightness_pct);
+
+    in.battery_voltage_v = 1.50f;
+    in.now_ms = 20000U;
+    power_guard_step(&st, &in, &out);
+    TEST_ASSERT_FALSE(out.low_bat_warn);
+    TEST_ASSERT_FALSE(out.request_deep_sleep);
+
+    /* Aviso e histerese de bateria baixa: entra <= 3.45 V, sai >= 3.55 V */
+    in.battery_voltage_v = 3.46f;
+    power_guard_step(&st, &in, &out);
+    TEST_ASSERT_FALSE(out.low_bat_warn);
+    TEST_ASSERT_EQUAL_UINT8(100U, out.max_brightness_pct);
+
+    in.battery_voltage_v = 3.45f;
+    power_guard_step(&st, &in, &out);
+    TEST_ASSERT_TRUE(out.low_bat_warn);
+    TEST_ASSERT_EQUAL_UINT8(40U, out.max_brightness_pct);
+
+    in.battery_voltage_v = 3.54f;
+    power_guard_step(&st, &in, &out);
+    TEST_ASSERT_TRUE(out.low_bat_warn);
+    TEST_ASSERT_EQUAL_UINT8(40U, out.max_brightness_pct);
+
+    in.battery_voltage_v = 3.55f;
+    power_guard_step(&st, &in, &out);
+    TEST_ASSERT_FALSE(out.low_bat_warn);
+    TEST_ASSERT_EQUAL_UINT8(100U, out.max_brightness_pct);
+
+    /* Debounce critico 3.30 V por 10 s (com wraparound uint32_t) */
+    in.battery_voltage_v = 3.30f;
+    in.now_ms = 0xFFFFF000U;
+    power_guard_step(&st, &in, &out);
+    TEST_ASSERT_FALSE(out.request_deep_sleep);
+
+    in.now_ms = 0xFFFFF000U + 9999U;
+    power_guard_step(&st, &in, &out);
+    TEST_ASSERT_FALSE(out.request_deep_sleep);
+
+    in.now_ms = 0xFFFFF000U + 10000U;
+    power_guard_step(&st, &in, &out);
+    TEST_ASSERT_TRUE(out.request_deep_sleep);
+    TEST_ASSERT_EQUAL(POWER_GUARD_SHUTDOWN_LOW_BATTERY, out.shutdown_reason);
+
+    /* Carregando ou em OTA suprime corte por bateria baixa */
+    power_guard_init(&st);
+    in.battery_voltage_v = 3.25f;
+    in.battery_charging = true;
+    in.now_ms = 1000U;
+    power_guard_step(&st, &in, &out);
+    in.now_ms = 21000U;
+    power_guard_step(&st, &in, &out);
+    TEST_ASSERT_FALSE(out.request_deep_sleep);
+    TEST_ASSERT_FALSE(out.low_bat_warn);
+
+    power_guard_init(&st);
+    in.battery_charging = false;
+    in.ota_busy = true;
+    in.now_ms = 1000U;
+    power_guard_step(&st, &in, &out);
+    in.now_ms = 21000U;
+    power_guard_step(&st, &in, &out);
+    TEST_ASSERT_FALSE(out.request_deep_sleep);
+    TEST_ASSERT_TRUE(out.low_bat_warn);
+
+    /* Protecao termica com histerese (65 C / 60 C) e cap combinado min(40, 50) */
+    power_guard_init(&st);
+    in.ota_busy = false;
+    in.battery_voltage_v = 3.80f;
+    in.chip_temp_c = 65.0f;
+    power_guard_step(&st, &in, &out);
+    TEST_ASSERT_TRUE(out.thermal_warn);
+    TEST_ASSERT_EQUAL_UINT8(50U, out.max_brightness_pct);
+
+    in.chip_temp_c = 60.1f;
+    power_guard_step(&st, &in, &out);
+    TEST_ASSERT_TRUE(out.thermal_warn);
+
+    in.battery_voltage_v = 3.44f;
+    power_guard_step(&st, &in, &out);
+    TEST_ASSERT_TRUE(out.low_bat_warn);
+    TEST_ASSERT_TRUE(out.thermal_warn);
+    TEST_ASSERT_EQUAL_UINT8(40U, out.max_brightness_pct);
+
+    in.battery_voltage_v = 3.80f;
+    in.chip_temp_c = 60.0f;
+    power_guard_step(&st, &in, &out);
+    TEST_ASSERT_FALSE(out.thermal_warn);
+    TEST_ASSERT_EQUAL_UINT8(100U, out.max_brightness_pct);
+
+    /* Corte termico >= 75 C por 10 s atua mesmo carregando (LiPo 2 fios sem NTC) */
+    power_guard_init(&st);
+    in.battery_charging = true;
+    in.chip_temp_c = 75.0f;
+    in.now_ms = 1000U;
+    power_guard_step(&st, &in, &out);
+    TEST_ASSERT_FALSE(out.request_deep_sleep);
+    in.now_ms = 11000U;
+    power_guard_step(&st, &in, &out);
+    TEST_ASSERT_TRUE(out.request_deep_sleep);
+    TEST_ASSERT_EQUAL(POWER_GUARD_SHUTDOWN_OVER_TEMP, out.shutdown_reason);
+
+    /* OTA ativo suprime corte termico temporariamente */
+    power_guard_init(&st);
+    in.ota_busy = true;
+    in.now_ms = 1000U;
+    power_guard_step(&st, &in, &out);
+    in.now_ms = 21000U;
+    power_guard_step(&st, &in, &out);
+    TEST_ASSERT_FALSE(out.request_deep_sleep);
 }

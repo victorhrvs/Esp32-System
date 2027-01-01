@@ -1,6 +1,7 @@
 #include "wifi_service.h"
 #include "system_config_loader.h"
 #include "system_config_storage.h"
+#include "sd_log_service.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -52,10 +53,12 @@ static bool is_placeholder_ssid(const char *ssid)
 #define WIFI_FAIL_BIT   (1U << 1)
 
 static SemaphoreHandle_t s_wifi_mutex = NULL;
+static SemaphoreHandle_t s_connect_mutex = NULL;
 static EventGroupHandle_t s_wifi_ev = NULL;
 static esp_netif_t *s_sta_netif = NULL;
 static esp_netif_t *s_ap_netif = NULL;
 static bool s_netif_inited = false;
+static bool s_wifi_started = false;
 static esp_event_handler_instance_t s_wifi_evt_inst = NULL;
 static esp_event_handler_instance_t s_ip_evt_inst = NULL;
 
@@ -78,6 +81,23 @@ static void unlock_wifi(void)
 {
     if (s_wifi_mutex != NULL) {
         xSemaphoreGive(s_wifi_mutex);
+    }
+}
+
+static void lock_connect(void)
+{
+    if (s_connect_mutex == NULL) {
+        s_connect_mutex = xSemaphoreCreateMutex();
+    }
+    if (s_connect_mutex != NULL) {
+        xSemaphoreTake(s_connect_mutex, portMAX_DELAY);
+    }
+}
+
+static void unlock_connect(void)
+{
+    if (s_connect_mutex != NULL) {
+        xSemaphoreGive(s_connect_mutex);
     }
 }
 
@@ -145,6 +165,7 @@ static bool real_init_stack(void)
         (void)esp_wifi_deinit();
         return false;
     }
+    s_wifi_started = true;
 
     ESP_LOGI(TAG, "Wi-Fi initialized on demand");
     return true;
@@ -160,7 +181,10 @@ static void real_deinit_stack(void)
         (void)esp_event_handler_instance_unregister(IP_EVENT, IP_EVENT_STA_GOT_IP, s_ip_evt_inst);
         s_ip_evt_inst = NULL;
     }
-    (void)esp_wifi_stop();
+    if (s_wifi_started) {
+        (void)esp_wifi_stop();
+        s_wifi_started = false;
+    }
     (void)esp_wifi_deinit();
     s_connected = false;
     s_softap_active = false;
@@ -170,6 +194,12 @@ static void real_deinit_stack(void)
 static bool real_connect_sta(const char *ssid, const char *password)
 {
     ensure_ev_group();
+    if (!s_wifi_started) {
+        if (esp_wifi_start() != ESP_OK) {
+            return false;
+        }
+        s_wifi_started = true;
+    }
     bool was_connected = s_connected;
     (void)esp_wifi_disconnect();
     if (was_connected) {
@@ -234,6 +264,7 @@ static bool real_start_softap(const char *ssid, const char *password)
     cfg.ap.pmf_cfg.required = false;
 
     (void)esp_wifi_stop();
+    s_wifi_started = false;
     esp_err_t err = esp_wifi_set_mode(WIFI_MODE_AP);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "esp_wifi_set_mode(AP) failed: %s", esp_err_to_name(err));
@@ -250,16 +281,22 @@ static bool real_start_softap(const char *ssid, const char *password)
         return false;
     }
 
+    s_wifi_started = true;
     s_connected = false;
     ESP_LOGI(TAG, "SoftAP started (SSID=%s, ch=1, max_conn=2)", ssid);
     return true;
 }
 
-static void real_stop_softap(void)
+static void real_stop_softap(bool restart_sta)
 {
     (void)esp_wifi_stop();
+    s_wifi_started = false;
     (void)esp_wifi_set_mode(WIFI_MODE_STA);
-    (void)esp_wifi_start();
+    if (restart_sta) {
+        if (esp_wifi_start() == ESP_OK) {
+            s_wifi_started = true;
+        }
+    }
     ESP_LOGI(TAG, "SoftAP stopped");
 }
 
@@ -279,6 +316,12 @@ static int real_scan_aps(wifi_scan_ap_t *out_list, int max_items)
 {
     if (out_list == NULL || max_items <= 0) {
         return 0;
+    }
+    if (!s_wifi_started) {
+        if (esp_wifi_start() != ESP_OK) {
+            return 0;
+        }
+        s_wifi_started = true;
     }
     wifi_scan_config_t cfg;
     memset(&cfg, 0, sizeof(cfg));
@@ -378,6 +421,7 @@ static void sntp_fallback_task(void *arg)
                     (void)system_config_save_last_epoch((uint32_t)t_now);
                 }
                 ESP_LOGI(TAG, "SNTP time synchronized");
+                sd_log_service_notify_time_synced();
                 notify_time_sync_listeners();
             }
             esp_netif_sntp_deinit();
@@ -438,6 +482,8 @@ static void real_stop_sntp_fallback(void)
 #else
 static void lock_wifi(void) {}
 static void unlock_wifi(void) {}
+static void lock_connect(void) {}
+static void unlock_connect(void) {}
 static bool real_init_stack(void) { return true; }
 static void real_deinit_stack(void) { s_softap_active = false; }
 static bool real_connect_sta(const char *ssid, const char *password)
@@ -460,7 +506,7 @@ static bool real_start_softap(const char *ssid, const char *password)
     s_connected = false;
     return true;
 }
-static void real_stop_softap(void) {}
+static void real_stop_softap(bool restart_sta) { (void)restart_sta; }
 static bool real_get_mac(uint8_t out_mac[6])
 {
     static const uint8_t s_mock_mac[6] = {0x68, 0xEE, 0x8F, 0xDA, 0xE1, 0x40};
@@ -586,13 +632,17 @@ bool wifi_service_connect(const char *ssid, const char *password)
 
 bool wifi_service_connect_known_networks(uint32_t timeout_per_net_ms)
 {
+    lock_connect();
     if (!s_active || s_softap_active) {
+        unlock_connect();
         return false;
     }
     if (s_connected) {
+        unlock_connect();
         return true;
     }
     uint32_t wait_ms = (timeout_per_net_ms > 0U) ? timeout_per_net_ms : 8000U;
+    bool connected = false;
 
     /* 1. Prioriza redes salvas na NVS pela tela Configurar Wi-Fi */
     system_wifi_network_t nvs_nets[SYSTEM_CONFIG_MAX_WIFI_NETWORKS];
@@ -602,22 +652,25 @@ bool wifi_service_connect_known_networks(uint32_t timeout_per_net_ms)
             continue;
         }
         if (wifi_service_is_softap_active()) {
+            unlock_connect();
             return false;
         }
         if (wifi_service_connect(nvs_nets[i].ssid, nvs_nets[i].password)) {
             if (s_has_custom_ops && s_custom_ops.connect_sta != NULL) {
                 s_connected = true;
-                return true;
+                connected = true;
+                break;
             }
             if (real_wait_sta_connected(wait_ms)) {
                 ESP_LOGI(TAG, "Connected to NVS Wi-Fi network #%d", i);
-                return true;
+                connected = true;
+                break;
             }
         }
     }
 
     /* 2. Fallback para redes fixas em system_config.h (sem duplicar SSIDs ja tentados) */
-    for (int i = 0; i < SYS_WIFI_NETWORK_COUNT; i++) {
+    for (int i = 0; !connected && i < SYS_WIFI_NETWORK_COUNT; i++) {
         if (is_placeholder_ssid(SYS_WIFI_NETWORKS[i].ssid)) {
             continue;
         }
@@ -632,20 +685,24 @@ bool wifi_service_connect_known_networks(uint32_t timeout_per_net_ms)
             continue;
         }
         if (wifi_service_is_softap_active()) {
+            unlock_connect();
             return false;
         }
         if (wifi_service_connect(SYS_WIFI_NETWORKS[i].ssid, SYS_WIFI_NETWORKS[i].password)) {
             if (s_has_custom_ops && s_custom_ops.connect_sta != NULL) {
                 s_connected = true;
-                return true;
+                connected = true;
+                break;
             }
             if (real_wait_sta_connected(wait_ms)) {
                 ESP_LOGI(TAG, "Connected to fallback Wi-Fi network #%d", i);
-                return true;
+                connected = true;
+                break;
             }
         }
     }
-    return false;
+    unlock_connect();
+    return connected;
 }
 
 int wifi_service_scan(wifi_scan_ap_t *out_list, int max_items)
@@ -741,7 +798,7 @@ void wifi_service_stop_softap(void)
     if (s_has_custom_ops && s_custom_ops.stop_softap != NULL) {
         s_custom_ops.stop_softap();
     } else {
-        real_stop_softap();
+        real_stop_softap(s_refcount > 1);
     }
     s_softap_active = false;
     unlock_wifi();

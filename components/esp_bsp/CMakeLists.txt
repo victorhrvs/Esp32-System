@@ -22,6 +22,7 @@ idf_component_register(
         esp_driver_ledc
         ${BSP_SD_REQUIRES}
         esp_adc
+        esp_timer
         esp_lcd
         fatfs
         sdmmc

@@ -4,14 +4,24 @@
 #include "esp_adc/adc_oneshot.h"
 #include "esp_adc/adc_cali.h"
 #include "esp_adc/adc_cali_scheme.h"
+#include "esp_timer.h"
 #include "esp_log.h"
 
 static const char *TAG = "bsp_battery";
+
+#define BSP_BATTERY_AVG_SAMPLES  8
+#define BSP_BATTERY_EMA_ALPHA    0.25f
+#define BSP_BATTERY_CACHE_TTL_MS 120000U
+#define BSP_BATTERY_EMA_SNAP_V   0.35f
 
 static adc_oneshot_unit_handle_t s_adc_handle = NULL;
 static adc_cali_handle_t s_cali_handle = NULL;
 static bool s_calibrated = false;
 static bool s_inited = false;
+static bool s_has_filtered = false;
+static float s_filtered_v = 0.0f;
+static uint16_t s_last_raw = 0U;
+static uint32_t s_last_valid_ms = 0U;
 
 static bool battery_cali_init(void)
 {
@@ -56,6 +66,10 @@ void bsp_battery_init(void)
     }
 
     s_calibrated = battery_cali_init();
+    s_has_filtered = false;
+    s_filtered_v = 0.0f;
+    s_last_raw = 0U;
+    s_last_valid_ms = 0U;
     s_inited = true;
     ESP_LOGI(TAG, "Battery ADC initialized (calibrated=%d)", (int)s_calibrated);
 #else
@@ -76,26 +90,67 @@ bool bsp_battery_get_voltage(float *voltage, uint16_t *adc_value)
         return false;
     }
 
-    int raw = 0;
-    esp_err_t err = adc_oneshot_read(s_adc_handle, BSP_BATTERY_ADC_CHANNEL, &raw);
-    if (err != ESP_OK) {
-        /* Falha esperada quando ADC2 conflita com Wi-Fi: sem panic */
+    int32_t sum = 0;
+    int valid_cnt = 0;
+    for (int i = 0; i < BSP_BATTERY_AVG_SAMPLES; i++) {
+        int sample = 0;
+        esp_err_t err = adc_oneshot_read(s_adc_handle, BSP_BATTERY_ADC_CHANNEL, &sample);
+        if (err != ESP_OK) {
+            if (valid_cnt == 0) {
+                /* Falha esperada quando ADC2 conflita com Wi-Fi: sai rapido sem spin */
+                break;
+            }
+            continue;
+        }
+        sum += sample;
+        valid_cnt++;
+    }
+
+    uint32_t now_ms = (uint32_t)(esp_timer_get_time() / 1000LL);
+    if (valid_cnt == 0) {
+        if (s_has_filtered && (int32_t)(now_ms - s_last_valid_ms) >= 0 &&
+            (uint32_t)(now_ms - s_last_valid_ms) <= BSP_BATTERY_CACHE_TTL_MS) {
+            if (adc_value != NULL) {
+                *adc_value = s_last_raw;
+            }
+            if (voltage != NULL) {
+                *voltage = s_filtered_v;
+            }
+            return true;
+        }
         return false;
     }
 
-    if (adc_value != NULL) {
-        *adc_value = (uint16_t)raw;
+    int raw = (int)(sum / valid_cnt);
+    float instant_v = 0.0f;
+    bool got_cali = false;
+    if (s_calibrated && s_cali_handle != NULL) {
+        int mv = 0;
+        if (adc_cali_raw_to_voltage(s_cali_handle, raw, &mv) == ESP_OK) {
+            instant_v = ((float)mv / 1000.0f) * BSP_BATTERY_DIVIDER;
+            got_cali = true;
+        }
+    }
+    if (!got_cali) {
+        instant_v = ((float)raw / 4095.0f) * 3.3f * BSP_BATTERY_DIVIDER;
     }
 
+    if (!s_has_filtered ||
+        (instant_v - s_filtered_v) > BSP_BATTERY_EMA_SNAP_V ||
+        (s_filtered_v - instant_v) > BSP_BATTERY_EMA_SNAP_V) {
+        s_filtered_v = instant_v;
+        s_has_filtered = true;
+    } else {
+        s_filtered_v += BSP_BATTERY_EMA_ALPHA * (instant_v - s_filtered_v);
+    }
+    s_last_raw = (uint16_t)raw;
+    s_last_valid_ms = now_ms;
+
+    if (adc_value != NULL) {
+        *adc_value = s_last_raw;
+    }
     if (voltage != NULL) {
-        if (s_calibrated && s_cali_handle != NULL) {
-            int mv = 0;
-            if (adc_cali_raw_to_voltage(s_cali_handle, raw, &mv) == ESP_OK) {
-                *voltage = ((float)mv / 1000.0f) * BSP_BATTERY_DIVIDER;
-                return true;
-            }
-        }
-        *voltage = ((float)raw / 4095.0f) * 3.3f * BSP_BATTERY_DIVIDER;
+        *voltage = s_filtered_v;
     }
 
     return true;

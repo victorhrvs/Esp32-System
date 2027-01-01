@@ -1429,13 +1429,13 @@ static int run_hid_e2e_test(void)
         return 1;
     }
 
-    /* Config. Avancadas: 0=OTA, 1=Atualizar via GitHub, 2=Logs Wi-Fi, 3=Formatar SD */
-    for (int i = 0; i < 4; i++) {
+    /* Config. Avancadas: 0=OTA, 1=Atualizar via GitHub, 2=Logs Wi-Fi, 3=Logs no SD, 4=Formatar SD */
+    for (int i = 0; i < 5; i++) {
         send_hid_key(HID_ACTION_DOWN);
     }
     run_frames(1);
-    if (shell_ui_get_focus_index() != 3) {
-        fprintf(stderr, "FAIL: Advanced Formatar SD expected index 3 got %d\n",
+    if (shell_ui_get_focus_index() != 4) {
+        fprintf(stderr, "FAIL: Advanced Formatar SD expected index 4 got %d\n",
                 shell_ui_get_focus_index());
         return 1;
     }
@@ -2579,6 +2579,41 @@ static int run_smoke_test(lv_display_t *disp, int initial_zoom)
     ota_service_stop_log_session();
     if (wifi_service_is_active() || ota_service_is_log_active()) {
         fprintf(stderr, "FAIL: stopping Wi-Fi Logs must release Wi-Fi\n");
+        return 1;
+    }
+
+    /* SD Logs screen (landscape + portrait) */
+    shell_ui_push_subscreen(SHELL_SUBSCREEN_SD_LOGS);
+    run_frames(3);
+    if (shell_ui_get_top_subscreen() != SHELL_SUBSCREEN_SD_LOGS) {
+        fprintf(stderr, "FAIL: SD Logs screen did not open\n");
+        return 1;
+    }
+    if (!ota_service_start_sd_log_session() || !ota_service_is_sd_log_session_active()) {
+        fprintf(stderr, "FAIL: SD Logs Wi-Fi session did not start\n");
+        return 1;
+    }
+    run_frames(3);
+    if (!shell_ui_wants_keep_screen_on()) {
+        fprintf(stderr, "FAIL: SD Logs Wi-Fi session must keep screen on\n");
+        return 1;
+    }
+    /* Rotate to portrait and back while on SD Logs screen */
+    (void)pc_display_set_rotation_deg(0U);
+    shell_ui_on_rotation_changed();
+    run_frames(3);
+    (void)pc_display_set_rotation_deg(90U);
+    shell_ui_on_rotation_changed();
+    run_frames(2);
+    shell_ui_pop_subscreen();
+    run_frames(2);
+    if (!ota_service_is_sd_log_session_active()) {
+        fprintf(stderr, "FAIL: SD Logs Wi-Fi session must stay active in background\n");
+        return 1;
+    }
+    ota_service_stop_sd_log_session();
+    if (ota_service_is_sd_log_session_active() || wifi_service_is_active()) {
+        fprintf(stderr, "FAIL: stopping SD Logs Wi-Fi session must release Wi-Fi\n");
         return 1;
     }
 

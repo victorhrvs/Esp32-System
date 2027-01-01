@@ -2,6 +2,7 @@ idf_component_register(
     SRCS
         "src/app_manager.c"
         "src/screen_power.c"
+        "src/power_guard.c"
         "src/auto_rotate.c"
         "src/hid_input.c"
         "src/ui_fonts.c"
@@ -26,6 +27,7 @@ idf_component_register(
         "src/ota_screen.c"
         "src/github_ota_screen.c"
         "src/wifi_log_screen.c"
+        "src/sd_log_screen.c"
     INCLUDE_DIRS "include"
     REQUIRES lvgl__lvgl system_hal storage_service bluetooth wifi ota_service phone_sync
     PRIV_REQUIRES espressif__esp_lvgl_port

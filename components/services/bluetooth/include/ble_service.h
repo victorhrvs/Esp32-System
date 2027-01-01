@@ -145,6 +145,7 @@ bool ble_service_set_phone_server_enabled(bool enabled);
 bool ble_service_is_phone_server_enabled(void);
 bool ble_service_is_phone_connected(void);
 bool ble_service_notify_phone_obd(const char *csv_payload);
+bool ble_service_set_phone_wifi_session(const char *payload);
 ble_wake_result_t ble_service_trigger_phone_app_wake_ex(void);
 bool ble_service_trigger_phone_app_wake(void);
 
