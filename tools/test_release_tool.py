@@ -193,7 +193,7 @@ class TestSdkconfigAndGitChecks(unittest.TestCase):
         with mock.patch("release_tool._run_git", return_value=clean_proc) as mocked:
             self.assertEqual(release_tool.check_git_clean("."), [])
             mocked.assert_called_once_with(
-                ".", ["status", "--porcelain", "--ignore-submodules=dirty"]
+                ".", ["status", "--porcelain", "--ignore-submodules=all"]
             )
         with mock.patch("release_tool._run_git", return_value=dirty_proc):
             self.assertEqual(release_tool.check_git_clean("."), [" M README.md", "?? foo.txt"])

@@ -209,3 +209,49 @@ Gera pacotes unificados de release (SemVer `vX.Y.Z`) para **Waveshare ESP32-S3-T
 - `CONFIG_IDF_TARGET` correto em ambos os `sdkconfig`, `CONFIG_SYSTEM_HEADLESS_BENCH=y` desabilitado e `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y` habilitado.
 - Validação dos dois `.bin` OTA via `ota_tool.validate_firmware_bin()` (`chip_id 0x0009` vs `0x000D`, limites `4 MB` vs `3584 KB`, `project_name == "esp32s3_system"` e `version == -Version`).
 - Geração dos binários completos `-merged.bin` em `0x0` com `esptool merge-bin` (compactos, sem `--pad-to-size`) e conferência do magic byte `0xE9`.
+
+---
+
+## 9. Auditoria de Concordância `maparadar.asc` × OpenStreetMap (`audit_speed_limits.py`)
+
+Mede o índice real de concordância entre os radares do `AutoMonitor` (`other_projects/AutoMonitor/app/src/main/assets/maparadar.asc`) e os limites `maxspeed` do OpenStreetMap (padrão localizado para **Brasília `-15.7939, -47.8828`, raio `30 km`**, com cache automático em `dist\osm_brasilia_30km.json` e filtro apenas para vias trafegáveis), além de estimar o tamanho do futuro banco SQLite R-Tree offline.
+
+```powershell
+$py = "C:\Espressif\tools\python\v6.1.1\venv\Scripts\python.exe"
+
+# Auditoria padrão: Brasília (raio 30 km) com cache automático em dist\osm_brasilia_30km.json
+& $py .\tools\audit_speed_limits.py --out-md dist\audit_brasilia_30km.md --out-csv dist\audit_brasilia_30km.csv
+
+# Outra região usando preset ou centro + raio em km
+& $py .\tools\audit_speed_limits.py --preset curitiba --osm-cache dist\osm_curitiba.json --out-md dist\audit_curitiba.md --out-csv dist\audit_curitiba.csv
+& $py .\tools\audit_speed_limits.py --center -23.561,-46.655 --radius-km 15 --osm-cache dist\osm_sp.json --out-md dist\audit_sp.md
+
+# Apenas Radar Fixo usando um arquivo .osm.json já salvo (100% offline)
+& $py .\tools\audit_speed_limits.py --types "Radar Fixo" --osm-json dist\osm_brasilia_30km.json
+```
+
+O relatório separa: **cobertura** (`maxspeed` explícito vs. sem tag vs. sem via), **concordância exata**, **divergência de risco (`OSM > Radar`)**, desempenho do **fallback CTB** nas vias sem `maxspeed`, **estimativa em MB** do SQLite R-Tree e links diretos no OSM para as maiores divergências.
+
+---
+
+## 10. Build Rápida e Paralela (`build_all.ps1`)
+
+Compila **ESP32-S3** (`build/`), **ESP32-C6** (`build_c6/`) e **`unity-app`** (`unity-app/build/`) em paralelo usando `ninja` direto nas builds incrementais (pula o wrapper Python do `idf.py`). Quando S3 e C6 precisam reconfigurar (`-Reconfigure`), executa S3/Unity em paralelo e C6 na sequência para evitar corrida em `dependencies.lock`.
+
+```powershell
+# Incremental rápido dos 3 alvos em paralelo (ninja all)
+.\tools\build_all.ps1
+
+# Mais rápido no dia a dia: pula checagem de bootloader/partições (ninja app)
+.\tools\build_all.ps1 -AppOnly
+
+# Apenas um alvo ou combinação específica
+.\tools\build_all.ps1 -C6 -AppOnly
+.\tools\build_all.ps1 -S3 -C6
+
+# Forçar reconfiguração via idf.py (ex.: após mudar CMakeLists.txt ou sdkconfig)
+.\tools\build_all.ps1 -Reconfigure
+
+# Compilar apenas um componente específico no unity-app
+.\tools\build_all.ps1 -Unity -UnityComponents "phone_sync"
+```

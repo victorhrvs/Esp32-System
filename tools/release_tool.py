@@ -147,8 +147,8 @@ def _run_git(repo_root: str, args: list[str], check: bool = True) -> subprocess.
 
 
 def check_git_clean(repo_root: str) -> list[str]:
-    """Retorna linhas sujas do repositorio (ignorando estado sujo de submodulos)."""
-    proc = _run_git(repo_root, ["status", "--porcelain", "--ignore-submodules=dirty"])
+    """Retorna linhas sujas do repositorio (ignorando submodulos)."""
+    proc = _run_git(repo_root, ["status", "--porcelain", "--ignore-submodules=all"])
     return [line.rstrip("\r") for line in proc.stdout.splitlines() if line.strip()]
 
 
