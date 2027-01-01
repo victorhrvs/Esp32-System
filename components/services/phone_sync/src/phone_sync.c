@@ -67,6 +67,8 @@ static uint32_t s_prev_ms = 0U;
 static uint32_t s_last_packet_ms = 0U;
 static bool s_has_speed_sample = false;
 static float s_last_speed_kmh = 0.0f;
+static uint16_t s_speed_limit_kmh = 0U;
+static uint16_t s_radar_dist_m = 0U;
 static char s_lat_str[32] = "";
 static char s_lon_str[32] = "";
 
@@ -115,6 +117,8 @@ static void reset_gps_state_locked(void)
     s_last_packet_ms = 0U;
     s_has_speed_sample = false;
     s_last_speed_kmh = 0.0f;
+    s_speed_limit_kmh = 0U;
+    s_radar_dist_m = 0U;
     s_lat_str[0] = '\0';
     s_lon_str[0] = '\0';
 }
@@ -348,7 +352,7 @@ void phone_sync_on_gps_payload(const char *payload, uint32_t now_ms)
         return;
     }
 
-    char buf[96];
+    char buf[128];
     snprintf(buf, sizeof(buf), "%s", payload);
 
     char *tok1 = buf;
@@ -362,6 +366,8 @@ void phone_sync_on_gps_payload(const char *payload, uint32_t now_ms)
     char *c2 = strchr(tok2, ',');
     char *tok3 = NULL;
     char *tok4 = NULL;
+    char *tok5 = NULL;
+    char *tok6 = NULL;
     if (c2 != NULL) {
         *c2 = '\0';
         tok3 = c2 + 1;
@@ -369,6 +375,16 @@ void phone_sync_on_gps_payload(const char *payload, uint32_t now_ms)
         if (c3 != NULL) {
             *c3 = '\0';
             tok4 = c3 + 1;
+            char *c4 = strchr(tok4, ',');
+            if (c4 != NULL) {
+                *c4 = '\0';
+                tok5 = c4 + 1;
+                char *c5 = strchr(tok5, ',');
+                if (c5 != NULL) {
+                    *c5 = '\0';
+                    tok6 = c5 + 1;
+                }
+            }
         }
     }
 
@@ -392,8 +408,32 @@ void phone_sync_on_gps_payload(const char *payload, uint32_t now_ms)
         }
     }
 
+    uint16_t parsed_limit_kmh = 0U;
+    uint16_t parsed_radar_dist_m = 0U;
+    if (tok5 != NULL) {
+        double v5 = 0.0;
+        if (parse_double_token(tok5, &v5)) {
+            long rounded = lround(v5);
+            if (rounded >= (long)PHONE_SPEED_LIMIT_MIN_KMH &&
+                rounded <= (long)PHONE_SPEED_LIMIT_MAX_KMH) {
+                parsed_limit_kmh = (uint16_t)rounded;
+            }
+        }
+    }
+    if (parsed_limit_kmh > 0U && tok6 != NULL) {
+        double v6 = 0.0;
+        if (parse_double_token(tok6, &v6)) {
+            long rounded = lround(v6);
+            if (rounded >= 1L && rounded <= (long)PHONE_RADAR_DIST_MAX_M) {
+                parsed_radar_dist_m = (uint16_t)rounded;
+            }
+        }
+    }
+
     lock_ps();
     s_phone_connected = true;
+    s_speed_limit_kmh = parsed_limit_kmh;
+    s_radar_dist_m = parsed_radar_dist_m;
     snprintf(s_lat_str, sizeof(s_lat_str), "%.*s", (int)(sizeof(s_lat_str) - 1U), tok1);
     snprintf(s_lon_str, sizeof(s_lon_str), "%.*s", (int)(sizeof(s_lon_str) - 1U), tok2);
 
@@ -521,6 +561,29 @@ bool phone_sync_get_speed(uint32_t now_ms, float *out_kmh)
 bool phone_sync_get_speed_now(float *out_kmh)
 {
     return phone_sync_get_speed(ps_now_ms(), out_kmh);
+}
+
+bool phone_sync_get_speed_limit(uint32_t now_ms, uint16_t *out_limit_kmh, uint16_t *out_radar_dist_m)
+{
+    lock_ps();
+    bool fresh = (s_phone_connected &&
+                  s_last_packet_ms != 0U &&
+                  now_ms >= s_last_packet_ms &&
+                  (now_ms - s_last_packet_ms) <= PHONE_GPS_TIMEOUT_MS &&
+                  s_speed_limit_kmh > 0U);
+    if (out_limit_kmh != NULL) {
+        *out_limit_kmh = fresh ? s_speed_limit_kmh : 0U;
+    }
+    if (out_radar_dist_m != NULL) {
+        *out_radar_dist_m = fresh ? s_radar_dist_m : 0U;
+    }
+    unlock_ps();
+    return fresh;
+}
+
+bool phone_sync_get_speed_limit_now(uint16_t *out_limit_kmh, uint16_t *out_radar_dist_m)
+{
+    return phone_sync_get_speed_limit(ps_now_ms(), out_limit_kmh, out_radar_dist_m);
 }
 
 bool phone_sync_get_coords(char *lat_out, size_t lat_sz, char *lon_out, size_t lon_sz)

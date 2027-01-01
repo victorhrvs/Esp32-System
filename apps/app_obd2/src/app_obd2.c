@@ -7,6 +7,7 @@
 #include "phone_sync.h"
 #include "wifi_service.h"
 
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #include "esp_log.h"
@@ -35,14 +36,21 @@ static void refresh_ui(void)
     float speed_kmh = 0.0f;
     bool speed_valid = obd_reader_get_display_speed(&speed_kmh);
 
-    if (active && data.coolant_temp > 102.0f) {
+    uint16_t speed_limit_kmh = 0U;
+    uint16_t radar_dist_m = 0U;
+    (void)phone_sync_get_speed_limit_now(&speed_limit_kmh, &radar_dist_m);
+    bool speed_exceeded = (speed_limit_kmh > 0U && speed_valid && isfinite(speed_kmh) &&
+                           speed_kmh > (float)speed_limit_kmh + 5.0f);
+
+    if ((active && data.coolant_temp > 102.0f) || speed_exceeded) {
         s_ctx->blink_state = !s_ctx->blink_state;
     } else {
         s_ctx->blink_state = false;
     }
 
     if (s_ctx->page_alive[0]) {
-        obd_dash_screen_update(&data, active, speed_kmh, speed_valid, s_ctx->blink_state);
+        obd_dash_screen_update(&data, active, speed_kmh, speed_valid,
+                               speed_limit_kmh, radar_dist_m, s_ctx->blink_state);
     }
     if (s_ctx->page_alive[1]) {
         eff_snapshot_t snap;
@@ -50,7 +58,8 @@ static void refresh_ui(void)
         obd_efficiency_screen_update(&snap, speed_kmh, speed_valid);
     }
     if (s_ctx->page_alive[2]) {
-        obd_speed_screen_update(&data, active, speed_kmh, speed_valid, s_ctx->blink_state);
+        obd_speed_screen_update(&data, active, speed_kmh, speed_valid,
+                                speed_limit_kmh, radar_dist_m, s_ctx->blink_state);
     }
 }
 

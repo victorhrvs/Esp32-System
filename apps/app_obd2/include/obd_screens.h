@@ -29,7 +29,8 @@ void obd_color_throttle_rgb(float throttle_pct, float ideal_max, uint8_t *r, uin
 /* Pagina 0: Dashboard 4 barras + Dynamic Island */
 void obd_dash_screen_create(lv_obj_t *parent, obd_nav_cb_t on_goto_page, obd_action_cb_t on_priority_changed);
 void obd_dash_screen_destroy(void);
-void obd_dash_screen_update(const obd_data_t *data, bool active_data, float speed_kmh, bool speed_valid, bool blink_state);
+void obd_dash_screen_update(const obd_data_t *data, bool active_data, float speed_kmh, bool speed_valid,
+                            uint16_t speed_limit_kmh, uint16_t radar_dist_m, bool blink_state);
 void obd_dash_screen_update_highlight(obd_priority_t prio);
 
 /* Pagina 1: Eficiencia Civic LX 2005 */
@@ -40,7 +41,8 @@ void obd_efficiency_screen_update(const eff_snapshot_t *snapshot, float speed_km
 /* Pagina 2: Velocimetro hero + 4 indicadores circulares */
 void obd_speed_screen_create(lv_obj_t *parent, obd_nav_cb_t on_goto_page);
 void obd_speed_screen_destroy(void);
-void obd_speed_screen_update(const obd_data_t *data, bool active_data, float speed_kmh, bool speed_valid, bool blink_state);
+void obd_speed_screen_update(const obd_data_t *data, bool active_data, float speed_kmh, bool speed_valid,
+                             uint16_t speed_limit_kmh, uint16_t radar_dist_m, bool blink_state);
 
 /* Config. OBD2 (on_open_settings / on_close_settings) */
 void obd_settings_screen_create(lv_obj_t *parent, obd_action_cb_t on_state_changed);

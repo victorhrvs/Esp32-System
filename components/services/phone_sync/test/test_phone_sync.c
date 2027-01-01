@@ -120,3 +120,51 @@ TEST_CASE("phone_sync gerencia refcount, boot toggle e time sync", "[phone_sync]
 
     reset_all();
 }
+
+TEST_CASE("phone_sync parses optional R-19 speed limit and radar distance", "[phone_sync]")
+{
+    reset_all();
+    phone_sync_on_connection_changed(true);
+
+    uint16_t limit = 99;
+    uint16_t radar_dist = 99;
+    float spd = 0.0f;
+
+    /* 6 campos OSM (sem radar) */
+    phone_sync_on_gps_payload("-15.793900,-47.882800,58.0,5.0,60,0", 1000U);
+    TEST_ASSERT_TRUE(phone_sync_get_speed(1500U, &spd));
+    TEST_ASSERT_FLOAT_WITHIN(0.1f, 58.0f, spd);
+    TEST_ASSERT_TRUE(phone_sync_get_speed_limit(1500U, &limit, &radar_dist));
+    TEST_ASSERT_EQUAL_UINT16(60, limit);
+    TEST_ASSERT_EQUAL_UINT16(0, radar_dist);
+
+    /* 6 campos Radar a frente */
+    phone_sync_on_gps_payload("-15.963000,-48.023300,62.0,4.0,40,180", 2000U);
+    TEST_ASSERT_TRUE(phone_sync_get_speed_limit(2500U, &limit, &radar_dist));
+    TEST_ASSERT_EQUAL_UINT16(40, limit);
+    TEST_ASSERT_EQUAL_UINT16(180, radar_dist);
+
+    /* Payload legado de 4 campos limpa limite anterior */
+    phone_sync_on_gps_payload("-15.963000,-48.023300,60.0,4.0", 3000U);
+    TEST_ASSERT_FALSE(phone_sync_get_speed_limit(3500U, &limit, &radar_dist));
+    TEST_ASSERT_EQUAL_UINT16(0, limit);
+    TEST_ASSERT_EQUAL_UINT16(0, radar_dist);
+
+    /* Limites invalidos / fora da faixa */
+    phone_sync_on_gps_payload("-15.963000,-48.023300,60.0,4.0,250,100", 4000U);
+    TEST_ASSERT_FALSE(phone_sync_get_speed_limit(4100U, &limit, &radar_dist));
+    phone_sync_on_gps_payload("-15.963000,-48.023300,60.0,4.0,abc,100", 4200U);
+    TEST_ASSERT_FALSE(phone_sync_get_speed_limit(4300U, &limit, &radar_dist));
+
+    /* Timeout e desconexao limpam o limite */
+    phone_sync_on_gps_payload("-15.963000,-48.023300,60.0,4.0,50,120", 5000U);
+    TEST_ASSERT_TRUE(phone_sync_get_speed_limit(5000U + PHONE_GPS_TIMEOUT_MS, &limit, &radar_dist));
+    TEST_ASSERT_FALSE(phone_sync_get_speed_limit(5000U + PHONE_GPS_TIMEOUT_MS + 1U, &limit, &radar_dist));
+    TEST_ASSERT_EQUAL_UINT16(0, limit);
+
+    phone_sync_on_gps_payload("-15.963000,-48.023300,60.0,4.0,50,120", 6000U);
+    phone_sync_on_connection_changed(false);
+    TEST_ASSERT_FALSE(phone_sync_get_speed_limit(6100U, &limit, &radar_dist));
+
+    reset_all();
+}

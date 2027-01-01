@@ -97,7 +97,10 @@ typedef struct {
 static dash_col_t s_cols[4];
 static lv_obj_t *s_speed_pill = NULL;
 static lv_obj_t *s_lbl_speed = NULL;
+static lv_obj_t *s_limit_sign = NULL;
+static lv_obj_t *s_lbl_limit = NULL;
 static char s_speed_cache[16] = "";
+static char s_limit_cache[8] = "";
 static obd_nav_cb_t s_nav_cb = NULL;
 static obd_action_cb_t s_prio_cb = NULL;
 
@@ -197,6 +200,27 @@ void obd_dash_screen_create(lv_obj_t *parent, obd_nav_cb_t on_goto_page, obd_act
     lv_obj_set_style_text_font(s_lbl_speed, &ui_font_12, 0);
     lv_obj_set_style_text_color(s_lbl_speed, lv_color_make(240, 240, 240), 0);
     lv_obj_center(s_lbl_speed);
+
+    /* Mini-placa R-19 ao lado da Dynamic Island */
+    s_limit_sign = lv_obj_create(parent);
+    lv_obj_set_size(s_limit_sign, 24, 24);
+    lv_obj_align_to(s_limit_sign, s_speed_pill, LV_ALIGN_OUT_RIGHT_MID, 6, 0);
+    lv_obj_set_scrollable(s_limit_sign, false);
+    lv_obj_set_clickable(s_limit_sign, false);
+    lv_obj_set_style_radius(s_limit_sign, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(s_limit_sign, lv_color_make(245, 245, 245), 0);
+    lv_obj_set_style_bg_opa(s_limit_sign, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_color(s_limit_sign, lv_color_make(230, 0, 0), 0);
+    lv_obj_set_style_border_width(s_limit_sign, 3, 0);
+    lv_obj_set_style_pad_all(s_limit_sign, 0, 0);
+    lv_obj_set_hidden(s_limit_sign, true);
+
+    s_lbl_limit = lv_label_create(s_limit_sign);
+    lv_label_set_text(s_lbl_limit, "");
+    s_limit_cache[0] = '\0';
+    lv_obj_set_style_text_font(s_lbl_limit, &lv_font_montserrat_10, 0);
+    lv_obj_set_style_text_color(s_lbl_limit, lv_color_make(16, 18, 24), 0);
+    lv_obj_center(s_lbl_limit);
 
     static const char *k_names[4] = {
         "Consumo 10s",
@@ -300,7 +324,10 @@ void obd_dash_screen_destroy(void)
     memset(s_cols, 0, sizeof(s_cols));
     s_speed_pill = NULL;
     s_lbl_speed = NULL;
+    s_limit_sign = NULL;
+    s_lbl_limit = NULL;
     s_speed_cache[0] = '\0';
+    s_limit_cache[0] = '\0';
     s_nav_cb = NULL;
     s_prio_cb = NULL;
     if (s_styles_inited) {
@@ -342,8 +369,11 @@ static void update_single_col(int idx, int pct, uint8_t r, uint8_t g, uint8_t b,
 }
 
 void obd_dash_screen_update(const obd_data_t *data, bool active_data,
-                            float speed_kmh, bool speed_valid, bool blink_state)
+                            float speed_kmh, bool speed_valid,
+                            uint16_t speed_limit_kmh, uint16_t radar_dist_m,
+                            bool blink_state)
 {
+    (void)radar_dist_m;
     if (s_cols[0].bar == NULL || data == NULL) return;
 
     char sbuf[16];
@@ -355,6 +385,39 @@ void obd_dash_screen_update(const obd_data_t *data, bool active_data,
         snprintf(sbuf, sizeof(sbuf), "-- km/h");
     }
     set_lbl_cached(s_lbl_speed, s_speed_cache, sizeof(s_speed_cache), sbuf);
+
+    bool has_limit = (speed_limit_kmh > 0U);
+    bool warning = (has_limit && speed_valid && isfinite(speed_kmh) &&
+                    speed_kmh > (float)speed_limit_kmh);
+    bool exceeded = (has_limit && speed_valid && isfinite(speed_kmh) &&
+                     speed_kmh > (float)speed_limit_kmh + 5.0f);
+
+    if (s_speed_pill != NULL && s_lbl_speed != NULL) {
+        if (exceeded) {
+            lv_color_t border_col = blink_state ? lv_color_make(150, 0, 0) : lv_color_make(230, 0, 0);
+            lv_obj_set_style_border_color(s_speed_pill, border_col, 0);
+            lv_obj_set_style_text_color(s_lbl_speed, lv_color_make(255, 70, 70), 0);
+        } else if (warning) {
+            lv_obj_set_style_border_color(s_speed_pill, lv_color_make(180, 140, 0), 0);
+            lv_obj_set_style_text_color(s_lbl_speed, lv_color_make(255, 200, 0), 0);
+        } else {
+            lv_obj_set_style_border_color(s_speed_pill, lv_color_make(75, 75, 82), 0);
+            lv_obj_set_style_text_color(s_lbl_speed, lv_color_make(240, 240, 240), 0);
+        }
+    }
+
+    if (s_limit_sign != NULL && s_lbl_limit != NULL) {
+        lv_obj_set_hidden(s_limit_sign, !has_limit);
+        if (has_limit) {
+            char lbuf[8];
+            snprintf(lbuf, sizeof(lbuf), "%u", (unsigned)speed_limit_kmh);
+            set_lbl_cached(s_lbl_limit, s_limit_cache, sizeof(s_limit_cache), lbuf);
+            lv_color_t ring_col = (exceeded && blink_state)
+                                      ? lv_color_make(150, 0, 0)
+                                      : lv_color_make(230, 0, 0);
+            lv_obj_set_style_border_color(s_limit_sign, ring_col, 0);
+        }
+    }
 
     if (!active_data) {
         for (int i = 0; i < 4; i++) {
@@ -409,9 +472,11 @@ void obd_dash_screen_create(lv_obj_t *parent, obd_nav_cb_t on_goto_page, obd_act
     (void)parent; (void)on_goto_page; (void)on_priority_changed;
 }
 void obd_dash_screen_destroy(void) {}
-void obd_dash_screen_update(const obd_data_t *data, bool active_data, float speed_kmh, bool speed_valid, bool blink_state)
+void obd_dash_screen_update(const obd_data_t *data, bool active_data, float speed_kmh, bool speed_valid,
+                            uint16_t speed_limit_kmh, uint16_t radar_dist_m, bool blink_state)
 {
-    (void)data; (void)active_data; (void)speed_kmh; (void)speed_valid; (void)blink_state;
+    (void)data; (void)active_data; (void)speed_kmh; (void)speed_valid;
+    (void)speed_limit_kmh; (void)radar_dist_m; (void)blink_state;
 }
 void obd_dash_screen_update_highlight(obd_priority_t prio) { (void)prio; }
 #endif
