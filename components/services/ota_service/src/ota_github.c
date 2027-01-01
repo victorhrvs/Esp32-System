@@ -664,6 +664,7 @@ bool ota_github_parse_release_json(const char *json,
 #include "freertos/task.h"
 #include "esp_app_desc.h"
 #include "esp_crt_bundle.h"
+#include "esp_heap_caps.h"
 #include "esp_http_client.h"
 #include "esp_ota_ops.h"
 #include "esp_partition.h"
@@ -722,6 +723,46 @@ static const char *gh_img_err_msg(ota_image_check_result_t res)
 static bool gh_is_redirect_status(int code)
 {
     return (code == 301 || code == 302 || code == 303 || code == 307 || code == 308);
+}
+
+#define OTA_GH_MAX_URL_LEN 1536U
+
+typedef struct {
+    char location[OTA_GH_MAX_URL_LEN];
+    bool has_location;
+} gh_redir_ctx_t;
+
+static bool gh_eq_icase(const char *a, const char *b)
+{
+    if (a == NULL || b == NULL) {
+        return false;
+    }
+    while (*a != '\0' && *b != '\0') {
+        if (tolower((unsigned char)*a) != tolower((unsigned char)*b)) {
+            return false;
+        }
+        a++;
+        b++;
+    }
+    return (*a == '\0' && *b == '\0');
+}
+
+static esp_err_t gh_dl_event_handler(esp_http_client_event_t *evt)
+{
+    if (evt == NULL || evt->user_data == NULL) {
+        return ESP_OK;
+    }
+    gh_redir_ctx_t *rctx = (gh_redir_ctx_t *)evt->user_data;
+    if (evt->event_id == HTTP_EVENT_ON_HEADER &&
+        evt->header_key != NULL && evt->header_value != NULL &&
+        gh_eq_icase(evt->header_key, "Location")) {
+        size_t vlen = strlen(evt->header_value);
+        if (vlen > 0U && vlen < sizeof(rctx->location)) {
+            memcpy(rctx->location, evt->header_value, vlen + 1U);
+            rctx->has_location = true;
+        }
+    }
+    return ESP_OK;
 }
 
 static void github_check_task(void *arg)
@@ -918,60 +959,139 @@ static void github_download_task(void *arg)
         goto finish_task;
     }
 
-    esp_http_client_config_t cfg = {
-        .url = rel.download_url,
-        .method = HTTP_METHOD_GET,
-        .timeout_ms = 20000,
-        .buffer_size = 4096,
-        .buffer_size_tx = 2048,
-        .max_redirection_count = 6,
-        .disable_auto_redirect = true,
-        .crt_bundle_attach = esp_crt_bundle_attach,
-        .keep_alive_enable = false,
-    };
-
-    esp_http_client_handle_t cli = esp_http_client_init(&cfg);
-    if (cli == NULL) {
-        gh_set_state(OTA_GH_STATE_ERROR, "Falha ao criar cliente HTTPS");
+    char *cur_url = (char *)malloc(OTA_GH_MAX_URL_LEN);
+    gh_redir_ctx_t *rctx = (gh_redir_ctx_t *)calloc(1, sizeof(*rctx));
+    if (cur_url == NULL || rctx == NULL) {
+        free(cur_url);
+        free(rctx);
+        gh_set_state(OTA_GH_STATE_ERROR, "Sem memoria para iniciar download");
         goto finish_task;
     }
+    snprintf(cur_url, OTA_GH_MAX_URL_LEN, "%s", rel.download_url);
 
-    (void)esp_http_client_set_header(cli, "User-Agent", "Esp32-System-OTA");
-    (void)esp_http_client_set_header(cli, "Accept", "application/octet-stream");
-    (void)esp_http_client_set_header(cli, "Accept-Encoding", "identity");
-
+    esp_http_client_handle_t cli = NULL;
     int64_t content_len = -1;
     int status_code = 0;
     bool opened_ok = false;
 
-    for (int hop = 0; hop < 6; hop++) {
-        esp_err_t err = esp_http_client_open(cli, 0);
-        if (err != ESP_OK) {
-            ESP_LOGE(TAG, "Download open failed (hop %d): %s", hop, esp_err_to_name(err));
-            gh_set_state(OTA_GH_STATE_ERROR, "Falha ao conectar no download");
-            goto cleanup_cli;
-        }
-        content_len = esp_http_client_fetch_headers(cli);
-        status_code = esp_http_client_get_status_code(cli);
-        if (gh_is_redirect_status(status_code)) {
-            esp_err_t rerr = esp_http_client_set_redirection(cli);
-            (void)esp_http_client_close(cli);
-            if (rerr != ESP_OK) {
-                ESP_LOGE(TAG, "Redirect failed: %s", esp_err_to_name(rerr));
-                gh_set_state(OTA_GH_STATE_ERROR, "Falha ao redirecionar download");
-                goto cleanup_cli;
+    for (int hop = 0; hop < 6 && !opened_ok; hop++) {
+        bool do_next_hop = false;
+        for (int attempt = 0; attempt < 2; attempt++) {
+            ESP_LOGI(TAG, "Download hop %d (try %d): url_len=%u heap_int=%u max_blk=%u",
+                     hop, attempt + 1, (unsigned)strlen(cur_url),
+                     (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                     (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+
+            rctx->has_location = false;
+            rctx->location[0] = '\0';
+
+            esp_http_client_config_t cfg = {
+                .url = cur_url,
+                .method = HTTP_METHOD_GET,
+                .timeout_ms = 25000,
+                .buffer_size = 4096,
+                .buffer_size_tx = 2048,
+                .disable_auto_redirect = true,
+                .event_handler = gh_dl_event_handler,
+                .user_data = rctx,
+                .crt_bundle_attach = esp_crt_bundle_attach,
+                .keep_alive_enable = false,
+            };
+
+            cli = esp_http_client_init(&cfg);
+            if (cli == NULL) {
+                gh_set_state(OTA_GH_STATE_ERROR, "Falha ao criar cliente HTTPS");
+                free(cur_url);
+                free(rctx);
+                goto finish_task;
             }
-            continue;
+
+            (void)esp_http_client_set_header(cli, "User-Agent", "Esp32-System-OTA");
+            (void)esp_http_client_set_header(cli, "Accept", "application/octet-stream");
+            (void)esp_http_client_set_header(cli, "Accept-Encoding", "identity");
+
+            esp_err_t err = esp_http_client_open(cli, 0);
+            if (err != ESP_OK) {
+                ESP_LOGW(TAG, "Download open failed (hop %d try %d): %s",
+                         hop, attempt + 1, esp_err_to_name(err));
+                (void)esp_http_client_cleanup(cli);
+                cli = NULL;
+                if (attempt == 0) {
+                    vTaskDelay(pdMS_TO_TICKS(500));
+                    continue;
+                }
+                gh_set_state(OTA_GH_STATE_ERROR, "Falha ao conectar no download");
+                free(cur_url);
+                free(rctx);
+                goto finish_task;
+            }
+
+            content_len = esp_http_client_fetch_headers(cli);
+            status_code = esp_http_client_get_status_code(cli);
+            ESP_LOGI(TAG, "Download hop %d: status=%d content_len=%lld redir=%d",
+                     hop, status_code, (long long)content_len, (int)rctx->has_location);
+
+            if (content_len < 0 || status_code < 0) {
+                int sock_errno = esp_http_client_get_errno(cli);
+                ESP_LOGW(TAG, "Download fetch_headers failed (hop %d try %d): len=%lld status=%d errno=%d",
+                         hop, attempt + 1, (long long)content_len, status_code, sock_errno);
+                (void)esp_http_client_close(cli);
+                (void)esp_http_client_cleanup(cli);
+                cli = NULL;
+                if (attempt == 0) {
+                    vTaskDelay(pdMS_TO_TICKS(500));
+                    continue;
+                }
+                gh_set_state(OTA_GH_STATE_ERROR, "Falha TLS/rede no download");
+                free(cur_url);
+                free(rctx);
+                goto finish_task;
+            }
+
+            if (gh_is_redirect_status(status_code)) {
+                (void)esp_http_client_close(cli);
+                (void)esp_http_client_cleanup(cli);
+                cli = NULL;
+                if (!rctx->has_location || !starts_with(rctx->location, "https://")) {
+                    ESP_LOGE(TAG, "Invalid redirect target (has_loc=%d)", (int)rctx->has_location);
+                    gh_set_state(OTA_GH_STATE_ERROR, "Falha ao redirecionar download");
+                    free(cur_url);
+                    free(rctx);
+                    goto finish_task;
+                }
+                snprintf(cur_url, OTA_GH_MAX_URL_LEN, "%s", rctx->location);
+                do_next_hop = true;
+                break;
+            }
+
+            if (status_code == 200) {
+                opened_ok = true;
+                break;
+            }
+
+            char msg[80];
+            snprintf(msg, sizeof(msg), "Erro HTTP %d no download", status_code);
+            ESP_LOGE(TAG, "%s", msg);
+            (void)esp_http_client_close(cli);
+            (void)esp_http_client_cleanup(cli);
+            cli = NULL;
+            gh_set_state(OTA_GH_STATE_ERROR, msg);
+            free(cur_url);
+            free(rctx);
+            goto finish_task;
         }
-        opened_ok = true;
-        break;
+        if (!opened_ok && !do_next_hop) {
+            break;
+        }
     }
 
-    if (!opened_ok || status_code != 200) {
-        char msg[80];
-        snprintf(msg, sizeof(msg), "Erro HTTP %d no download", status_code);
-        ESP_LOGE(TAG, "%s", msg);
-        gh_set_state(OTA_GH_STATE_ERROR, msg);
+    free(cur_url);
+    free(rctx);
+
+    if (!opened_ok || cli == NULL || status_code != 200) {
+        if (cli == NULL && !opened_ok) {
+            gh_set_state(OTA_GH_STATE_ERROR, "Muitos redirects no download");
+        }
         goto cleanup_cli;
     }
 
@@ -1144,8 +1264,10 @@ static void github_download_task(void *arg)
     goto finish_task;
 
 cleanup_cli:
-    (void)esp_http_client_close(cli);
-    (void)esp_http_client_cleanup(cli);
+    if (cli != NULL) {
+        (void)esp_http_client_close(cli);
+        (void)esp_http_client_cleanup(cli);
+    }
 
 finish_task:
     s_task_running = false;
