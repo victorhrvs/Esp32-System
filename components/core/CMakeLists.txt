@@ -24,6 +24,7 @@ idf_component_register(
         "src/wifi_config_screen.c"
         "src/ble_scan_screen.c"
         "src/ota_screen.c"
+        "src/github_ota_screen.c"
         "src/wifi_log_screen.c"
     INCLUDE_DIRS "include"
     REQUIRES lvgl__lvgl system_hal storage_service bluetooth wifi ota_service phone_sync

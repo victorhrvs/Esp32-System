@@ -35,6 +35,7 @@
 #include "ble_service.h"
 #include "wifi_service.h"
 #include "ota_service.h"
+#include "ota_github.h"
 #include "system_hal.h"
 
 static HWND s_hwnd = NULL;
@@ -1428,13 +1429,13 @@ static int run_hid_e2e_test(void)
         return 1;
     }
 
-    /* Config. Avancadas: 0=OTA, 1=Logs Wi-Fi, 2=Formatar SD */
-    for (int i = 0; i < 3; i++) {
+    /* Config. Avancadas: 0=OTA, 1=Atualizar via GitHub, 2=Logs Wi-Fi, 3=Formatar SD */
+    for (int i = 0; i < 4; i++) {
         send_hid_key(HID_ACTION_DOWN);
     }
     run_frames(1);
-    if (shell_ui_get_focus_index() != 2) {
-        fprintf(stderr, "FAIL: Advanced Formatar SD expected index 2 got %d\n",
+    if (shell_ui_get_focus_index() != 3) {
+        fprintf(stderr, "FAIL: Advanced Formatar SD expected index 3 got %d\n",
                 shell_ui_get_focus_index());
         return 1;
     }
@@ -2487,6 +2488,81 @@ static int run_smoke_test(lv_display_t *disp, int initial_zoom)
         return 1;
     }
 
+    /* GitHub OTA: stops active app, checks stable/prerelease, handles no-wifi, blocks exit while downloading */
+    ota_github_sim_set_no_wifi(false);
+    ota_github_sim_set_current_version("v1.0.0");
+    if (!shell_ui_open_app("app_clock")) {
+        fprintf(stderr, "FAIL: failed reopening app_clock for GitHub OTA test\n");
+        return 1;
+    }
+    run_frames(3);
+    shell_ui_push_subscreen(SHELL_SUBSCREEN_GITHUB_OTA);
+    run_frames(4);
+    if (app_clock_is_running()) {
+        fprintf(stderr, "FAIL: opening GitHub OTA must stop active app\n");
+        return 1;
+    }
+    if (!wifi_service_is_active() || !shell_ui_wants_keep_screen_on()) {
+        fprintf(stderr, "FAIL: GitHub OTA must acquire Wi-Fi and keep screen on\n");
+        return 1;
+    }
+    ota_gh_status_t ghst;
+    ota_github_get_status(&ghst);
+    if (ghst.state != OTA_GH_STATE_READY || strcmp(ghst.release.tag_name, "v1.1.0") != 0 || ghst.version_cmp <= 0) {
+        fprintf(stderr, "FAIL: GitHub OTA expected READY v1.1.0 cmp>0 got state=%d tag=%s cmp=%d\n",
+                (int)ghst.state, ghst.release.tag_name, ghst.version_cmp);
+        return 1;
+    }
+    if (!ota_github_start_check(true)) {
+        fprintf(stderr, "FAIL: GitHub OTA prerelease check failed\n");
+        return 1;
+    }
+    run_frames(2);
+    ota_github_get_status(&ghst);
+    if (ghst.state != OTA_GH_STATE_READY || strcmp(ghst.release.tag_name, "v1.2.0-rc.1") != 0 || !ghst.release.is_prerelease) {
+        fprintf(stderr, "FAIL: GitHub OTA expected prerelease v1.2.0-rc.1 got state=%d tag=%s pre=%d\n",
+                (int)ghst.state, ghst.release.tag_name, (int)ghst.release.is_prerelease);
+        return 1;
+    }
+    ota_github_sim_set_no_wifi(true);
+    if (!ota_github_start_check(false)) {
+        fprintf(stderr, "FAIL: GitHub OTA no-wifi check call failed\n");
+        return 1;
+    }
+    run_frames(2);
+    ota_github_get_status(&ghst);
+    if (ghst.state != OTA_GH_STATE_NO_WIFI || wifi_service_is_active()) {
+        fprintf(stderr, "FAIL: GitHub OTA NO_WIFI must release Wi-Fi (state=%d wifi=%d)\n",
+                (int)ghst.state, wifi_service_is_active() ? 1 : 0);
+        return 1;
+    }
+    ota_github_sim_set_no_wifi(false);
+    if (!ota_github_start_check(false)) {
+        fprintf(stderr, "FAIL: GitHub OTA re-check after wifi restore failed\n");
+        return 1;
+    }
+    run_frames(2);
+    if (!ota_github_start_install() || !ota_service_is_busy()) {
+        fprintf(stderr, "FAIL: GitHub OTA start_install must mark ota_service busy\n");
+        return 1;
+    }
+    run_frames(3);
+    shell_ui_navigate_swipe(SHELL_SWIPE_RIGHT);
+    shell_ui_handle_home_button();
+    run_frames(3);
+    if (shell_ui_get_top_subscreen() != SHELL_SUBSCREEN_GITHUB_OTA) {
+        fprintf(stderr, "FAIL: GitHub OTA download must block back/swipe/Home\n");
+        return 1;
+    }
+    ota_github_sim_abort_download("Smoke test abort");
+    run_frames(2);
+    shell_ui_pop_subscreen();
+    run_frames(3);
+    if (wifi_service_is_active() || shell_ui_wants_keep_screen_on()) {
+        fprintf(stderr, "FAIL: leaving GitHub OTA must release Wi-Fi and allow screen sleep\n");
+        return 1;
+    }
+
     /* Wi-Fi Logs screen starts session, stays alive in background, stops explicitly */
     shell_ui_push_subscreen(SHELL_SUBSCREEN_WIFI_LOGS);
     run_frames(3);
@@ -2640,6 +2716,28 @@ static int run_smoke_test(lv_display_t *disp, int initial_zoom)
     run_frames(3);
     shell_ui_goto_col(3);
     run_frames(3);
+
+    /* Verifica recepcao e exibicao da placa R-19 via payload 0xFF52 (6 campos -> 4 campos) */
+    uint16_t r19_limit = 0U;
+    uint16_t r19_radar = 0U;
+    phone_sync_on_connection_changed(true);
+    phone_sync_on_gps_payload("-15.793900,-47.882800,72.0,5.0,60,180", lv_tick_get());
+    if (!phone_sync_get_speed_limit_now(&r19_limit, &r19_radar) || r19_limit != 60U || r19_radar != 180U) {
+        fprintf(stderr, "FAIL: phone_sync R-19 expected 60/180 got %u/%u\n",
+                (unsigned)r19_limit, (unsigned)r19_radar);
+        return 1;
+    }
+    run_frames(5);
+    shell_ui_goto_col(1);
+    run_frames(5);
+    phone_sync_on_gps_payload("-15.793900,-47.882800,55.0,5.0", lv_tick_get());
+    if (phone_sync_get_speed_limit_now(&r19_limit, &r19_radar) || r19_limit != 0U) {
+        fprintf(stderr, "FAIL: legacy 4-field GPS payload must clear R-19 limit (got %u)\n",
+                (unsigned)r19_limit);
+        return 1;
+    }
+    phone_sync_on_connection_changed(false);
+
     app_obd2_set_sim_mode(false);
 
     shell_ui_handle_home_button();

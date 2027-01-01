@@ -9,6 +9,7 @@ extern "C" {
 
 typedef struct {
     void (*on_open_ota)(void);
+    void (*on_open_github_ota)(void);
     void (*on_open_wifi_logs)(void);
 } advanced_settings_callbacks_t;
 

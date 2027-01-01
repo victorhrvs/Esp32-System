@@ -9,7 +9,7 @@
 
 ### 1.1 `shell_ui` — [shell_ui.h](../../../../components/core/include/shell_ui.h)
 * **Constantes:** `SHELL_SWIPE_CANCEL_DIST = 12`, `SHELL_SWIPE_MIN_DX = 36`.
-* **Enums/Structs:** `shell_swipe_dir_t` (`NONE`, `LEFT`, `RIGHT`), `shell_gesture_lock_t`, `shell_swipe_tracker_t`, `shell_subscreen_t` (`NONE`, `SETTINGS`, `WIFI_CONFIG`, `BT_CONFIG`, `BLE_SCAN`, `ROTATION` [Tela e Rotação], `ADVANCED`, `APP_SETTINGS`, `OTA`, `WIFI_LOGS`), `shell_ui_config_t` (inclui `has_rotation_sensor`, `get_auto_rotation`, `set_auto_rotation`, `on_set_brightness(brightness, persist)`, `on_display_settings_changed`).
+* **Enums/Structs:** `shell_swipe_dir_t` (`NONE`, `LEFT`, `RIGHT`), `shell_gesture_lock_t`, `shell_swipe_tracker_t`, `shell_subscreen_t` (`NONE`, `SETTINGS`, `WIFI_CONFIG`, `BT_CONFIG`, `BLE_SCAN`, `ROTATION` [Tela e Rotação], `THEMES`, `ADVANCED`, `APP_SETTINGS`, `OTA`, `GITHUB_OTA`, `WIFI_LOGS`), `shell_ui_config_t` (inclui `has_rotation_sensor`, `get_auto_rotation`, `set_auto_rotation`, `on_set_brightness(brightness, persist)`, `on_display_settings_changed`).
 * **Funções públicas:**
   * Ciclo de vida e navegação: `shell_ui_init()`, `shell_ui_refresh_launcher()`, `shell_ui_on_rotation_changed()`, `shell_ui_deinit()`, `shell_ui_open_app()`, `shell_ui_exit_app()`, `shell_ui_goto_col()`, `shell_ui_navigate_swipe()`, `shell_ui_push_subscreen()`, `shell_ui_pop_subscreen()`, `shell_ui_handle_home_button()`, `shell_ui_get_current_col()`, `shell_ui_get_total_cols()`, `shell_ui_get_subscreen_depth()`, `shell_ui_get_top_subscreen()`, `shell_ui_wants_keep_screen_on()`.
   * Swipe puro (host-testável): `shell_evaluate_swipe()`, `shell_swipe_tracker_reset()`, `shell_swipe_tracker_begin()`, `shell_swipe_tracker_move()`, `shell_swipe_tracker_end()`.
@@ -99,7 +99,7 @@
 ### 2.3 `phone_sync` — [phone_sync.h](../../../../components/services/phone_sync/include/phone_sync.h)
 * **Constantes:** `PHONE_GPS_MIN_DT_MS = 200`, `PHONE_GPS_MAX_GAP_MS = 15000`, `PHONE_GPS_TIMEOUT_MS = 12000`, `PHONE_GPS_MAX_VALID_KMH = 300.0f`.
 * **Enums/Structs:** `phone_gps_status_t` (`DISCONNECTED`, `CONNECTED_NO_FIX`, `VALID`), `phone_sync_telemetry_provider_t`, `phone_sync_observer_t`.
-* **Funções públicas:** `phone_sync_register_observer()`, `phone_sync_acquire()`, `phone_sync_release()`, `phone_sync_get_refcount()`, `phone_sync_is_active()`, `phone_sync_boot_init()`, `phone_sync_set_boot_enabled()`, `phone_sync_get_boot_enabled()`, `phone_sync_is_connected()`, `phone_sync_on_connection_changed()`, `phone_sync_on_time_sync()`, `phone_sync_on_gps_payload()`, `phone_sync_get_gps_status()`, `phone_sync_get_gps_status_now()`, `phone_sync_get_speed()`, `phone_sync_get_speed_now()`, `phone_sync_get_coords()`, `phone_sync_register_telemetry_provider()`, `phone_sync_notify_obd()`, `phone_sync_trigger_wake_ex()`, `phone_sync_trigger_wake()`, `phone_sync_reset_for_test()`.
+* **Funções públicas:** `phone_sync_register_observer()`, `phone_sync_acquire()`, `phone_sync_release()`, `phone_sync_get_refcount()`, `phone_sync_is_active()`, `phone_sync_boot_init()`, `phone_sync_set_boot_enabled()`, `phone_sync_get_boot_enabled()`, `phone_sync_is_connected()`, `phone_sync_on_connection_changed()`, `phone_sync_on_time_sync()`, `phone_sync_on_gps_payload()`, `phone_sync_get_gps_status()`, `phone_sync_get_gps_status_now()`, `phone_sync_get_speed()`, `phone_sync_get_speed_now()`, `phone_sync_get_speed_limit()`, `phone_sync_get_speed_limit_now()`, `phone_sync_get_coords()`, `phone_sync_register_telemetry_provider()`, `phone_sync_notify_obd()`, `phone_sync_trigger_wake_ex()`, `phone_sync_trigger_wake()`, `phone_sync_reset_for_test()`.
 
 ### 2.4 `storage_service` — [storage_service.h](../../../../components/services/storage_service/include/storage_service.h)
 * **Constante:** `STORAGE_SERVICE_MIN_VALID_EPOCH = 1767225600U` (`2026-01-01 00:00:00 UTC`).
@@ -122,7 +122,19 @@
 * **Enums/Structs:** `ota_state_t`, `ota_image_check_result_t`, `ota_session_creds_t`, `ota_status_t`, `ota_service_ops_t`, `ota_log_ring_t`.
 * **Funções puras e ring buffer:** `ota_service_generate_credentials()`, `ota_service_pin_equals_const_time()`, `ota_service_validate_image_header()`, `ota_service_check_battery_ok()`, `ota_service_is_session_expired()`, `ota_log_ring_init()`, `ota_log_ring_deinit()`, `ota_log_ring_write()`, `ota_log_ring_read()`.
 * **Ciclo de vida e HTTP/upload:** `ota_service_set_ops()`, `ota_service_start_ota()`, `ota_service_stop_ota()`, `ota_service_start_log_session()`, `ota_service_stop_log_session()`, `ota_service_boot_prepare_log_capture()`, `ota_service_boot_start_pending_log_server()`, `ota_service_tick()`, `ota_service_get_status()`, `ota_service_is_busy()`, `ota_service_is_log_active()`, `ota_service_verify_pin_attempt()`, `ota_service_handle_upload_begin()`, `ota_service_handle_upload_chunk()`, `ota_service_handle_upload_finish()`, `ota_service_handle_upload_abort()`.
-* **Notas:** Encerramento do `httpd` após 5 falhas de PIN é adiado para `ota_service_tick()` para evitar deadlock na task do servidor HTTP.
+* **Notas:** Encerramento do `httpd` após 5 falhas de PIN é adiado para `ota_service_tick()` para evitar deadlock na task do servidor HTTP. `ota_service_tick()` e `ota_service_is_busy()` também integram o cliente `ota_github_*`.
+
+### 2.6b `ota_github` — [ota_github.h](../../../../components/services/ota_service/include/ota_github.h)
+* **Constantes:** `OTA_GITHUB_REPO = "victorhrvs/Esp32-System"`, `OTA_GITHUB_URL_LATEST`, `OTA_GITHUB_URL_RELEASES` (`per_page=5`), `OTA_GITHUB_ASSET_PREFIX` (`esp32-s3-touch-lcd-1.47-` / `esp32-c6-touch-lcd-1.47-`), `OTA_GITHUB_ASSET_SUFFIX = "-ota.bin"`.
+* **Enums/Structs:** `ota_gh_state_t` (`IDLE`, `CONNECTING_WIFI`, `CHECKING`, `READY`, `DOWNLOADING`, `SUCCESS`, `NO_WIFI`, `ERROR`), `ota_gh_release_t` (`tag_name`, `asset_name`, `download_url`, `asset_size`, `is_prerelease`), `ota_gh_status_t`, `ota_gh_json_parser_t` (streaming `O(1)` RAM, zero heap).
+* **Funções puras (host-testáveis):** `ota_github_compare_versions()`, `ota_gh_parser_init()`, `ota_gh_parser_feed()`, `ota_gh_parser_get_result()`, `ota_github_parse_release_json()`.
+* **Ciclo de vida:** `ota_github_start_check(bool include_prerelease)`, `ota_github_start_install()`, `ota_github_stop()`, `ota_github_tick(uint32_t now_ms)`, `ota_github_get_status()`, `ota_github_is_busy()`.
+* **Hooks PC Simulator / testes:** `ota_github_sim_set_no_wifi()`, `ota_github_sim_set_current_version()`, `ota_github_sim_abort_download()`.
+* **Notas:** Checa bateria via `ota_service_check_battery_ok()` **antes** de `wifi_service_acquire()` (conflito `ADC2_CH1 × Wi-Fi` no S3). Segue redirects HTTPS (`301/302/303/307/308`) com `buffer_size = 4096` / `buffer_size_tx = 2048` e `esp_crt_bundle_attach`. Valida header `288 B` (`chip_id`, `project_name`) antes de `esp_ota_begin()` e SHA-256 em `esp_ota_end()`.
+
+### 2.6c `github_ota_screen` — [github_ota_screen.h](../../../../components/core/include/github_ota_screen.h)
+* **Structs:** `github_ota_screen_callbacks_t` (`on_open_wifi_config`).
+* **Funções:** `github_ota_screen_init(lv_obj_t *parent, const github_ota_screen_callbacks_t *cbs)`, `github_ota_screen_deinit()`.
 
 ---
 

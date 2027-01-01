@@ -26,6 +26,13 @@ static void ota_btn_cb(lv_event_t *e)
     }
 }
 
+static void github_ota_btn_cb(lv_event_t *e)
+{
+    if (lv_event_get_code(e) == LV_EVENT_CLICKED && s_cbs.on_open_github_ota != NULL) {
+        s_cbs.on_open_github_ota();
+    }
+}
+
 static void wifi_logs_btn_cb(lv_event_t *e)
 {
     if (lv_event_get_code(e) == LV_EVENT_CLICKED && s_cbs.on_open_wifi_logs != NULL) {
@@ -129,6 +136,11 @@ void advanced_settings_screen_init(lv_obj_t *parent, const advanced_settings_cal
     lv_obj_t *btn_ota = ui_flex_list_add_button(list, LV_SYMBOL_UPLOAD, "Atualização OTA");
     style_adv_btn(btn_ota, narrow);
     lv_obj_add_event_cb(btn_ota, ota_btn_cb, LV_EVENT_CLICKED, NULL);
+
+    lv_obj_t *btn_gh_ota = ui_flex_list_add_button(list, LV_SYMBOL_DOWNLOAD,
+                                                   narrow ? "OTA via GitHub" : "Atualizar via GitHub");
+    style_adv_btn(btn_gh_ota, narrow);
+    lv_obj_add_event_cb(btn_gh_ota, github_ota_btn_cb, LV_EVENT_CLICKED, NULL);
 
     lv_obj_t *btn_logs = ui_flex_list_add_button(list, LV_SYMBOL_WIFI, "Logs Wi-Fi");
     style_adv_btn(btn_logs, narrow);

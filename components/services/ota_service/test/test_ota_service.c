@@ -2,6 +2,7 @@
 #include <string.h>
 #include "unity.h"
 #include "ota_service.h"
+#include "ota_github.h"
 #include "wifi_service.h"
 #include "system_hal.h"
 
@@ -315,6 +316,117 @@ TEST_CASE("ota_log_ring preserva bytes mais recentes no wraparound", "[ota_servi
     TEST_ASSERT_EQUAL_UINT32(15, (uint32_t)stale);
 
     ota_log_ring_deinit(&r);
+}
+
+/* ==== Testes unitarios do cliente OTA via GitHub ==== */
+
+TEST_CASE("ota_github compare_versions SemVer e sufixos git-describe", "[ota_service][ota_github]")
+{
+    TEST_ASSERT_EQUAL_INT(0, ota_github_compare_versions("v1.0.0", "1.0.0"));
+    TEST_ASSERT_EQUAL_INT(0, ota_github_compare_versions("v1.0.0", "v1.0.0-dirty"));
+    TEST_ASSERT_EQUAL_INT(0, ota_github_compare_versions("v1.0.0", "v1.0.0-3-gabcdef"));
+    TEST_ASSERT_EQUAL_INT(0, ota_github_compare_versions("v1.0.0", "1.0.0-12-g1234abc-dirty"));
+
+    TEST_ASSERT_GREATER_THAN_INT(0, ota_github_compare_versions("v1.0.1", "v1.0.0"));
+    TEST_ASSERT_GREATER_THAN_INT(0, ota_github_compare_versions("v1.1.0", "v1.0.9"));
+    TEST_ASSERT_GREATER_THAN_INT(0, ota_github_compare_versions("v2.0.0", "v1.9.9"));
+    TEST_ASSERT_LESS_THAN_INT(0, ota_github_compare_versions("v1.0.0", "v1.0.1"));
+
+    /* Estavel > pre-lancamento da mesma base */
+    TEST_ASSERT_GREATER_THAN_INT(0, ota_github_compare_versions("v1.2.0", "v1.2.0-rc.1"));
+    TEST_ASSERT_LESS_THAN_INT(0, ota_github_compare_versions("v1.2.0-beta.1", "v1.2.0"));
+
+    /* Ordem de pre-lancamentos (numerico rc.10 > rc.2) */
+    TEST_ASSERT_GREATER_THAN_INT(0, ota_github_compare_versions("v1.2.0-rc.1", "v1.2.0-beta.9"));
+    TEST_ASSERT_GREATER_THAN_INT(0, ota_github_compare_versions("v1.2.0-rc.10", "v1.2.0-rc.2"));
+    TEST_ASSERT_LESS_THAN_INT(0, ota_github_compare_versions("v1.2.0-alpha.1", "v1.2.0-beta.1"));
+
+    /* Entradas invalidas */
+    TEST_ASSERT_EQUAL_INT(0, ota_github_compare_versions(NULL, "1.0.0"));
+    TEST_ASSERT_EQUAL_INT(0, ota_github_compare_versions("v1.0.0", NULL));
+    TEST_ASSERT_EQUAL_INT(0, ota_github_compare_versions("", "1.0.0"));
+}
+
+static const char *s_gh_latest_json =
+    "{"
+    "\"tag_name\":\"v1.2.3\","
+    "\"draft\":false,"
+    "\"prerelease\":false,"
+    "\"author\":{\"login\":\"victorhrvs\"},"
+    "\"body\":\"Notas com \\\"aspas\\\" e \\u00e7 e barras \\\\ ok\","
+    "\"assets\":["
+    "{\"name\":\"esp32-s3-touch-lcd-1.47-v1.2.3-merged.bin\",\"size\":2000000,\"uploader\":{\"login\":\"bot\"},\"browser_download_url\":\"https://github.com/victorhrvs/Esp32-System/releases/download/v1.2.3/esp32-s3-touch-lcd-1.47-v1.2.3-merged.bin\"},"
+    "{\"name\":\"esp32-s3-touch-lcd-1.47-v1.2.3-ota.bin\",\"size\":1543210,\"uploader\":{\"login\":\"bot\"},\"browser_download_url\":\"https://github.com/victorhrvs/Esp32-System/releases/download/v1.2.3/esp32-s3-touch-lcd-1.47-v1.2.3-ota.bin\"},"
+    "{\"name\":\"esp32-c6-touch-lcd-1.47-v1.2.3-ota.bin\",\"size\":1432100,\"uploader\":{\"login\":\"bot\"},\"browser_download_url\":\"https://github.com/victorhrvs/Esp32-System/releases/download/v1.2.3/esp32-c6-touch-lcd-1.47-v1.2.3-ota.bin\"}"
+    "]"
+    "}";
+
+TEST_CASE("ota_github parser /releases/latest seleciona S3 ou C6", "[ota_service][ota_github]")
+{
+    ota_gh_release_t rel;
+    TEST_ASSERT_TRUE(ota_github_parse_release_json(
+        s_gh_latest_json, strlen(s_gh_latest_json), "esp32-s3-touch-lcd-1.47-", false, &rel));
+    TEST_ASSERT_EQUAL_STRING("v1.2.3", rel.tag_name);
+    TEST_ASSERT_EQUAL_STRING("esp32-s3-touch-lcd-1.47-v1.2.3-ota.bin", rel.asset_name);
+    TEST_ASSERT_EQUAL_UINT32(1543210U, rel.asset_size);
+    TEST_ASSERT_FALSE(rel.is_prerelease);
+
+    TEST_ASSERT_TRUE(ota_github_parse_release_json(
+        s_gh_latest_json, strlen(s_gh_latest_json), "esp32-c6-touch-lcd-1.47-", false, &rel));
+    TEST_ASSERT_EQUAL_STRING("v1.2.3", rel.tag_name);
+    TEST_ASSERT_EQUAL_STRING("esp32-c6-touch-lcd-1.47-v1.2.3-ota.bin", rel.asset_name);
+    TEST_ASSERT_EQUAL_UINT32(1432100U, rel.asset_size);
+    TEST_ASSERT_FALSE(rel.is_prerelease);
+}
+
+TEST_CASE("ota_github parser /releases ignora draft e respeita include_prerelease", "[ota_service][ota_github]")
+{
+    const char *json =
+        "["
+        "{\"tag_name\":\"v2.0.0-draft\",\"draft\":true,\"prerelease\":false,\"assets\":["
+        "{\"name\":\"esp32-s3-touch-lcd-1.47-v2.0.0-draft-ota.bin\",\"size\":1000,\"browser_download_url\":\"https://github.com/x/d.bin\"}"
+        "]},"
+        "{\"tag_name\":\"v1.5.0-rc.1\",\"draft\":false,\"prerelease\":true,\"assets\":["
+        "{\"name\":\"esp32-s3-touch-lcd-1.47-v1.5.0-rc.1-ota.bin\",\"size\":1500000,\"browser_download_url\":\"https://github.com/x/rc.bin\"}"
+        "]},"
+        "{\"tag_name\":\"v1.4.0\",\"draft\":false,\"prerelease\":false,\"assets\":["
+        "{\"name\":\"esp32-s3-touch-lcd-1.47-v1.4.0-ota.bin\",\"size\":1400000,\"browser_download_url\":\"https://github.com/x/st.bin\"}"
+        "]}"
+        "]";
+
+    ota_gh_release_t rel;
+    TEST_ASSERT_TRUE(ota_github_parse_release_json(
+        json, strlen(json), "esp32-s3-touch-lcd-1.47-", false, &rel));
+    TEST_ASSERT_EQUAL_STRING("v1.4.0", rel.tag_name);
+    TEST_ASSERT_FALSE(rel.is_prerelease);
+
+    TEST_ASSERT_TRUE(ota_github_parse_release_json(
+        json, strlen(json), "esp32-s3-touch-lcd-1.47-", true, &rel));
+    TEST_ASSERT_EQUAL_STRING("v1.5.0-rc.1", rel.tag_name);
+    TEST_ASSERT_TRUE(rel.is_prerelease);
+    TEST_ASSERT_EQUAL_UINT32(1500000U, rel.asset_size);
+}
+
+TEST_CASE("ota_github parser streaming byte-a-byte e asset ausente", "[ota_service][ota_github]")
+{
+    static ota_gh_json_parser_t p;
+    ota_gh_parser_init(&p, "esp32-c6-touch-lcd-1.47-", false);
+    size_t n = strlen(s_gh_latest_json);
+    bool found = false;
+    for (size_t i = 0; i < n; i++) {
+        if (ota_gh_parser_feed(&p, s_gh_latest_json + i, 1)) {
+            found = true;
+            break;
+        }
+    }
+    TEST_ASSERT_TRUE(found);
+    ota_gh_release_t rel;
+    TEST_ASSERT_TRUE(ota_gh_parser_get_result(&p, &rel));
+    TEST_ASSERT_EQUAL_STRING("esp32-c6-touch-lcd-1.47-v1.2.3-ota.bin", rel.asset_name);
+
+    /* Asset de outra placa inexistente */
+    TEST_ASSERT_FALSE(ota_github_parse_release_json(
+        s_gh_latest_json, n, "esp32-p4-touch-lcd-1.47-", false, &rel));
 }
 
 #if !defined(HOST_TESTING) && !defined(PC_SIMULATOR)

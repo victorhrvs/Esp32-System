@@ -21,6 +21,7 @@
 #include "ble_scan_screen.h"
 #include "ui_fonts.h"
 #include "ota_screen.h"
+#include "github_ota_screen.h"
 #include "ui_fonts.h"
 #include "wifi_log_screen.h"
 #include "ui_fonts.h"
@@ -351,6 +352,11 @@ static void on_settings_open_ota(void)
     shell_ui_push_subscreen(SHELL_SUBSCREEN_OTA);
 }
 
+static void on_settings_open_github_ota(void)
+{
+    shell_ui_push_subscreen(SHELL_SUBSCREEN_GITHUB_OTA);
+}
+
 static uint16_t on_settings_toggle_rotation(void)
 {
     uint16_t next = 90U;
@@ -471,6 +477,8 @@ static void clear_sub_overlay(void)
             advanced_settings_screen_deinit();
         } else if (cur == SHELL_SUBSCREEN_OTA) {
             ota_screen_deinit();
+        } else if (cur == SHELL_SUBSCREEN_GITHUB_OTA) {
+            github_ota_screen_deinit();
         } else if (cur == SHELL_SUBSCREEN_WIFI_LOGS) {
             wifi_log_screen_deinit();
         } else if (cur == SHELL_SUBSCREEN_APP_SETTINGS) {
@@ -533,6 +541,7 @@ static void render_top_subscreen(void)
         case SHELL_SUBSCREEN_THEMES:       sub_title = "Temas"; break;
         case SHELL_SUBSCREEN_ADVANCED:     sub_title = "Config. Avançadas"; break;
         case SHELL_SUBSCREEN_OTA:          sub_title = "Atualização OTA"; break;
+        case SHELL_SUBSCREEN_GITHUB_OTA:   sub_title = narrow ? "OTA GitHub" : "Atualizar via GitHub"; break;
         case SHELL_SUBSCREEN_WIFI_LOGS:    sub_title = "Logs Wi-Fi"; break;
         case SHELL_SUBSCREEN_APP_SETTINGS:
             snprintf(app_title_buf, sizeof(app_title_buf), "Config. %s", active != NULL ? active->name : "App");
@@ -630,11 +639,17 @@ static void render_top_subscreen(void)
     } else if (top == SHELL_SUBSCREEN_ADVANCED) {
         advanced_settings_callbacks_t acbs = {
             .on_open_ota = on_settings_open_ota,
+            .on_open_github_ota = on_settings_open_github_ota,
             .on_open_wifi_logs = on_settings_open_wifi_logs,
         };
         advanced_settings_screen_init(body, &acbs);
     } else if (top == SHELL_SUBSCREEN_OTA) {
         ota_screen_init(body);
+    } else if (top == SHELL_SUBSCREEN_GITHUB_OTA) {
+        github_ota_screen_callbacks_t gcbs = {
+            .on_open_wifi_config = on_settings_open_wifi_config,
+        };
+        github_ota_screen_init(body, &gcbs);
     } else if (top == SHELL_SUBSCREEN_WIFI_LOGS) {
         wifi_log_screen_init(body);
     } else if (top == SHELL_SUBSCREEN_APP_SETTINGS) {
@@ -1225,7 +1240,8 @@ void shell_ui_push_subscreen(shell_subscreen_t sub)
     if (sub == SHELL_SUBSCREEN_NONE) {
         return;
     }
-    if (sub == SHELL_SUBSCREEN_OTA && app_manager_get_active() != NULL) {
+    if ((sub == SHELL_SUBSCREEN_OTA || sub == SHELL_SUBSCREEN_GITHUB_OTA) &&
+        app_manager_get_active() != NULL) {
         /* Encerra app ativo para liberar RAM, tasks e radios antes do OTA */
         (void)app_manager_stop_active();
         shell_ui_goto_col(s_total_cols - 1);
@@ -1242,6 +1258,7 @@ void shell_ui_push_subscreen(shell_subscreen_t sub)
         else if (prev == SHELL_SUBSCREEN_WIFI_CONFIG) wifi_config_screen_deinit();
         else if (prev == SHELL_SUBSCREEN_BLE_SCAN) ble_scan_screen_deinit();
         else if (prev == SHELL_SUBSCREEN_OTA) ota_screen_deinit();
+        else if (prev == SHELL_SUBSCREEN_GITHUB_OTA) github_ota_screen_deinit();
         else if (prev == SHELL_SUBSCREEN_WIFI_LOGS) wifi_log_screen_deinit();
     }
     s_sub_stack[s_sub_depth++] = sub;
@@ -1287,7 +1304,8 @@ shell_subscreen_t shell_ui_get_top_subscreen(void)
 }
 bool shell_ui_wants_keep_screen_on(void)
 {
-    return (shell_ui_get_top_subscreen() == SHELL_SUBSCREEN_OTA) || ota_service_is_busy();
+    shell_subscreen_t top = shell_ui_get_top_subscreen();
+    return (top == SHELL_SUBSCREEN_OTA || top == SHELL_SUBSCREEN_GITHUB_OTA) || ota_service_is_busy();
 }
 
 static void ensure_focus_styles(void)

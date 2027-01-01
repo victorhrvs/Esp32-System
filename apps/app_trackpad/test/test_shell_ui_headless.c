@@ -263,6 +263,11 @@ static void run_full_ui_cycle(void)
     shell_ui_pop_subscreen();
     pump_lvgl(3);
 
+    shell_ui_push_subscreen(SHELL_SUBSCREEN_GITHUB_OTA);
+    pump_lvgl(4);
+    shell_ui_pop_subscreen();
+    pump_lvgl(3);
+
     shell_ui_push_subscreen(SHELL_SUBSCREEN_WIFI_LOGS);
     pump_lvgl(4);
     shell_ui_pop_subscreen();

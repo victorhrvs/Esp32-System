@@ -1,4 +1,5 @@
 #include "ota_service.h"
+#include "ota_github.h"
 #include "wifi_service.h"
 #include "system_hal.h"
 
@@ -1149,6 +1150,7 @@ bool ota_service_boot_start_pending_log_server(void)
 
 void ota_service_tick(uint32_t now_ms)
 {
+    ota_github_tick(now_ms);
     if (s_reboot_pending) {
         if ((uint32_t)(now_ms - s_reboot_due_ms) < 0x80000000U) {
             s_reboot_pending = false;
@@ -1217,7 +1219,7 @@ void ota_service_get_status(ota_status_t *out)
 
 bool ota_service_is_busy(void)
 {
-    return (s_state == OTA_STATE_UPLOADING || s_state == OTA_STATE_SUCCESS);
+    return (s_state == OTA_STATE_UPLOADING || s_state == OTA_STATE_SUCCESS || ota_github_is_busy());
 }
 
 bool ota_service_is_log_active(void)
