@@ -13,6 +13,7 @@ dependencies.lock
 # IDE / OS
 .vscode/
 .idea/
+.clangd
 __pycache__/
 **/__pycache__/
 *.pyc
