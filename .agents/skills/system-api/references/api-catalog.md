@@ -72,6 +72,11 @@
 * **Funções puras (host-testáveis):** `power_guard_init()`, `power_guard_step()`.
 * **Notas:** Ignora proteção de bateria quando `battery_voltage_v < 2.0 V` (USB-only) ou `battery_charging == true`; proteção térmica permanece ativa mesmo em carga (LiPo 802040 2 fios não possui NTC). Ambos os cortes de Deep Sleep respeitam debounce de `10 s` (imune a wraparound `uint32_t`) e são suprimidos durante `ota_busy`. `max_brightness_pct` é aplicado em tempo de execução sem sobrescrever o brilho salvo em NVS.
 
+### 1.6b `power_telemetry` — [power_telemetry.h](../../../../components/core/include/power_telemetry.h)
+* **Enums/Structs:** `power_telemetry_board_t` (`S3`, `C6`), `power_telemetry_profile_t`, `power_telemetry_sample_t`, `power_telemetry_env_t`, `power_telemetry_report_t`, `power_telemetry_t`.
+* **Funções puras (host-testáveis):** `power_telemetry_get_profile()`, `power_telemetry_init()`, `power_telemetry_accumulate()`, `power_telemetry_record_light_sleep()`, `power_telemetry_snapshot()`, `power_telemetry_csv_header()`, `power_telemetry_format_csv_row()`, `power_telemetry_format_log_line()`.
+* **Notas:** Perfis calibrados para ESP32-C6 (`cpu=28 mA`, `sleep=1.8 mA`, `wifi_sta=42 mA`, `wifi_ap=85 mA`, `ble=18 mA`, `lcd=8+38 mA`) e ESP32-S3 (`cpu=55 mA`, `sleep=3.0 mA`, `wifi_sta=52 mA`, `wifi_ap=98 mA`, `ble=22 mA`, `lcd=8+38 mA`). Calcula `mV/h` real somente com bateria presente, `vbat >= 2.0 V`, fora de carga e `>= 60 s` desde a âncora. Usa `ui_status_bar_voltage_to_pct()` (curva LiPo 9 pontos).
+
 ### 1.7 `auto_rotate` — [auto_rotate.h](../../../../components/core/include/auto_rotate.h)
 * **Constantes:** `AUTO_ROTATE_FLAT_Z_G = 0.80f`, `AUTO_ROTATE_MIN_AXIS_G = 0.55f`, `AUTO_ROTATE_HYST_RATIO = 1.45f`, `AUTO_ROTATE_MIN_MAG_SQ = 0.55f`, `AUTO_ROTATE_MAX_MAG_SQ = 1.55f`, `AUTO_ROTATE_DEFAULT_DEBOUNCE_MS = 500U`.
 * **Struct:** `auto_rotate_state_t`.
@@ -116,9 +121,9 @@
 ### 2.4b `sd_log_service` — [sd_log_service.h](../../../../components/services/storage_service/include/sd_log_service.h)
 * **Constantes:** `SD_LOG_DIR_NAME = "logs"`, `SD_LOG_FILENAME_MAX = 64U`, `SD_LOG_MAX_FILE_BYTES = 524288U`, `SD_LOG_MAX_TOTAL_BYTES = 10485760U`, `SD_LOG_MIN_FREE_BYTES = 10485760U`, `SD_LOG_FLUSH_INTERVAL_MS = 5000U`, `SD_LOG_RING_SIZE_S3 = 16384U`, `SD_LOG_RING_SIZE_C6 = 8192U`.
 * **Structs/Callbacks:** `sd_log_file_info_t`, `sd_log_status_t`, `sd_log_mirror_sink_t`.
-* **Funções puras (host-testáveis):** `sd_log_is_safe_filename()`, `sd_log_format_filename()`, `sd_log_format_line_prefix()`, `sd_log_strip_ansi()`, `sd_log_select_oldest_to_prune()`.
-* **Ciclo de vida e gestão:** `sd_log_service_set_mirror_sink()`, `sd_log_service_boot_init()`, `sd_log_service_on_sd_ready()`, `sd_log_service_set_enabled()`, `sd_log_service_is_enabled()`, `sd_log_service_flush_now()`, `sd_log_service_notify_time_synced()`, `sd_log_service_pause_for_format()`, `sd_log_service_resume_after_format()`, `sd_log_service_set_download_busy()`, `sd_log_service_get_status()`, `sd_log_service_list_files()`, `sd_log_service_clear_all()`, `sd_log_service_build_file_path()`.
-* **Notas:** Único dono de `esp_log_set_vprintf()`; `ota_service` recebe logs brutos via `mirror_sink`. Ignora logs emitidos pela própria task `sd_log_flush` para evitar recursão infinita.
+* **Funções puras (host-testáveis):** `sd_log_is_safe_filename()` (aceita `.log` e `.csv`), `sd_log_format_filename()`, `sd_log_format_power_filename()`, `sd_log_format_line_prefix()`, `sd_log_strip_ansi()`, `sd_log_select_oldest_to_prune()`.
+* **Ciclo de vida e gestão:** `sd_log_service_set_mirror_sink()`, `sd_log_service_boot_init()`, `sd_log_service_on_sd_ready()`, `sd_log_service_set_enabled()`, `sd_log_service_is_enabled()`, `sd_log_service_flush_now()`, `sd_log_service_notify_time_synced()`, `sd_log_service_append_power_csv()`, `sd_log_service_get_flush_time_ms()`, `sd_log_service_pause_for_format()`, `sd_log_service_resume_after_format()`, `sd_log_service_set_download_busy()`, `sd_log_service_get_status()`, `sd_log_service_list_files()`, `sd_log_service_clear_all()`, `sd_log_service_build_file_path()`.
+* **Notas:** Único dono de `esp_log_set_vprintf()`; `ota_service` recebe logs brutos via `mirror_sink`. Mantém buffer estático separado (`1024 B`) para `power_*.csv`, gravado sob o mesmo mutex SD, protegendo ambos os arquivos ativos (`sys_*` e `power_*`) contra pruning e renomeando `power_boot_*.csv` após sync de hora. Ignora logs emitidos pela própria task `sd_log_flush` para evitar recursão infinita.
 
 ### 2.5 `system_config_storage` — [system_config_storage.h](../../../../components/services/storage_service/include/system_config_storage.h)
 * **Constantes:** `SYSTEM_CONFIG_MAX_PAIRED_HIDS = 4`, `SYSTEM_CONFIG_HID_NAME_LEN = 32`, `SYSTEM_CONFIG_MAX_WIFI_NETWORKS = 4`, `SYSTEM_CONFIG_WIFI_SSID_LEN = 33`, `SYSTEM_CONFIG_WIFI_PASS_LEN = 65`.

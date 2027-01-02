@@ -18,6 +18,7 @@ set(EMBEDDED_SOURCES
     "${REPO_ROOT}/components/core/src/app_manager.c"
     "${REPO_ROOT}/components/core/src/screen_power.c"
     "${REPO_ROOT}/components/core/src/power_guard.c"
+    "${REPO_ROOT}/components/core/src/power_telemetry.c"
     "${REPO_ROOT}/components/core/src/auto_rotate.c"
     "${REPO_ROOT}/components/core/src/hid_input.c"
     "${REPO_ROOT}/components/core/src/ui_fonts.c"

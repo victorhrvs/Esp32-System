@@ -4,10 +4,11 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import os
 import re
 import sys
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 import requests
 
@@ -17,7 +18,7 @@ except ImportError:  # pragma: no cover
     from tools import ota_tool  # type: ignore
 
 DEFAULT_OUT_DIR = "sd_logs_downloads"
-SAFE_LOG_RE = re.compile(r"^[A-Za-z0-9._-]+\.log$")
+SAFE_LOG_RE = re.compile(r"^[A-Za-z0-9._-]+\.(?:log|csv)$")
 SUMMARY_PATTERNS: Dict[str, str] = {
     "backlight_off": "Backlight -> OFF",
     "keep_screen_on": "keep_screen_on ->",
@@ -60,7 +61,7 @@ def select_files_to_download(
 def summarize_log_files(paths: List[str]) -> Dict[str, int]:
     counts = {k: 0 for k in SUMMARY_PATTERNS}
     for path in paths:
-        if not os.path.isfile(path):
+        if not path.lower().endswith(".log") or not os.path.isfile(path):
             continue
         with open(path, "r", encoding="utf-8", errors="replace") as fh:
             for line in fh:
@@ -68,6 +69,222 @@ def summarize_log_files(paths: List[str]) -> Dict[str, int]:
                     if needle in line:
                         counts[key] += 1
     return counts
+
+
+def _to_float(val: Any, default: float = 0.0) -> float:
+    if val is None or str(val).strip() == "":
+        return default
+    try:
+        return float(val)
+    except (TypeError, ValueError):
+        return default
+
+
+def _to_int(val: Any, default: int = 0) -> int:
+    if val is None or str(val).strip() == "":
+        return default
+    try:
+        return int(float(val))
+    except (TypeError, ValueError):
+        return default
+
+
+def summarize_power_csv_files(paths: List[str]) -> Optional[Dict[str, Any]]:
+    csv_paths = [p for p in paths if p.lower().endswith(".csv") and os.path.isfile(p)]
+    if not csv_paths:
+        return None
+
+    total_active_ms = 0
+    total_sleep_ms = 0
+    total_wakes = 0
+    comp_mah: Dict[str, float] = {
+        "LCD/Backlight": 0.0,
+        "CPU": 0.0,
+        "Wi-Fi": 0.0,
+        "BLE": 0.0,
+        "IMU": 0.0,
+        "SD": 0.0,
+    }
+    app_mah: Dict[str, float] = {}
+    app_ms: Dict[str, int] = {}
+
+    first_vbat_mv: Optional[int] = None
+    last_vbat_mv: Optional[int] = None
+    first_soc: Optional[int] = None
+    last_soc: Optional[int] = None
+
+    discharge_s = 0.0
+    discharge_mv_sum = 0.0
+    discharge_soc_sum = 0.0
+    prev_dis_vbat: Optional[int] = None
+    prev_dis_soc: Optional[int] = None
+    row_count = 0
+
+    for path in csv_paths:
+        with open(path, "r", encoding="utf-8", errors="replace", newline="") as fh:
+            reader = csv.DictReader(fh)
+            for row in reader:
+                row_count += 1
+                active_ms = _to_int(row.get("active_ms"))
+                sleep_ms = _to_int(row.get("sleep_ms"))
+                win_ms = active_ms + sleep_ms
+                if win_ms <= 0:
+                    win_s = _to_float(row.get("win_s"))
+                    win_ms = int(round(win_s * 1000.0))
+                hours = win_ms / 3600000.0
+
+                total_active_ms += active_ms
+                total_sleep_ms += sleep_ms
+                total_wakes += _to_int(row.get("wakes"))
+
+                ma_cpu = _to_float(row.get("ma_cpu"))
+                ma_lcd = _to_float(row.get("ma_lcd"))
+                ma_wifi = _to_float(row.get("ma_wifi"))
+                ma_ble = _to_float(row.get("ma_ble"))
+                ma_imu = _to_float(row.get("ma_imu"))
+                ma_sd = _to_float(row.get("ma_sd"))
+                ma_total = _to_float(row.get("ma_total"))
+
+                comp_mah["LCD/Backlight"] += ma_lcd * hours
+                comp_mah["CPU"] += ma_cpu * hours
+                comp_mah["Wi-Fi"] += ma_wifi * hours
+                comp_mah["BLE"] += ma_ble * hours
+                comp_mah["IMU"] += ma_imu * hours
+                comp_mah["SD"] += ma_sd * hours
+
+                app = (row.get("app") or "none").strip() or "none"
+                app_mah[app] = app_mah.get(app, 0.0) + (ma_total * hours)
+                app_ms[app] = app_ms.get(app, 0) + win_ms
+
+                vbat_mv = _to_int(row.get("vbat_mv"))
+                soc_pct = _to_int(row.get("soc_pct"))
+                chg = _to_int(row.get("chg"))
+                if vbat_mv >= 2000:
+                    if first_vbat_mv is None:
+                        first_vbat_mv = vbat_mv
+                        first_soc = soc_pct
+                    last_vbat_mv = vbat_mv
+                    last_soc = soc_pct
+                    if chg == 0:
+                        if prev_dis_vbat is not None and prev_dis_soc is not None and win_ms > 0:
+                            discharge_s += win_ms / 1000.0
+                            discharge_mv_sum += float(vbat_mv - prev_dis_vbat)
+                            discharge_soc_sum += float(soc_pct - prev_dis_soc)
+                        prev_dis_vbat = vbat_mv
+                        prev_dis_soc = soc_pct
+                    else:
+                        prev_dis_vbat = None
+                        prev_dis_soc = None
+                else:
+                    prev_dis_vbat = None
+                    prev_dis_soc = None
+
+    if row_count == 0:
+        return None
+
+    total_ms = total_active_ms + total_sleep_ms
+    total_mah = sum(comp_mah.values())
+    avg_ma = (total_mah / (total_ms / 3600000.0)) if total_ms > 0 else 0.0
+    sleep_pct = (100.0 * total_sleep_ms / total_ms) if total_ms > 0 else 0.0
+
+    mv_per_h: Optional[float] = None
+    soc_per_h: Optional[float] = None
+    if discharge_s >= 60.0:
+        mv_per_h = (discharge_mv_sum * 3600.0) / discharge_s
+        soc_per_h = (discharge_soc_sum * 3600.0) / discharge_s
+
+    comp_ranking = sorted(
+        (
+            {
+                "name": name,
+                "mah": mah,
+                "pct": (100.0 * mah / total_mah) if total_mah > 0 else 0.0,
+            }
+            for name, mah in comp_mah.items()
+        ),
+        key=lambda item: item["mah"],
+        reverse=True,
+    )
+    app_ranking = sorted(
+        (
+            {
+                "name": name,
+                "mah": mah,
+                "ms": app_ms.get(name, 0),
+                "pct": (100.0 * mah / total_mah) if total_mah > 0 else 0.0,
+            }
+            for name, mah in app_mah.items()
+        ),
+        key=lambda item: item["mah"],
+        reverse=True,
+    )
+
+    return {
+        "files": csv_paths,
+        "rows": row_count,
+        "total_ms": total_ms,
+        "active_ms": total_active_ms,
+        "sleep_ms": total_sleep_ms,
+        "sleep_pct": sleep_pct,
+        "wakes": total_wakes,
+        "first_vbat_mv": first_vbat_mv,
+        "last_vbat_mv": last_vbat_mv,
+        "first_soc": first_soc,
+        "last_soc": last_soc,
+        "mv_per_h": mv_per_h,
+        "soc_per_h": soc_per_h,
+        "total_mah": total_mah,
+        "avg_ma": avg_ma,
+        "components": comp_ranking,
+        "apps": app_ranking,
+    }
+
+
+def format_power_report(report: Dict[str, Any]) -> str:
+    lines: List[str] = ["=== Relatorio de Energia (power_*.csv) ==="]
+    dur_min = report["total_ms"] / 60000.0
+    act_pct = 100.0 - report["sleep_pct"]
+    lines.append(
+        f"  Duracao: {dur_min:.1f} min ({report['rows']} amostras) | "
+        f"Ativo: {act_pct:.1f}% | Light Sleep: {report['sleep_pct']:.1f}% | "
+        f"Wakes: {report['wakes']}"
+    )
+    if report["first_vbat_mv"] is not None and report["last_vbat_mv"] is not None:
+        lines.append(
+            f"  Bateria: {report['first_vbat_mv']} mV ({report['first_soc']}%) -> "
+            f"{report['last_vbat_mv']} mV ({report['last_soc']}%)"
+        )
+    if report["mv_per_h"] is not None and report["soc_per_h"] is not None:
+        lines.append(
+            f"  Descarga real (sem carga): {report['mv_per_h']:.1f} mV/h | "
+            f"{report['soc_per_h']:.1f}%/h"
+        )
+    lines.append(
+        f"  Consumo estimado: {report['total_mah']:.2f} mAh "
+        f"(media {report['avg_ma']:.1f} mA)"
+    )
+    lines.append("  Ranking por componente:")
+    for item in report["components"]:
+        lines.append(f"    - {item['name']:14s} {item['mah']:6.2f} mAh ({item['pct']:5.1f}%)")
+    lines.append("  Ranking por app:")
+    for item in report["apps"]:
+        mins = item["ms"] / 60000.0
+        lines.append(
+            f"    - {item['name']:14s} {item['mah']:6.2f} mAh ({item['pct']:5.1f}%) | {mins:5.1f} min"
+        )
+    return "\n".join(lines)
+
+
+def collect_power_csv_paths(target: str) -> List[str]:
+    if os.path.isfile(target):
+        return [target]
+    if os.path.isdir(target):
+        return sorted(
+            os.path.join(target, name)
+            for name in os.listdir(target)
+            if name.lower().endswith(".csv")
+        )
+    return []
 
 
 def fetch_remote_file_list(host: str, pin: str, timeout_s: float = 15.0) -> dict:
@@ -205,6 +422,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--stop-session", action="store_true", help="Encerrar SoftAP no ESP32 ao final")
     p.add_argument("--no-wifi-switch", action="store_true", help="Nao alternar Wi-Fi do Windows")
     p.add_argument("--reset-wifi", action="store_true", help="Ignorar/limpar cache local de senha Wi-Fi")
+    p.add_argument("--analyze", default="", help="Analisa power_*.csv local (arquivo ou pasta) sem Wi-Fi")
     p.add_argument("--ssid", default="", help="SSID do SoftAP (ESP32-OTA-XXXX)")
     p.add_argument("--password", default="", help="Senha WPA2 fixa da placa")
     p.add_argument("--pin", default="", help="PIN de 6 digitos (tela ou app Android)")
@@ -213,6 +431,15 @@ def build_arg_parser() -> argparse.ArgumentParser:
 
 def main(argv: Optional[List[str]] = None) -> int:
     args = build_arg_parser().parse_args(argv)
+    if args.analyze:
+        csv_paths = collect_power_csv_paths(args.analyze)
+        report = summarize_power_csv_files(csv_paths)
+        if report is None:
+            print(f"[ERRO] Nenhum power_*.csv valido encontrado em: {args.analyze}", file=sys.stderr)
+            return 1
+        print(format_power_report(report))
+        return 0
+
     use_wifi_switch = not args.no_wifi_switch
     ssid = args.ssid.strip()
     password = args.password.strip()
@@ -272,6 +499,10 @@ def main(argv: Optional[List[str]] = None) -> int:
             print("\n=== Resumo Diagnostico ===")
             for k, v in summary.items():
                 print(f"  {k}: {v}")
+            power_report = summarize_power_csv_files(paths)
+            if power_report is not None:
+                print("")
+                print(format_power_report(power_report))
             print(f"Salvos em: {os.path.abspath(args.out_dir)}")
     except ota_tool.OtaToolError as exc:
         print(f"[ERRO] {exc}", file=sys.stderr)

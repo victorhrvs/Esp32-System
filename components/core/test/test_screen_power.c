@@ -1,7 +1,9 @@
 #include "unity.h"
 #include "screen_power.h"
 #include "power_guard.h"
+#include "power_telemetry.h"
 #include "ui_status_bar.h"
+#include <string.h>
 
 TEST_CASE("screen_power apaga por inatividade e respeita keep_screen_on", "[core]")
 {
@@ -291,4 +293,84 @@ TEST_CASE("power_guard protege bateria baixa, temperatura, histerese, OTA e USB-
     in.now_ms = 21000U;
     power_guard_step(&st, &in, &out);
     TEST_ASSERT_FALSE(out.request_deep_sleep);
+}
+
+TEST_CASE("power_telemetry calcula consumo por componente, sleep, slope e CSV", "[core]")
+{
+    power_telemetry_t st;
+    power_telemetry_profile_t c6 = power_telemetry_get_profile(POWER_TELEMETRY_BOARD_C6);
+    power_telemetry_profile_t s3 = power_telemetry_get_profile(POWER_TELEMETRY_BOARD_S3);
+    TEST_ASSERT_TRUE(s3.cpu_active_ma > c6.cpu_active_ma);
+
+    /* Wraparound uint32_t no accumulate */
+    uint32_t t0 = 0xFFFFF000U;
+    power_telemetry_init(&st, POWER_TELEMETRY_BOARD_C6, t0);
+    power_telemetry_sample_t s = {
+        .now_ms = t0 + 30000U,
+        .panel_on = true,
+        .brightness_pct = 80U,
+        .wifi_sta_active = true,
+        .wifi_ap_active = false,
+        .ble_active = false,
+        .imu_active = true,
+        .sd_flush_ms_total = 100U,
+    };
+    power_telemetry_accumulate(&st, &s);
+
+    power_telemetry_env_t env = {
+        .epoch_sec = 1798841850U,
+        .uptime_ms = 30000U,
+        .has_battery = true,
+        .vbat_v = 4.00f,
+        .charging = false,
+        .has_temp = true,
+        .temp_c = 34.5f,
+        .brightness_pct = 80U,
+        .panel_on = true,
+        .app_id = "app_youtube",
+    };
+    power_telemetry_report_t rep;
+    power_telemetry_snapshot(&st, &env, "periodic", &rep);
+    TEST_ASSERT_EQUAL_UINT32(30000U, rep.active_ms);
+    TEST_ASSERT_EQUAL_UINT32(0U, rep.sleep_ms);
+    TEST_ASSERT_EQUAL_UINT16(4000U, rep.vbat_mv);
+    TEST_ASSERT_EQUAL_UINT8(80U, rep.bright_pct);
+    TEST_ASSERT_EQUAL_UINT32(100U, rep.sd_ms);
+    TEST_ASSERT_FALSE(rep.has_mv_per_h); /* Ainda na ancora inicial */
+    TEST_ASSERT_TRUE(rep.ma_wifi > rep.ma_cpu);
+    TEST_ASSERT_EQUAL_STRING("wifi", rep.top_consumer);
+    TEST_ASSERT_TRUE(rep.mah_cum > 0.5f);
+
+    /* Segunda janela com 60s de Light Sleep: calcula mV/h real e top=sleep */
+    power_telemetry_record_light_sleep(&st, 60000U, t0 + 30000U);
+    env.uptime_ms = 30000U;
+    env.vbat_v = 3.94f; /* -60 mV em 60 s -> -3600 mV/h */
+    env.panel_on = false;
+    env.brightness_pct = 0U;
+    env.app_id = "none";
+    power_telemetry_snapshot(&st, &env, "sleep_wake", &rep);
+    TEST_ASSERT_EQUAL_UINT32(60000U, rep.sleep_ms);
+    TEST_ASSERT_EQUAL_UINT32(1U, rep.wakes);
+    TEST_ASSERT_TRUE(rep.has_mv_per_h);
+    TEST_ASSERT_FLOAT_WITHIN(50.0f, -3600.0f, rep.mv_per_h);
+    TEST_ASSERT_EQUAL_STRING("sleep", rep.top_consumer);
+
+    /* Entrar em carga reseta ancora e suprime mV/h */
+    env.charging = true;
+    env.vbat_v = 4.25f;
+    power_telemetry_snapshot(&st, &env, "chg_change", &rep);
+    TEST_ASSERT_FALSE(rep.has_mv_per_h);
+
+    /* Validacao de header, linha CSV e linha Power: */
+    char hdr[256];
+    char row[320];
+    char logline[256];
+    TEST_ASSERT_TRUE(power_telemetry_csv_header(hdr, sizeof(hdr)) > 0U);
+    TEST_ASSERT_NOT_NULL(strstr(hdr, "vbat_mv,soc_pct,chg"));
+    TEST_ASSERT_NOT_NULL(strstr(hdr, "ma_total,ma_cpu,ma_lcd,ma_wifi"));
+    TEST_ASSERT_TRUE(power_telemetry_format_csv_row(&rep, row, sizeof(row)) > 0U);
+    TEST_ASSERT_NOT_NULL(strstr(row, "chg_change,4250,100,1"));
+    TEST_ASSERT_TRUE(power_telemetry_format_log_line(&rep, logline, sizeof(logline)) > 0U);
+    TEST_ASSERT_NOT_NULL(strstr(logline, "ev=chg_change"));
+    TEST_ASSERT_NOT_NULL(strstr(logline, "vbat=4250mV"));
 }

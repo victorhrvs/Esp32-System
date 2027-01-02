@@ -638,9 +638,11 @@ static esp_err_t http_get_sdlogs_file_handler(httpd_req_t *req)
         return httpd_resp_sendstr(req, "File not found");
     }
 
+    size_t flen = strlen(fname);
+    bool is_csv = (flen > 4U && strcmp(fname + (flen - 4U), ".csv") == 0);
     char disp_hdr[128];
     snprintf(disp_hdr, sizeof(disp_hdr), "attachment; filename=\"%s\"", fname);
-    httpd_resp_set_type(req, "text/plain; charset=utf-8");
+    httpd_resp_set_type(req, is_csv ? "text/csv; charset=utf-8" : "text/plain; charset=utf-8");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     httpd_resp_set_hdr(req, "Content-Disposition", disp_hdr);
 

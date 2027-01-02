@@ -9,7 +9,9 @@
 
 static bool is_boot_filename(const char *name)
 {
-    return (name != NULL && strncmp(name, "sys_boot_", 9) == 0);
+    return (name != NULL &&
+            (strncmp(name, "sys_boot_", 9) == 0 ||
+             strncmp(name, "power_boot_", 11) == 0));
 }
 
 static bool is_file_older(const char *a, const char *b)
@@ -31,7 +33,8 @@ bool sd_log_is_safe_filename(const char *name)
     if (len <= 4U || len >= SD_LOG_FILENAME_MAX) {
         return false;
     }
-    if (strcmp(name + (len - 4U), ".log") != 0) {
+    const char *ext = name + (len - 4U);
+    if (strcmp(ext, ".log") != 0 && strcmp(ext, ".csv") != 0) {
         return false;
     }
     if (strstr(name, "..") != NULL) {
@@ -46,13 +49,15 @@ bool sd_log_is_safe_filename(const char *name)
     return true;
 }
 
-bool sd_log_format_filename(uint32_t epoch_sec,
-                            uint32_t boot_seq,
-                            uint16_t part_idx,
-                            char *out,
-                            size_t out_sz)
+static bool format_prefixed_filename(const char *prefix,
+                                     const char *ext,
+                                     uint32_t epoch_sec,
+                                     uint32_t boot_seq,
+                                     uint16_t part_idx,
+                                     char *out,
+                                     size_t out_sz)
 {
-    if (out == NULL || out_sz == 0U) {
+    if (out == NULL || out_sz == 0U || prefix == NULL || ext == NULL) {
         return false;
     }
     out[0] = '\0';
@@ -72,26 +77,46 @@ bool sd_log_format_filename(uint32_t epoch_sec,
         }
 #endif
         if (part_idx > 1U) {
-            n = snprintf(out, out_sz, "sys_%04d%02d%02d_%02d%02d%02d_p%02u.log",
+            n = snprintf(out, out_sz, "%s_%04d%02d%02d_%02d%02d%02d_p%02u%s",
+                         prefix,
                          tm_val.tm_year + 1900, tm_val.tm_mon + 1, tm_val.tm_mday,
                          tm_val.tm_hour, tm_val.tm_min, tm_val.tm_sec,
-                         (unsigned)part_idx);
+                         (unsigned)part_idx, ext);
         } else {
-            n = snprintf(out, out_sz, "sys_%04d%02d%02d_%02d%02d%02d.log",
+            n = snprintf(out, out_sz, "%s_%04d%02d%02d_%02d%02d%02d%s",
+                         prefix,
                          tm_val.tm_year + 1900, tm_val.tm_mon + 1, tm_val.tm_mday,
-                         tm_val.tm_hour, tm_val.tm_min, tm_val.tm_sec);
+                         tm_val.tm_hour, tm_val.tm_min, tm_val.tm_sec, ext);
         }
     } else {
         uint32_t seq = (boot_seq == 0U) ? 1U : boot_seq;
         if (part_idx > 1U) {
-            n = snprintf(out, out_sz, "sys_boot_%04lu_p%02u.log",
-                         (unsigned long)seq, (unsigned)part_idx);
+            n = snprintf(out, out_sz, "%s_boot_%04lu_p%02u%s",
+                         prefix, (unsigned long)seq, (unsigned)part_idx, ext);
         } else {
-            n = snprintf(out, out_sz, "sys_boot_%04lu.log",
-                         (unsigned long)seq);
+            n = snprintf(out, out_sz, "%s_boot_%04lu%s",
+                         prefix, (unsigned long)seq, ext);
         }
     }
     return (n > 0 && (size_t)n < out_sz);
+}
+
+bool sd_log_format_filename(uint32_t epoch_sec,
+                            uint32_t boot_seq,
+                            uint16_t part_idx,
+                            char *out,
+                            size_t out_sz)
+{
+    return format_prefixed_filename("sys", ".log", epoch_sec, boot_seq, part_idx, out, out_sz);
+}
+
+bool sd_log_format_power_filename(uint32_t epoch_sec,
+                                  uint32_t boot_seq,
+                                  uint16_t part_idx,
+                                  char *out,
+                                  size_t out_sz)
+{
+    return format_prefixed_filename("power", ".csv", epoch_sec, boot_seq, part_idx, out, out_sz);
 }
 
 size_t sd_log_format_line_prefix(uint32_t epoch_sec,
@@ -241,6 +266,8 @@ static const char *TAG = "sd_log_service";
 #define SD_LOG_DRAIN_CHUNK       1024U
 #define SD_LOG_DIR_PATH_MAX      96U
 #define SD_LOG_FULL_PATH_MAX     192U
+#define SD_LOG_POWER_CSV_CAP     1024U
+#define SD_LOG_POWER_HDR_CAP     256U
 
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 static SemaphoreHandle_t s_state_mutex = NULL;
@@ -257,16 +284,25 @@ static size_t s_ring_count = 0U;
 static bool s_at_line_start = true;
 static uint8_t s_drain_chunk[SD_LOG_DRAIN_CHUNK];
 
+static char s_power_csv_buf[SD_LOG_POWER_CSV_CAP];
+static size_t s_power_csv_len = 0U;
+static char s_power_csv_header[SD_LOG_POWER_HDR_CAP];
+static uint32_t s_total_flush_time_ms = 0U;
+
 static volatile bool s_enabled = false;
 static volatile bool s_paused_for_format = false;
 static volatile bool s_stop_task_req = false;
 static volatile bool s_rename_on_sync = false;
+static volatile bool s_power_rename_on_sync = false;
 static volatile int s_download_busy_count = 0;
 
 static uint32_t s_boot_seq = 1U;
 static uint16_t s_part_idx = 1U;
 static uint32_t s_file_base_epoch = 0U;
 static uint32_t s_active_file_size = 0U;
+static uint16_t s_power_part_idx = 1U;
+static uint32_t s_power_file_base_epoch = 0U;
+static uint32_t s_power_active_size = 0U;
 static uint32_t s_dropped_bytes = 0U;
 static uint32_t s_written_bytes = 0U;
 static uint32_t s_cached_file_count = 0U;
@@ -274,6 +310,7 @@ static uint32_t s_cached_total_bytes = 0U;
 static bool s_dir_ready = false;
 static bool s_stats_dirty = true;
 static char s_active_file[SD_LOG_FILENAME_MAX] = {0};
+static char s_power_active_file[SD_LOG_FILENAME_MAX] = {0};
 
 static void lock_state(void)
 {
@@ -557,12 +594,42 @@ static void prune_logs_locked(void)
     }
 
     char active_copy[SD_LOG_FILENAME_MAX];
+    char power_active_copy[SD_LOG_FILENAME_MAX];
     lock_state();
     snprintf(active_copy, sizeof(active_copy), "%s", s_active_file);
+    snprintf(power_active_copy, sizeof(power_active_copy), "%s", s_power_active_file);
     unlock_state();
 
     for (int iter = 0; iter < 8 && stored > 0; iter++) {
-        int idx = sd_log_select_oldest_to_prune(files, stored, limit, active_copy);
+        int idx = -1;
+        if (power_active_copy[0] != '\0') {
+            uint64_t power_sz = 0ULL;
+            int cand_count = 0;
+            int cand_map[SD_LOG_MAX_TRACKED_FILES];
+            sd_log_file_info_t *cands = (sd_log_file_info_t *)calloc((size_t)stored,
+                                                                     sizeof(sd_log_file_info_t));
+            if (cands != NULL) {
+                for (int i = 0; i < stored; i++) {
+                    if (strcmp(files[i].name, power_active_copy) == 0) {
+                        power_sz += (uint64_t)files[i].size_bytes;
+                        continue;
+                    }
+                    cands[cand_count] = files[i];
+                    cand_map[cand_count] = i;
+                    cand_count++;
+                }
+                uint64_t eff_limit = (limit > power_sz) ? (limit - power_sz) : 0ULL;
+                int cidx = sd_log_select_oldest_to_prune(cands, cand_count, eff_limit, active_copy);
+                if (cidx >= 0) {
+                    idx = cand_map[cidx];
+                }
+                free(cands);
+            } else {
+                idx = sd_log_select_oldest_to_prune(files, stored, limit, active_copy);
+            }
+        } else {
+            idx = sd_log_select_oldest_to_prune(files, stored, limit, active_copy);
+        }
         if (idx < 0) {
             break;
         }
@@ -591,9 +658,18 @@ static void prune_logs_locked(void)
     }
 }
 
+static bool is_power_csv_filename(const char *name)
+{
+    if (name == NULL) {
+        return false;
+    }
+    size_t len = strlen(name);
+    return (len > 4U && strcmp(name + (len - 4U), ".csv") == 0);
+}
+
 static void maybe_rename_active_on_sync_locked(void)
 {
-    if (!s_rename_on_sync) {
+    if (!s_rename_on_sync && !s_power_rename_on_sync) {
         return;
     }
     time_t now = time(NULL);
@@ -601,34 +677,93 @@ static void maybe_rename_active_on_sync_locked(void)
     if (epoch < STORAGE_SERVICE_MIN_VALID_EPOCH) {
         return;
     }
-    s_rename_on_sync = false;
 
-    lock_state();
-    if (s_active_file[0] == '\0' || !is_boot_filename(s_active_file)) {
-        unlock_state();
-        return;
-    }
-    char old_name[SD_LOG_FILENAME_MAX];
-    snprintf(old_name, sizeof(old_name), "%s", s_active_file);
-    uint16_t part = s_part_idx;
-    unlock_state();
-
-    char new_name[SD_LOG_FILENAME_MAX];
-    if (!sd_log_format_filename(epoch, s_boot_seq, part, new_name, sizeof(new_name))) {
-        return;
-    }
-    char old_path[SD_LOG_FULL_PATH_MAX];
-    char new_path[SD_LOG_FULL_PATH_MAX];
-    if (!sd_log_service_build_file_path(old_name, old_path, sizeof(old_path)) ||
-        !sd_log_service_build_file_path(new_name, new_path, sizeof(new_path))) {
-        return;
-    }
-    if (rename(old_path, new_path) == 0) {
+    if (s_rename_on_sync) {
+        s_rename_on_sync = false;
         lock_state();
-        snprintf(s_active_file, sizeof(s_active_file), "%s", new_name);
-        s_file_base_epoch = epoch;
-        unlock_state();
+        if (s_active_file[0] != '\0' && is_boot_filename(s_active_file) &&
+            !is_power_csv_filename(s_active_file)) {
+            char old_name[SD_LOG_FILENAME_MAX];
+            snprintf(old_name, sizeof(old_name), "%s", s_active_file);
+            uint16_t part = s_part_idx;
+            unlock_state();
+
+            char new_name[SD_LOG_FILENAME_MAX];
+            if (sd_log_format_filename(epoch, s_boot_seq, part, new_name, sizeof(new_name))) {
+                char old_path[SD_LOG_FULL_PATH_MAX];
+                char new_path[SD_LOG_FULL_PATH_MAX];
+                if (sd_log_service_build_file_path(old_name, old_path, sizeof(old_path)) &&
+                    sd_log_service_build_file_path(new_name, new_path, sizeof(new_path)) &&
+                    rename(old_path, new_path) == 0) {
+                    lock_state();
+                    snprintf(s_active_file, sizeof(s_active_file), "%s", new_name);
+                    s_file_base_epoch = epoch;
+                    unlock_state();
+                }
+            }
+        } else {
+            unlock_state();
+        }
     }
+
+    if (s_power_rename_on_sync) {
+        s_power_rename_on_sync = false;
+        lock_state();
+        if (s_power_active_file[0] != '\0' && is_boot_filename(s_power_active_file) &&
+            is_power_csv_filename(s_power_active_file)) {
+            char old_name[SD_LOG_FILENAME_MAX];
+            snprintf(old_name, sizeof(old_name), "%s", s_power_active_file);
+            uint16_t part = s_power_part_idx;
+            unlock_state();
+
+            char new_name[SD_LOG_FILENAME_MAX];
+            if (sd_log_format_power_filename(epoch, s_boot_seq, part, new_name, sizeof(new_name))) {
+                char old_path[SD_LOG_FULL_PATH_MAX];
+                char new_path[SD_LOG_FULL_PATH_MAX];
+                if (sd_log_service_build_file_path(old_name, old_path, sizeof(old_path)) &&
+                    sd_log_service_build_file_path(new_name, new_path, sizeof(new_path)) &&
+                    rename(old_path, new_path) == 0) {
+                    lock_state();
+                    snprintf(s_power_active_file, sizeof(s_power_active_file), "%s", new_name);
+                    s_power_file_base_epoch = epoch;
+                    unlock_state();
+                }
+            }
+        } else {
+            unlock_state();
+        }
+    }
+}
+
+static bool ensure_power_active_file_locked(void)
+{
+    if (!ensure_logs_dir_locked()) {
+        return false;
+    }
+    lock_state();
+    bool need_new = (s_power_active_file[0] == '\0') || (s_power_active_size >= SD_LOG_MAX_FILE_BYTES);
+    bool rotating = (s_power_active_file[0] != '\0') && (s_power_active_size >= SD_LOG_MAX_FILE_BYTES);
+    if (need_new) {
+        if (rotating) {
+            s_power_part_idx++;
+        } else {
+            s_power_part_idx = 1U;
+            time_t now = time(NULL);
+            uint32_t epoch = (now > 0) ? (uint32_t)now : 0U;
+            s_power_file_base_epoch = (epoch >= STORAGE_SERVICE_MIN_VALID_EPOCH) ? epoch : 0U;
+        }
+        char fname[SD_LOG_FILENAME_MAX];
+        if (!sd_log_format_power_filename(s_power_file_base_epoch, s_boot_seq, s_power_part_idx,
+                                          fname, sizeof(fname))) {
+            unlock_state();
+            return false;
+        }
+        snprintf(s_power_active_file, sizeof(s_power_active_file), "%s", fname);
+        s_power_active_size = 0U;
+        s_stats_dirty = true;
+    }
+    unlock_state();
+    return true;
 }
 
 static bool ensure_active_file_locked(void)
@@ -661,6 +796,76 @@ static bool ensure_active_file_locked(void)
     return true;
 }
 
+static void flush_power_csv_locked(bool *out_need_prune)
+{
+    size_t csv_len = 0U;
+    portENTER_CRITICAL(&s_mux);
+    csv_len = s_power_csv_len;
+    portEXIT_CRITICAL(&s_mux);
+    if (csv_len == 0U) {
+        return;
+    }
+    if (!ensure_power_active_file_locked()) {
+        return;
+    }
+    char fname[SD_LOG_FILENAME_MAX];
+    uint32_t cur_sz = 0U;
+    lock_state();
+    snprintf(fname, sizeof(fname), "%s", s_power_active_file);
+    cur_sz = s_power_active_size;
+    unlock_state();
+
+    char full[SD_LOG_FULL_PATH_MAX];
+    if (!sd_log_service_build_file_path(fname, full, sizeof(full))) {
+        return;
+    }
+
+    char local_hdr[SD_LOG_POWER_HDR_CAP];
+    char local_buf[SD_LOG_POWER_CSV_CAP];
+    size_t take_len = 0U;
+    portENTER_CRITICAL(&s_mux);
+    snprintf(local_hdr, sizeof(local_hdr), "%s", s_power_csv_header);
+    take_len = s_power_csv_len;
+    if (take_len > sizeof(local_buf)) {
+        take_len = sizeof(local_buf);
+    }
+    if (take_len > 0U) {
+        memcpy(local_buf, s_power_csv_buf, take_len);
+        s_power_csv_len = 0U;
+    }
+    portEXIT_CRITICAL(&s_mux);
+
+    if (take_len == 0U) {
+        return;
+    }
+
+    FILE *fp = fopen(full, "a");
+    if (fp == NULL) {
+        return;
+    }
+    size_t total_written = 0U;
+    if (cur_sz == 0U && local_hdr[0] != '\0') {
+        size_t hlen = strlen(local_hdr);
+        total_written += fwrite(local_hdr, 1U, hlen, fp);
+        total_written += fwrite("\n", 1U, 1U, fp);
+    }
+    total_written += fwrite(local_buf, 1U, take_len, fp);
+    (void)fflush(fp);
+    (void)fclose(fp);
+
+    lock_state();
+    s_power_active_size += (uint32_t)total_written;
+    s_written_bytes += (uint32_t)total_written;
+    unlock_state();
+
+    if (total_written > 0U) {
+        s_stats_dirty = true;
+        if (out_need_prune != NULL) {
+            *out_need_prune = true;
+        }
+    }
+}
+
 static void flush_ring_to_sd(void)
 {
     if (!s_enabled || s_paused_for_format || !storage_service_sdcard_is_mounted()) {
@@ -668,17 +873,23 @@ static void flush_ring_to_sd(void)
     }
 
     size_t pending = 0U;
+    size_t pending_csv = 0U;
     portENTER_CRITICAL(&s_mux);
     pending = s_ring_count;
+    pending_csv = s_power_csv_len;
     portEXIT_CRITICAL(&s_mux);
 
-    if (pending == 0U && !s_rename_on_sync && !s_stats_dirty) {
+    if (pending == 0U && pending_csv == 0U && !s_rename_on_sync &&
+        !s_power_rename_on_sync && !s_stats_dirty) {
         return;
     }
 
     if (!storage_service_sdcard_lock(1000)) {
         return;
     }
+
+    int64_t t0_us = esp_timer_get_time();
+    bool need_prune = false;
 
     maybe_rename_active_on_sync_locked();
 
@@ -724,12 +935,27 @@ static void flush_ring_to_sd(void)
                     s_stats_dirty = true;
                 }
                 if (rotated || s_stats_dirty) {
-                    prune_logs_locked();
+                    need_prune = true;
                 }
             }
         }
+    }
+
+    if (pending_csv > 0U) {
+        flush_power_csv_locked(&need_prune);
+    }
+
+    if (need_prune) {
+        prune_logs_locked();
     } else if (s_stats_dirty && ensure_logs_dir_locked()) {
         (void)scan_logs_dir_locked(NULL, 0, NULL);
+    }
+
+    int64_t dt_ms = (esp_timer_get_time() - t0_us) / 1000LL;
+    if (dt_ms > 0) {
+        portENTER_CRITICAL(&s_mux);
+        s_total_flush_time_ms += (uint32_t)dt_ms;
+        portEXIT_CRITICAL(&s_mux);
     }
 
     storage_service_sdcard_unlock();
@@ -836,6 +1062,13 @@ bool sd_log_service_boot_init(void)
     s_active_file[0] = '\0';
     s_active_file_size = 0U;
     s_part_idx = 1U;
+    s_power_active_file[0] = '\0';
+    s_power_active_size = 0U;
+    s_power_part_idx = 1U;
+    s_power_file_base_epoch = 0U;
+    s_power_csv_len = 0U;
+    s_power_csv_header[0] = '\0';
+    s_total_flush_time_ms = 0U;
     s_dropped_bytes = 0U;
     s_written_bytes = 0U;
     s_stats_dirty = true;
@@ -874,10 +1107,18 @@ bool sd_log_service_set_enabled(bool enabled)
         s_active_file[0] = '\0';
         s_active_file_size = 0U;
         s_part_idx = 1U;
+        s_power_active_file[0] = '\0';
+        s_power_active_size = 0U;
+        s_power_part_idx = 1U;
+        s_power_file_base_epoch = 0U;
         s_dropped_bytes = 0U;
         s_written_bytes = 0U;
         s_stats_dirty = true;
         unlock_state();
+        portENTER_CRITICAL(&s_mux);
+        s_power_csv_len = 0U;
+        s_power_csv_header[0] = '\0';
+        portEXIT_CRITICAL(&s_mux);
         s_enabled = true;
         install_hook_if_needed();
         start_flush_task_if_needed();
@@ -907,10 +1148,12 @@ void sd_log_service_flush_now(uint32_t timeout_ms)
     uint32_t waited = 0U;
     while (waited < timeout_ms) {
         size_t rem = 0U;
+        size_t rem_csv = 0U;
         portENTER_CRITICAL(&s_mux);
         rem = s_ring_count;
+        rem_csv = s_power_csv_len;
         portEXIT_CRITICAL(&s_mux);
-        if (rem == 0U && !s_rename_on_sync) {
+        if (rem == 0U && rem_csv == 0U && !s_rename_on_sync && !s_power_rename_on_sync) {
             break;
         }
         vTaskDelay(pdMS_TO_TICKS(20));
@@ -922,10 +1165,53 @@ void sd_log_service_notify_time_synced(void)
 {
     if (s_enabled) {
         s_rename_on_sync = true;
+        s_power_rename_on_sync = true;
         if (s_flush_task != NULL) {
             xTaskNotifyGive(s_flush_task);
         }
     }
+}
+
+void sd_log_service_append_power_csv(const char *csv_header, const char *csv_row)
+{
+    if (csv_row == NULL || csv_row[0] == '\0') {
+        return;
+    }
+    size_t row_len = strlen(csv_row);
+    bool wake_task = false;
+    TaskHandle_t task = NULL;
+
+    portENTER_CRITICAL(&s_mux);
+    if (s_enabled && !s_paused_for_format) {
+        if (csv_header != NULL && csv_header[0] != '\0' && s_power_csv_header[0] == '\0') {
+            snprintf(s_power_csv_header, sizeof(s_power_csv_header), "%s", csv_header);
+        }
+        if (s_power_csv_len + row_len + 1U <= sizeof(s_power_csv_buf)) {
+            memcpy(s_power_csv_buf + s_power_csv_len, csv_row, row_len);
+            s_power_csv_len += row_len;
+            s_power_csv_buf[s_power_csv_len++] = '\n';
+        } else {
+            s_dropped_bytes += (uint32_t)(row_len + 1U);
+        }
+        if (s_power_csv_len >= (sizeof(s_power_csv_buf) / 2U) && s_flush_task != NULL) {
+            wake_task = true;
+            task = s_flush_task;
+        }
+    }
+    portEXIT_CRITICAL(&s_mux);
+
+    if (wake_task && task != NULL) {
+        xTaskNotifyGive(task);
+    }
+}
+
+uint32_t sd_log_service_get_flush_time_ms(void)
+{
+    uint32_t ms = 0U;
+    portENTER_CRITICAL(&s_mux);
+    ms = s_total_flush_time_ms;
+    portEXIT_CRITICAL(&s_mux);
+    return ms;
 }
 
 void sd_log_service_pause_for_format(void)
@@ -935,11 +1221,16 @@ void sd_log_service_pause_for_format(void)
     lock_state();
     s_active_file[0] = '\0';
     s_active_file_size = 0U;
+    s_power_active_file[0] = '\0';
+    s_power_active_size = 0U;
     s_dir_ready = false;
     s_cached_file_count = 0U;
     s_cached_total_bytes = 0U;
     s_stats_dirty = true;
     unlock_state();
+    portENTER_CRITICAL(&s_mux);
+    s_power_csv_len = 0U;
+    portEXIT_CRITICAL(&s_mux);
 }
 
 void sd_log_service_resume_after_format(void)
@@ -1041,10 +1332,15 @@ int sd_log_service_clear_all(void)
     lock_state();
     s_active_file[0] = '\0';
     s_active_file_size = 0U;
+    s_power_active_file[0] = '\0';
+    s_power_active_size = 0U;
     s_cached_file_count = 0U;
     s_cached_total_bytes = 0U;
     s_stats_dirty = false;
     unlock_state();
+    portENTER_CRITICAL(&s_mux);
+    s_power_csv_len = 0U;
+    portEXIT_CRITICAL(&s_mux);
 
     storage_service_sdcard_unlock();
     return deleted;
@@ -1100,6 +1396,17 @@ void sd_log_service_flush_now(uint32_t timeout_ms)
 void sd_log_service_notify_time_synced(void) {}
 void sd_log_service_pause_for_format(void) {}
 void sd_log_service_resume_after_format(void) {}
+
+void sd_log_service_append_power_csv(const char *csv_header, const char *csv_row)
+{
+    (void)csv_header;
+    (void)csv_row;
+}
+
+uint32_t sd_log_service_get_flush_time_ms(void)
+{
+    return 0U;
+}
 
 void sd_log_service_set_download_busy(bool busy)
 {

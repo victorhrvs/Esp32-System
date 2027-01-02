@@ -3,6 +3,7 @@ idf_component_register(
         "src/app_manager.c"
         "src/screen_power.c"
         "src/power_guard.c"
+        "src/power_telemetry.c"
         "src/auto_rotate.c"
         "src/hid_input.c"
         "src/ui_fonts.c"

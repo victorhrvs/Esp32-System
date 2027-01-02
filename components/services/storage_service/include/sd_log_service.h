@@ -43,6 +43,11 @@ bool sd_log_format_filename(uint32_t epoch_sec,
                             uint16_t part_idx,
                             char *out,
                             size_t out_sz);
+bool sd_log_format_power_filename(uint32_t epoch_sec,
+                                  uint32_t boot_seq,
+                                  uint16_t part_idx,
+                                  char *out,
+                                  size_t out_sz);
 size_t sd_log_format_line_prefix(uint32_t epoch_sec,
                                  bool clock_valid,
                                  char *out,
@@ -65,6 +70,10 @@ void sd_log_service_flush_now(uint32_t timeout_ms);
 void sd_log_service_notify_time_synced(void);
 void sd_log_service_pause_for_format(void);
 void sd_log_service_resume_after_format(void);
+
+/* Telemetria de bateria em CSV separado (/sdcard/logs/power_*.csv) */
+void sd_log_service_append_power_csv(const char *csv_header, const char *csv_row);
+uint32_t sd_log_service_get_flush_time_ms(void);
 
 /* Protecao contra limpeza durante download HTTP */
 void sd_log_service_set_download_busy(bool busy);

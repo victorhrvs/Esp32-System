@@ -2502,8 +2502,12 @@ static int run_smoke_test(lv_display_t *disp, int initial_zoom)
         fprintf(stderr, "FAIL: opening GitHub OTA must stop active app\n");
         return 1;
     }
-    if (!wifi_service_is_active() || !shell_ui_wants_keep_screen_on()) {
-        fprintf(stderr, "FAIL: GitHub OTA must acquire Wi-Fi and keep screen on\n");
+    if (!wifi_service_is_active()) {
+        fprintf(stderr, "FAIL: GitHub OTA must acquire Wi-Fi\n");
+        return 1;
+    }
+    if (shell_ui_wants_keep_screen_on()) {
+        fprintf(stderr, "FAIL: idle GitHub OTA READY screen must allow screen sleep\n");
         return 1;
     }
     ota_gh_status_t ghst;
@@ -2544,6 +2548,10 @@ static int run_smoke_test(lv_display_t *disp, int initial_zoom)
     run_frames(2);
     if (!ota_github_start_install() || !ota_service_is_busy()) {
         fprintf(stderr, "FAIL: GitHub OTA start_install must mark ota_service busy\n");
+        return 1;
+    }
+    if (!shell_ui_wants_keep_screen_on()) {
+        fprintf(stderr, "FAIL: GitHub OTA download must keep screen on\n");
         return 1;
     }
     run_frames(3);
@@ -2587,6 +2595,10 @@ static int run_smoke_test(lv_display_t *disp, int initial_zoom)
     run_frames(3);
     if (shell_ui_get_top_subscreen() != SHELL_SUBSCREEN_SD_LOGS) {
         fprintf(stderr, "FAIL: SD Logs screen did not open\n");
+        return 1;
+    }
+    if (shell_ui_wants_keep_screen_on()) {
+        fprintf(stderr, "FAIL: idle SD Logs screen must allow screen sleep\n");
         return 1;
     }
     if (!ota_service_start_sd_log_session() || !ota_service_is_sd_log_session_active()) {

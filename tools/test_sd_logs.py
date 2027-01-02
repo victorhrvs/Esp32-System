@@ -28,6 +28,18 @@ class _MockSdLogsState:
                 "[23:00:01] I (40) phone_sync: GPS 0xFF52 first rx\n"
                 "[23:00:02] I (50) phone_sync: R-19 updated: 0 -> 60 km/h\n"
             ).encode("utf-8"),
+            "power_20270101_191730.csv": (
+                "epoch,time,uptime_s,event,vbat_mv,soc_pct,chg,temp_c,mv_per_h,"
+                "win_s,active_ms,sleep_ms,wakes,bright_pct,lcd_ms,wifi_ms,ble_ms,"
+                "imu_ms,sd_ms,ma_total,ma_cpu,ma_lcd,ma_wifi,ma_ble,ma_imu,ma_sd,"
+                "mah_cum,top,app\n"
+                "1798841850,19:17:30,60,periodic,4000,86,0,34.0,,60.0,60000,0,0,80,"
+                "60000,60000,0,0,100,108.40,28.00,38.40,42.00,0.00,0.00,0.00,1.807,wifi,app_youtube\n"
+                "1798841910,19:18:30,120,periodic,3950,82,0,35.0,-3000.0,60.0,60000,0,0,80,"
+                "60000,0,0,0,0,66.40,28.00,38.40,0.00,0.00,0.00,0.00,2.913,lcd,none\n"
+                "1798841970,19:19:30,180,chg_change,4250,100,1,35.5,,60.0,0,60000,1,0,"
+                "0,0,0,0,0,1.80,1.80,0.00,0.00,0.00,0.00,0.00,2.943,sleep,none\n"
+            ).encode("utf-8"),
         }
         self.corrupt_file: str | None = None
         self.cleared = False
@@ -112,9 +124,11 @@ class TestSdLogs(unittest.TestCase):
 
     def test_safe_filename_and_incremental_selection(self) -> None:
         self.assertTrue(sd_logs.is_safe_log_filename("sys_boot_0001.log"))
+        self.assertTrue(sd_logs.is_safe_log_filename("power_20270101_191730.csv"))
         self.assertFalse(sd_logs.is_safe_log_filename("../evil.log"))
         self.assertFalse(sd_logs.is_safe_log_filename("a/b.log"))
-        self.assertFalse(sd_logs.is_safe_log_filename("a.csv"))
+        self.assertFalse(sd_logs.is_safe_log_filename("a.txt"))
+        self.assertFalse(sd_logs.is_safe_log_filename(".csv"))
 
         existing = os.path.join(self._tmpdir.name, "a.log")
         with open(existing, "wb") as fh:
@@ -159,7 +173,7 @@ class TestSdLogs(unittest.TestCase):
             clear_after=True,
             stop_after=True,
         )
-        self.assertEqual(2, len(paths))
+        self.assertEqual(3, len(paths))
         self.assertEqual(1, summary["backlight_off"])
         self.assertEqual(1, summary["obd2_disconnected"])
         self.assertEqual(1, summary["car_state_changes"])
@@ -167,6 +181,23 @@ class TestSdLogs(unittest.TestCase):
         self.assertEqual(1, summary["gps_first_rx"])
         self.assertTrue(state.cleared)
         self.assertTrue(state.stopped)
+
+        # Relatorio de energia a partir do CSV baixado
+        report = sd_logs.summarize_power_csv_files(paths)
+        self.assertIsNotNone(report)
+        assert report is not None
+        self.assertEqual(3, report["rows"])
+        self.assertEqual(1, report["wakes"])
+        self.assertAlmostEqual(33.33, report["sleep_pct"], places=1)
+        # Apenas a transicao sem carga entra no mV/h: 4000 -> 3950 em 60s = -3000 mV/h
+        self.assertIsNotNone(report["mv_per_h"])
+        self.assertAlmostEqual(-3000.0, report["mv_per_h"], places=1)
+        self.assertEqual("LCD/Backlight", report["components"][0]["name"])
+        self.assertEqual("app_youtube", report["apps"][0]["name"])
+        txt = sd_logs.format_power_report(report)
+        self.assertIn("Ranking por componente:", txt)
+        self.assertIn("Ranking por app:", txt)
+        self.assertEqual(0, sd_logs.main(["--analyze", self._tmpdir.name]))
 
 
 if __name__ == "__main__":

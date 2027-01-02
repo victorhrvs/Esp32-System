@@ -56,6 +56,7 @@ void app_main(void)
 #include "shell_ui.h"
 #include "screen_power.h"
 #include "power_guard.h"
+#include "power_telemetry.h"
 #include "auto_rotate.h"
 #include "app_clock.h"
 #include "app_obd2.h"
@@ -64,6 +65,7 @@ void app_main(void)
 #include "app_youtube.h"
 #include "esp_lcd_touch_axs5106.h"
 #include <stdlib.h>
+#include <sys/time.h>
 #include <time.h>
 
 static const char *TAG = "main";
@@ -96,6 +98,54 @@ static uint32_t s_last_imu_poll_ms = 0;
 
 static volatile uint32_t s_last_activity_ms = 0;
 static volatile bool s_screen_on = true;
+static bool s_panel_disp_on = true;
+
+static power_telemetry_t s_pwr_tel;
+static char s_pwr_csv_hdr[256];
+static char s_pwr_csv_row[320];
+static char s_pwr_log_line[256];
+
+static void set_panel_disp_on(bool on)
+{
+    if (s_panel_handle == NULL || s_panel_disp_on == on) {
+        return;
+    }
+    if (lvgl_port_lock(100)) {
+        (void)esp_lcd_panel_disp_on_off(s_panel_handle, on);
+        s_panel_disp_on = on;
+        lvgl_port_unlock();
+    }
+}
+
+static void emit_power_telemetry(const char *event_name, uint32_t eval_now_ms)
+{
+    system_hal_info_t hinfo;
+    memset(&hinfo, 0, sizeof(hinfo));
+    (void)system_hal_get_info(&hinfo);
+    const app_desc_t *active = app_manager_get_active();
+    time_t t_now = time(NULL);
+    power_telemetry_env_t env = {
+        .epoch_sec = (t_now > 0) ? (uint32_t)t_now : 0U,
+        .uptime_ms = eval_now_ms,
+        .has_battery = hinfo.has_battery,
+        .vbat_v = hinfo.battery_voltage_v,
+        .charging = hinfo.battery_charging,
+        .has_temp = hinfo.has_temp,
+        .temp_c = hinfo.chip_temp_c,
+        .brightness_pct = s_applied_brightness,
+        .panel_on = s_panel_disp_on,
+        .app_id = (active != NULL) ? active->id : "none",
+    };
+    power_telemetry_report_t rep;
+    power_telemetry_snapshot(&s_pwr_tel, &env, event_name, &rep);
+    if (power_telemetry_format_log_line(&rep, s_pwr_log_line, sizeof(s_pwr_log_line)) > 0U) {
+        ESP_LOGI(TAG, "Power: %s", s_pwr_log_line);
+    }
+    if (s_pwr_csv_hdr[0] != '\0' &&
+        power_telemetry_format_csv_row(&rep, s_pwr_csv_row, sizeof(s_pwr_csv_row)) > 0U) {
+        sd_log_service_append_power_csv(s_pwr_csv_hdr, s_pwr_csv_row);
+    }
+}
 
 #define HID_EVT_QUEUE_LEN 16
 static QueueHandle_t s_hid_queue = NULL;
@@ -231,6 +281,7 @@ static void on_user_activity(void)
     if (!s_screen_on || s_applied_brightness != s_brightness) {
         s_screen_on = true;
         s_applied_brightness = s_brightness;
+        set_panel_disp_on(true);
         bsp_display_set_brightness(s_brightness);
     }
 }
@@ -360,6 +411,7 @@ static void cb_set_brightness(uint8_t brightness, bool persist)
     }
     s_screen_on = true;
     s_applied_brightness = s_brightness;
+    set_panel_disp_on(true);
     bsp_display_set_brightness(s_brightness);
     s_last_activity_ms = now_ms();
 }
@@ -456,6 +508,7 @@ static void enter_light_sleep_until_wake(void)
         set_touch_indev_enabled(false);
         bsp_display_set_brightness(0U);
     }
+    set_panel_disp_on(false);
 
     /* Aguarda soltura breve para nao acordar instantaneamente */
     uint32_t wait_start = now_ms();
@@ -484,13 +537,28 @@ static void enter_light_sleep_until_wake(void)
 #endif
     (void)esp_sleep_enable_gpio_wakeup();
     ESP_LOGI(TAG, "Entering Light Sleep (btn=%d touch=%d)", (int)wake_btn, (int)wake_tp);
+    emit_power_telemetry("sleep_enter", now_ms());
     sd_log_service_flush_now(500);
+    struct timeval tv0 = {0}, tv1 = {0};
+    (void)gettimeofday(&tv0, NULL);
+    int64_t t0_us = esp_timer_get_time();
     (void)esp_light_sleep_start();
+    int64_t t1_us = esp_timer_get_time();
+    (void)gettimeofday(&tv1, NULL);
     uint32_t wake_causes = esp_sleep_get_wakeup_causes();
     int tp_lvl = -1;
 #ifdef BSP_PIN_TP_INT
     tp_lvl = gpio_get_level(BSP_PIN_TP_INT);
 #endif
+    int64_t tv_diff_ms = ((int64_t)(tv1.tv_sec - tv0.tv_sec) * 1000LL) +
+                         ((int64_t)(tv1.tv_usec - tv0.tv_usec) / 1000LL);
+    uint32_t sleep_ms = 0U;
+    if (tv_diff_ms > 0) {
+        sleep_ms = (tv_diff_ms > (int64_t)UINT32_MAX) ? UINT32_MAX : (uint32_t)tv_diff_ms;
+    } else if (t1_us > t0_us) {
+        sleep_ms = (uint32_t)((t1_us - t0_us) / 1000LL);
+    }
+    power_telemetry_record_light_sleep(&s_pwr_tel, sleep_ms, now_ms());
 
     if (wake_btn) {
         (void)gpio_wakeup_disable(BSP_PIN_HOME_BTN);
@@ -511,8 +579,10 @@ static void enter_light_sleep_until_wake(void)
     }
     bsp_button_reset_for_test();
     on_user_activity();
-    ESP_LOGI(TAG, "Woke from Light Sleep (causes=0x%08lx, btn=%d, tp=%d)",
-             (unsigned long)wake_causes, gpio_get_level(BSP_PIN_HOME_BTN), tp_lvl);
+    emit_power_telemetry("sleep_wake", now_ms());
+    ESP_LOGI(TAG, "Woke from Light Sleep (causes=0x%08lx, btn=%d, tp=%d, sleep=%lu ms)",
+             (unsigned long)wake_causes, gpio_get_level(BSP_PIN_HOME_BTN), tp_lvl,
+             (unsigned long)sleep_ms);
 }
 
 static void enter_deep_sleep_now(void)
@@ -528,9 +598,7 @@ static void enter_deep_sleep_now(void)
     s_screen_on = false;
     s_applied_brightness = 0U;
     bsp_display_set_brightness(0U);
-    if (s_panel_handle != NULL) {
-        (void)esp_lcd_panel_disp_on_off(s_panel_handle, false);
-    }
+    set_panel_disp_on(false);
 
 #if CONFIG_IDF_TARGET_ESP32C6
     (void)esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
@@ -541,6 +609,7 @@ static void enter_deep_sleep_now(void)
     (void)esp_sleep_enable_ext0_wakeup(BSP_PIN_HOME_BTN, 0);
     ESP_LOGI(TAG, "Entering Deep Sleep (press BOOT to wake)");
 #endif
+    emit_power_telemetry("deep_sleep", now_ms());
     sd_log_service_flush_now(500);
     vTaskDelay(pdMS_TO_TICKS(50));
     esp_deep_sleep_start();
@@ -550,8 +619,9 @@ static void screen_power_task(void *arg)
 {
     (void)arg;
     (void)esp_task_wdt_add(NULL);
-    uint32_t next_telemetry_ms = now_ms() + 15000U;
-    uint32_t next_guard_poll_ms = now_ms() + 3000U;
+    uint32_t boot_t = now_ms();
+    uint32_t next_telemetry_ms = boot_t + 15000U;
+    uint32_t next_guard_poll_ms = boot_t + 3000U;
     power_guard_state_t pwr_guard;
     power_guard_init(&pwr_guard);
     power_guard_output_t guard_out = { .max_brightness_pct = 100U };
@@ -560,6 +630,17 @@ static void screen_power_task(void *arg)
     uint32_t touch_wait_release_ms = 0U;
     bool prev_keep_on = false;
     bool keep_on_inited = false;
+    bool boot_pwr_logged = false;
+    bool chg_inited = false;
+    bool prev_charging = false;
+    char prev_app_id[24] = "none";
+
+#if CONFIG_IDF_TARGET_ESP32C6
+    power_telemetry_init(&s_pwr_tel, POWER_TELEMETRY_BOARD_C6, boot_t);
+#else
+    power_telemetry_init(&s_pwr_tel, POWER_TELEMETRY_BOARD_S3, boot_t);
+#endif
+    (void)power_telemetry_csv_header(s_pwr_csv_hdr, sizeof(s_pwr_csv_hdr));
 
     while (true) {
         uint32_t t = now_ms();
@@ -642,6 +723,16 @@ static void screen_power_task(void *arg)
             next_guard_poll_ms = eval_now + 2000U;
             system_hal_info_t hinfo;
             if (system_hal_get_info(&hinfo)) {
+                if (!boot_pwr_logged) {
+                    boot_pwr_logged = true;
+                    chg_inited = true;
+                    prev_charging = hinfo.battery_charging;
+                    snprintf(prev_app_id, sizeof(prev_app_id), "%s", app_name);
+                    emit_power_telemetry("boot", eval_now);
+                } else if (chg_inited && hinfo.battery_charging != prev_charging) {
+                    prev_charging = hinfo.battery_charging;
+                    emit_power_telemetry("chg_change", eval_now);
+                }
                 power_guard_input_t gin = {
                     .now_ms = eval_now,
                     .has_battery = hinfo.has_battery,
@@ -706,10 +797,15 @@ static void screen_power_task(void *arg)
             s_screen_on = (pwr_out.target_brightness > 0U);
             if (!s_screen_on) {
                 set_touch_indev_enabled(false);
-            } else if (!was_on) {
-                touch_wait_release_ms = eval_now;
+                bsp_display_set_brightness(0U);
+                set_panel_disp_on(false);
+            } else {
+                if (!was_on) {
+                    touch_wait_release_ms = eval_now;
+                }
+                set_panel_disp_on(true);
+                bsp_display_set_brightness(s_applied_brightness);
             }
-            bsp_display_set_brightness(s_applied_brightness);
             if (was_on != s_screen_on || s_applied_brightness != eff_brightness) {
                 uint32_t idle_ms = (eval_now >= last_act) ? (uint32_t)(eval_now - last_act) : 0U;
                 ESP_LOGI(TAG, "Backlight -> %s (bright=%u->%u act=%d idle=%lu/%lu ms keep_on=%d app=%s radios=%d sleep_md=%u)",
@@ -751,7 +847,6 @@ static void screen_power_task(void *arg)
                             s_current_rotation = new_deg;
                             apply_display_rotation_deg(new_deg);
                             shell_ui_on_rotation_changed();
-                            on_user_activity();
                             ESP_LOGI(TAG, "Auto-rotate: %u -> %u deg (ax=%.2f ay=%.2f az=%.2f)",
                                      (unsigned)prev_deg, (unsigned)new_deg, ax, ay, az);
                         }
@@ -761,8 +856,26 @@ static void screen_power_task(void *arg)
             }
         }
 
+        power_telemetry_sample_t ps = {
+            .now_ms = eval_now,
+            .panel_on = s_panel_disp_on,
+            .brightness_pct = s_applied_brightness,
+            .wifi_sta_active = wifi_service_is_active() && !wifi_service_is_softap_active(),
+            .wifi_ap_active = wifi_service_is_softap_active(),
+            .ble_active = ble_service_is_active(),
+            .imu_active = s_imu_hw_enabled,
+            .sd_flush_ms_total = sd_log_service_get_flush_time_ms(),
+        };
+        power_telemetry_accumulate(&s_pwr_tel, &ps);
+
+        if (boot_pwr_logged && strcmp(prev_app_id, app_name) != 0) {
+            snprintf(prev_app_id, sizeof(prev_app_id), "%s", app_name);
+            emit_power_telemetry("app_change", eval_now);
+        }
+
         if ((int32_t)(eval_now - next_telemetry_ms) >= 0) {
             log_system_health_telemetry();
+            emit_power_telemetry("periodic", eval_now);
             next_telemetry_ms = eval_now + 60000U;
         }
 
@@ -826,8 +939,8 @@ void app_main(void)
         .task_priority = 4,
         .task_stack = 8192,
         .task_affinity = -1,
-        .task_max_sleep_ms = 5,
-        .timer_period_ms = 1,
+        .task_max_sleep_ms = 30,
+        .timer_period_ms = 5,
     };
     ESP_ERROR_CHECK(lvgl_port_init(&lvgl_cfg));
 

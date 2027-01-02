@@ -8,12 +8,16 @@ TEST_CASE("sd_log valida nomes de arquivo seguros contra path traversal", "[stor
     TEST_ASSERT_TRUE(sd_log_is_safe_filename("sys_20261231_235959.log"));
     TEST_ASSERT_TRUE(sd_log_is_safe_filename("sys_20261231_235959_p02.log"));
     TEST_ASSERT_TRUE(sd_log_is_safe_filename("sys_boot_0001.log"));
+    TEST_ASSERT_TRUE(sd_log_is_safe_filename("power_20261231_235959.csv"));
+    TEST_ASSERT_TRUE(sd_log_is_safe_filename("power_boot_0001.csv"));
 
     TEST_ASSERT_FALSE(sd_log_is_safe_filename(NULL));
     TEST_ASSERT_FALSE(sd_log_is_safe_filename(""));
     TEST_ASSERT_FALSE(sd_log_is_safe_filename(".log"));
-    TEST_ASSERT_FALSE(sd_log_is_safe_filename("sys_20261231.csv"));
+    TEST_ASSERT_FALSE(sd_log_is_safe_filename(".csv"));
+    TEST_ASSERT_FALSE(sd_log_is_safe_filename("sys_20261231.txt"));
     TEST_ASSERT_FALSE(sd_log_is_safe_filename("../secret.log"));
+    TEST_ASSERT_FALSE(sd_log_is_safe_filename("../secret.csv"));
     TEST_ASSERT_FALSE(sd_log_is_safe_filename("logs/a.log"));
     TEST_ASSERT_FALSE(sd_log_is_safe_filename("logs\\a.log"));
     TEST_ASSERT_FALSE(sd_log_is_safe_filename("a..b.log"));
@@ -40,6 +44,17 @@ TEST_CASE("sd_log formata nomes de arquivo e prefixo de hora", "[storage_service
     TEST_ASSERT_TRUE(sd_log_is_safe_filename(name));
     TEST_ASSERT_TRUE(sd_log_format_filename(STORAGE_SERVICE_MIN_VALID_EPOCH, 1U, 2U, name, sizeof(name)));
     TEST_ASSERT_NOT_NULL(strstr(name, "_p02.log"));
+
+    /* Nomes de telemetria de bateria power_*.csv */
+    TEST_ASSERT_TRUE(sd_log_format_power_filename(0U, 9U, 1U, name, sizeof(name)));
+    TEST_ASSERT_EQUAL_STRING("power_boot_0009.csv", name);
+    TEST_ASSERT_TRUE(sd_log_format_power_filename(100U, 9U, 2U, name, sizeof(name)));
+    TEST_ASSERT_EQUAL_STRING("power_boot_0009_p02.csv", name);
+    TEST_ASSERT_TRUE(sd_log_format_power_filename(STORAGE_SERVICE_MIN_VALID_EPOCH, 1U, 1U, name, sizeof(name)));
+    TEST_ASSERT_EQUAL_INT(0, strncmp(name, "power_2026", 10));
+    TEST_ASSERT_TRUE(sd_log_is_safe_filename(name));
+    TEST_ASSERT_TRUE(sd_log_format_power_filename(STORAGE_SERVICE_MIN_VALID_EPOCH, 1U, 3U, name, sizeof(name)));
+    TEST_ASSERT_NOT_NULL(strstr(name, "_p03.csv"));
 
     char pfx[16];
     TEST_ASSERT_EQUAL_UINT32(11U, (uint32_t)sd_log_format_line_prefix(0U, false, pfx, sizeof(pfx)));

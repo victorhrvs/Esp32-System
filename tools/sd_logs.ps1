@@ -4,6 +4,7 @@ param(
     [switch]$StopSession,
     [switch]$NoWifiSwitch,
     [switch]$ResetWifi,
+    [string]$Analyze = "",
     [string]$OutDir = "sd_logs_downloads",
     [string]$HostIp = "192.168.4.1",
     [string]$Ssid = "",
@@ -26,6 +27,7 @@ if ($Clear)        { $pyArgs += "--clear" }
 if ($StopSession)  { $pyArgs += "--stop-session" }
 if ($NoWifiSwitch) { $pyArgs += "--no-wifi-switch" }
 if ($ResetWifi)    { $pyArgs += "--reset-wifi" }
+if ($Analyze)      { $pyArgs += @("--analyze", $Analyze) }
 if ($Ssid)         { $pyArgs += @("--ssid", $Ssid) }
 if ($Pass)         { $pyArgs += @("--password", $Pass) }
 if ($Pin)          { $pyArgs += @("--pin", $Pin) }

@@ -275,4 +275,9 @@ Em **`Config. Avançadas -> Logs no SD`**, você pode ativar gravação contínu
 
 # Trocar senha em cache no PC
 .\tools\sd_logs.ps1 -ResetWifi
+
+# Analisar power_*.csv offline (arquivo ou pasta) sem conectar no Wi-Fi do ESP32
+.\tools\sd_logs.ps1 -Analyze "sd_logs_downloads"
 ```
+
+Quando **Logs no SD** está ativo, o firmware também grava `power_*.csv` em `/sdcard/logs/` (a cada 60 s e em eventos `boot`, `sleep_enter`/`sleep_wake`, `deep_sleep`, `app_change` e `chg_change`). O `sd_logs.py` baixa os `.csv` junto com os `.log` e exibe automaticamente o ranking de consumo por componente (`LCD/Backlight`, `CPU`, `Wi-Fi`, `BLE`, `IMU`, `SD`), o ranking por app e a descarga real (`mV/h` e `%/h`) sem carga.

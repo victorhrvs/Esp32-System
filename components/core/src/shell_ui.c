@@ -29,6 +29,7 @@
 #include "ui_flex_list.h"
 #include "ui_status_bar.h"
 #include "ota_service.h"
+#include "ota_github.h"
 #include "storage_service.h"
 #include "ui_fonts.h"
 
@@ -1317,11 +1318,26 @@ shell_subscreen_t shell_ui_get_top_subscreen(void)
 }
 bool shell_ui_wants_keep_screen_on(void)
 {
-    shell_subscreen_t top = shell_ui_get_top_subscreen();
-    return (top == SHELL_SUBSCREEN_OTA || top == SHELL_SUBSCREEN_GITHUB_OTA ||
-            top == SHELL_SUBSCREEN_SD_LOGS) ||
-           ota_service_is_busy() ||
-           ota_service_is_sd_log_session_active();
+    ota_status_t ost;
+    ota_service_get_status(&ost);
+    if (ost.state == OTA_STATE_READY ||
+        ost.state == OTA_STATE_UPLOADING ||
+        ost.state == OTA_STATE_SUCCESS ||
+        ota_service_is_log_active() ||
+        ota_service_is_sd_log_session_active()) {
+        return true;
+    }
+
+    ota_gh_status_t ghst;
+    ota_github_get_status(&ghst);
+    if (ghst.state == OTA_GH_STATE_CONNECTING_WIFI ||
+        ghst.state == OTA_GH_STATE_CHECKING ||
+        ghst.state == OTA_GH_STATE_DOWNLOADING ||
+        ghst.state == OTA_GH_STATE_SUCCESS) {
+        return true;
+    }
+
+    return false;
 }
 
 static void ensure_focus_styles(void)
